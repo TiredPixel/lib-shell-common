@@ -6,5 +6,5 @@ branch = true
 data_file = "${COVERAGE_RUN_DIR?}/python/.coverage"
 # Absolute, since a test may start Python in a scratch directory, where a
 # relative path would match nothing.
-include = ["${COVERAGE_ROOT?}/kubernetes/*"]
+include = ["${COVERAGE_ROOT?}/kubernetes/*", "${COVERAGE_ROOT?}/lint/*"]
 parallel = true

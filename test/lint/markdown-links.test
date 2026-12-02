@@ -1,0 +1,530 @@
+#!/usr/bin/env bash
+#
+# Each check stands for a defect pandoc repairs silently, so a check that
+# quietly stopped matching would leave the defect shipping rather than failing.
+# Each case runs in a directory of its own, so the files one writes cannot
+# satisfy another's links.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+root=$(readlink -f "$(dirname "$0")/../..")
+# shellcheck source=testing/harness
+source "$root/testing/harness"
+
+script=$root/lint/markdown-links
+quoted=$(printf %q "$script")
+
+slug_finding='pandoc disambiguates the second silently, so an anchor reaches the wrong section'
+
+# Makes $test_tmp/$1 and moves into it.
+dir() {
+    mkdir -- "$test_tmp/$1"
+    cd -- "$test_tmp/$1"
+}
+
+# Writes the document $1, making its directory, with the text $2 as given.
+doc() {
+    mkdir -p -- "$(dirname -- "$1")"
+    printf '%s' "$2" >"$1"
+}
+
+# Gives lint/markdown-links its arguments NUL-separated on stdin.
+# shellcheck disable=SC2317 # Called through test_check.
+paths() {
+    printf '%s\0' "$@" | "$script"
+}
+
+checked() {
+    echo "lint/markdown-links: checked $1 document(s), $2 heading(s)," \
+        "$3 file link(s), $4 anchor(s)"
+}
+
+# Slugs follow pandoc --from=gfm, whose identifiers differ from GitHub's
+# anchors only in whitespace, <br> and an empty heading; each is checked by a
+# link to it that must resolve.
+dir slug-case
+doc a.md $'# The Three Parts\n\n[x](#the-three-parts)\n'
+test_check slug-case 0 '' "$(checked 1 1 0 1)" paths a.md
+
+dir slug-punctuation
+doc a.md $'# Why no caching?\n\n[x](#why-no-caching)\n'
+test_check slug-punctuation 0 '' "$(checked 1 1 0 1)" paths a.md
+
+# The text of code, emphasis and links is kept. A code span inside a link's
+# text is kept, a [...] before one is no link, and a span loses one space from
+# each end, as CommonMark has it.
+dir slug-markup
+doc a.md $'# The `code` anchor\n## **Bold** and *italic*\n## See [there](#see-there)\n## The [`x`](a.md) link\n## Not [a]`(u)` link\n## Spaced ` a ` code\n\n[a](#the-code-anchor) [b](#bold-and-italic) [c](#the-x-link) [d](#not-au-link) [e](#spaced-a-code)\n'
+test_check slug-markup 0 '' "$(checked 1 6 1 6)" paths a.md
+
+dir slug-kept
+doc a.md $'# A1 to C2_end - now\n\n[x](#a1-to-c2_end---now)\n'
+test_check slug-kept 0 '' "$(checked 1 1 0 1)" paths a.md
+
+# Underscore emphasis is stripped, while underscores inside a word or a code
+# span are kept.
+dir slug-underscore
+doc a.md $'# The _real_ thing\n## `a _b_ c`\n## snake_case\n\n[a](#the-real-thing) [b](#a-_b_-c) [c](#snake_case)\n'
+test_check slug-underscore 0 '' "$(checked 1 3 0 3)" paths a.md
+
+# A backslash-escaped underscore is literal, so it is kept.
+dir slug-escaped
+doc a.md $'# The \\_\\_init\\_\\_ method\n## a \\_b\\_ c\n\n[a](#the-__init__-method) [b](#a-_b_-c)\n'
+test_check slug-escaped 0 '' "$(checked 1 2 0 2)" paths a.md
+
+# Nested emphasis unwraps from the outside, a run pairs only with a whole run
+# of its own length, and an underscore in a link's URL pairs with none in the
+# text.
+dir slug-nested
+doc a.md $'# __a _b_ c__\n## _see __this__ now_\n## _a __b__\n## [Doc](https://example.com/_x) and _this_\n\n[a](#a-b-c) [b](#see-this-now) [c](#_a-b) [d](#doc-and-this)\n'
+test_check slug-nested 0 '' "$(checked 1 4 0 4)" paths a.md
+
+# Combining marks and connector punctuation are kept, as pandoc and GitHub keep
+# them, and a decomposed é stays two characters.
+dir slug-unicode
+doc a.md $'# हिन्दी\n## a‿b\n## Cafe\xcc\x81\n\n[a](#हिन्दी) [b](#a‿b) [c](#cafe\xcc\x81)\n'
+test_check slug-unicode 0 '' "$(checked 1 3 0 3)" paths a.md
+
+# pandoc reads a run of spaces and tabs as one space, and turns other
+# whitespace, such as a no-break space, into - too.
+dir slug-whitespace
+doc a.md $'# a  b\n## c\td\n## e\xc2\xa0f\n\n[a](#a-b) [b](#c-d) [c](#e-f)\n'
+test_check slug-whitespace 0 '' "$(checked 1 3 0 3)" paths a.md
+
+# pandoc names a heading left with nothing section, so a later Section repeats
+# its slug.
+dir slug-empty
+doc a.md $'# !!!\n## Section\n'
+test_check slug-empty 1 '' "lint/markdown-links: a.md: repeats heading slug(s) section; $slug_finding
+$(checked 1 2 0 0)" paths a.md
+
+# A raw HTML tag or comment in a heading is dropped, while one in a code span
+# is code.
+dir slug-html
+doc a.md $'# A <code>b</code><!-- c -->\n## `<b>` tag\n\n[a](#a-b) [b](#b-tag) [c](#a-codebcode)\n'
+test_check slug-html 1 '' "lint/markdown-links: a.md:4: link to #a-codebcode, whose heading does not exist
+$(checked 1 2 0 3)" paths a.md
+
+# pandoc reads a run of spaces as one space before it drops markup, so the
+# spaces either side of a dropped comment or a link's brackets both stay, and
+# it reads a tag opening with <br, as written, as a space.
+dir slug-html-space
+doc a.md $'# a <!-- x --> b\n## c [ d ](a.md) e\n## f<br>g<br/>h\n## i<BR>j\n\n[a](#a--b) [b](#c--d--e) [c](#f-g-h) [d](#ij) [e](#a-b)\n'
+test_check slug-html-space 1 '' "lint/markdown-links: a.md:6: link to #a-b, whose heading does not exist
+$(checked 1 4 1 5)" paths a.md
+
+# A heading in a blockquote or list item, or indented up to three spaces, is a
+# heading, while one indented four is code, as is a # with no space after it.
+dir heading-container
+doc a.md $'> # Note\n\n- # Item\n1. > ## Deep\n\n   # Indented\n\n    # code\n\n#tag\n\n[a](#note) [b](#item) [c](#deep) [d](#indented) [e](#code) [f](#tag)\n'
+test_check heading-container 1 '' "lint/markdown-links: a.md:12: link to #code, whose heading does not exist
+lint/markdown-links: a.md:12: link to #tag, whose heading does not exist
+$(checked 1 4 0 6)" paths a.md
+
+dir fence-excluded
+doc a.md $'[a](a.md)\n```sh\n[x](gone.md)\n```\n[b](a.md)\n'
+test_check fence-excluded 0 '' "$(checked 1 0 2 0)" paths a.md
+
+# A fence closes only on its own marker, so a ``` inside a ~~~ block is
+# content.
+dir fence-own-marker
+doc a.md $'~~~\n```\n[x](gone.md)\n```\n~~~\n[y](gone.md)\n'
+test_check fence-own-marker 1 '' "lint/markdown-links: a.md:6: link to gone.md, which does not exist
+$(checked 1 0 1 0)" paths a.md
+
+dir fence-tilde
+doc a.md $'~~~\n[x](gone.md)\n~~~\n[y](a.md)\n'
+test_check fence-tilde 0 '' "$(checked 1 0 1 0)" paths a.md
+
+# A fence closes only on a run of its own marker at least as long as the one
+# that opened it, with nothing after it, so a longer fence can hold a shorter
+# one.
+dir fence-longer
+doc a.md $'# Usage\n````markdown\n```sh\n# Usage\n```\n````\n[x](gone.md)\n'
+test_check fence-longer 1 '' "lint/markdown-links: a.md:7: link to gone.md, which does not exist
+$(checked 1 1 1 0)" paths a.md
+
+# A fence may open on a list item's marker line or in a blockquote, as
+# mdformat writes a list item opening with code, so its indented close is not
+# taken for an opening that hides the rest of the document.
+dir fence-container
+doc a.md $'- ```sh\n  # One\n  ```\n1. ~~~\n   # Two\n   ~~~\n> ```\n> # Three\n> ```\n\n[x](#one) [y](gone.md)\n'
+test_check fence-container 1 '' "lint/markdown-links: a.md:11: link to #one, whose heading does not exist
+lint/markdown-links: a.md:11: link to gone.md, which does not exist
+$(checked 1 0 1 1)" paths a.md
+
+# A fence closes only within the containers it opened in, so a > ``` or - ```
+# inside one opened outside them is content.
+dir fence-container-close
+doc a.md $'```text\n- ```\n```\n```markdown\n> ```sh\n> ```\n```\n# A\n[x](gone.md)\n'
+test_check fence-container-close 1 '' "lint/markdown-links: a.md:9: link to gone.md, which does not exist
+$(checked 1 1 1 0)" paths a.md
+
+# A fence ends with its blockquote or list item, as on a line without the >
+# or less indented than the item's content.
+dir fence-container-end
+doc a.md $'> ```sh\n> # x\n\n[a](gone1.md)\n- ```sh\n\n  # y\nNot in the item.\n[b](gone2.md)\n'
+test_check fence-container-end 1 '' "lint/markdown-links: a.md:4: link to gone1.md, which does not exist
+lint/markdown-links: a.md:9: link to gone2.md, which does not exist
+$(checked 1 0 2 0)" paths a.md
+
+# An HTML block is HTML, so a fence marker or heading inside it is neither.
+# Those ending on a string end on the line holding it, which may be the one
+# opening them, the rest at a blank line, and a tag alone on its line cannot
+# interrupt a paragraph.
+dir html-block
+doc a.md $'<!--\n```\n# Old\n-->\n<pre>\n```\n</pre>\n# Old\n<div>\n[a](gone1.md)\n\n[b](gone2.md)\n\n<span>\n[c](gone3.md)\n\nText\n<span>\n[d](gone4.md)\n\n<!-- note -->\n[e](gone5.md)\n'
+test_check html-block 1 '' "lint/markdown-links: a.md:12: link to gone2.md, which does not exist
+lint/markdown-links: a.md:19: link to gone4.md, which does not exist
+lint/markdown-links: a.md:22: link to gone5.md, which does not exist
+$(checked 1 1 3 0)" paths a.md
+
+# The HTML blocks ending on a string other than a comment's: a processing
+# instruction, a declaration and CDATA.
+dir html-block-until
+doc a.md $'<?php\n[a](gone1.md)\n?>\n<!DOCTYPE html\n[b](gone2.md)\n>\n<![CDATA[\n[c](gone3.md)\n]]>\n[d](gone4.md)\n'
+test_check html-block-until 1 '' "lint/markdown-links: a.md:10: link to gone4.md, which does not exist
+$(checked 1 0 1 0)" paths a.md
+
+# A block-level tag, unlike any other, opens an HTML block that interrupts a
+# paragraph, and a thematic break or setext underline ends a paragraph, so a
+# tag alone after one opens a block.
+dir html-block-paragraph
+doc a.md $'Text\n<div>\n[a](gone1.md)\n\n---\n<span>\n[b](gone2.md)\n\nTitle\n===\n<span>\n[c](gone3.md)\n\n===\n<span>\n[d](gone4.md)\n'
+test_check html-block-paragraph 1 '' "lint/markdown-links: a.md:16: link to gone4.md, which does not exist
+$(checked 1 0 1 0)" paths a.md
+
+# pandoc reads CRLF line endings as LF, so a heading's slug and a tag alone on
+# its line are unchanged by them.
+dir crlf
+doc a.md $'# A\r\n\r\n<span>\r\n[x](gone.md)\r\n\r\n[y](#a)\r\n'
+test_check crlf 0 '' "$(checked 1 1 0 1)" paths a.md
+
+dir fence-close-info
+doc a.md $'```sh\n``` not a close\n[x](gone.md)\n```\n[y](gone.md)\n'
+test_check fence-close-info 1 '' "lint/markdown-links: a.md:5: link to gone.md, which does not exist
+$(checked 1 0 1 0)" paths a.md
+
+# A backtick fence's info string may hold no backtick, so ```x``` is inline
+# code rather than a fence hiding the rest of the document.
+dir fence-backtick-info
+doc a.md $'```x```\n[y](gone.md)\n'
+test_check fence-backtick-info 1 '' "lint/markdown-links: a.md:2: link to gone.md, which does not exist
+$(checked 1 0 1 0)" paths a.md
+
+# YAML front matter opening on the first line is not Markdown, so its comments
+# are no headings, and the lines after it keep their numbers.
+dir front-matter
+doc a.md $'---\n# one\n# one\n---\n# Real\n[x](#one) [y](gone.md)\n'
+test_check front-matter 1 '' "lint/markdown-links: a.md:6: link to #one, whose heading does not exist
+lint/markdown-links: a.md:6: link to gone.md, which does not exist
+$(checked 1 1 1 1)" paths a.md
+
+# pandoc drops a byte order mark, so front matter still opens after one.
+dir front-matter-bom
+doc a.md $'\xef\xbb\xbf---\n# one\n---\n# Real\n[x](#one)\n'
+test_check front-matter-bom 1 '' "lint/markdown-links: a.md:5: link to #one, whose heading does not exist
+$(checked 1 1 0 1)" paths a.md
+
+dir front-matter-dots
+doc a.md $'---\n# one\n...\n# Real\n[x](#real)\n\n---\n'
+test_check front-matter-dots 0 '' "$(checked 1 1 0 1)" paths a.md
+
+# Without a closing ---, or with a blank line after the first, that one is a
+# thematic break.
+dir front-matter-blank
+doc a.md $'---\n\n# One\n\n---\n\n[x](#one)\n'
+test_check front-matter-blank 0 '' "$(checked 1 1 0 1)" paths a.md
+
+dir front-matter-unclosed
+doc a.md $'---\n# One\n[x](#one)\n'
+test_check front-matter-unclosed 0 '' "$(checked 1 1 0 1)" paths a.md
+
+dir fence-line-numbers
+doc a.md $'[a](gone.md)\n```sh\nx\n```\n[b](gone.md)\n'
+test_check fence-line-numbers 1 '' "lint/markdown-links: a.md:1: link to gone.md, which does not exist
+lint/markdown-links: a.md:5: link to gone.md, which does not exist
+$(checked 1 0 2 0)" paths a.md
+
+dir headings
+doc a.md $'# One\n\n## Two Words\n\n[a](#one) [b](#two-words)\n'
+test_check headings 0 '' "$(checked 1 2 0 2)" paths a.md
+
+dir heading-in-fence
+doc a.md $'```sh\n# Not a heading\n```\n\n[x](#not-a-heading)\n'
+test_check heading-in-fence 1 '' "lint/markdown-links: a.md:5: link to #not-a-heading, whose heading does not exist
+$(checked 1 0 0 1)" paths a.md
+
+# Two headings with one slug leave an anchor reaching the wrong section; each
+# repeated slug is named once, in sorted order.
+dir slugs-repeated
+doc a.md $'# two\n# one\n# three\n# two\n# one\n# one\n'
+test_check slugs-repeated 1 '' "lint/markdown-links: a.md: repeats heading slug(s) one, two; $slug_finding
+$(checked 1 6 0 0)" paths a.md
+
+dir slugs-distinct
+doc a.md $'# One\n# Two\n'
+test_check slugs-distinct 0 '' "$(checked 1 2 0 0)" paths a.md
+
+dir no-headings
+doc a.md $'Text.\n'
+test_check no-headings 0 '' "$(checked 1 0 0 0)" paths a.md
+
+dir missing-file
+doc a.md $'See [it](missing.md).\n'
+test_check missing-file 1 '' "lint/markdown-links: a.md:1: link to missing.md, which does not exist
+$(checked 1 0 1 0)" paths a.md
+
+dir missing-http-name
+doc a.md $'See [it](http-notes.md).\n'
+test_check missing-http-name 1 '' "lint/markdown-links: a.md:1: link to http-notes.md, which does not exist
+$(checked 1 0 1 0)" paths a.md
+
+dir existing-file
+doc b.md $'# There\n'
+doc a.md $'See [it](b.md).\n'
+test_check existing-file 0 '' "$(checked 1 0 1 0)" paths a.md
+
+dir image-missing
+doc a.md $'![i](gone.png)\n'
+test_check image-missing 1 '' "lint/markdown-links: a.md:1: link to gone.png, which does not exist
+$(checked 1 0 1 0)" paths a.md
+
+# A linked image names two targets, the image's and the link's.
+dir linked-image
+doc a.md $'[![i](gone.png)](gone.md)\n'
+test_check linked-image 1 '' "lint/markdown-links: a.md:1: link to gone.md, which does not exist
+lint/markdown-links: a.md:1: link to gone.png, which does not exist
+$(checked 1 0 2 0)" paths a.md
+
+dir titled
+doc a.md $'[a](gone1.md "T")\n[b](gone2.md \'T\')\n[c](gone3.md (T))\n'
+test_check titled 1 '' "lint/markdown-links: a.md:1: link to gone1.md, which does not exist
+lint/markdown-links: a.md:2: link to gone2.md, which does not exist
+lint/markdown-links: a.md:3: link to gone3.md, which does not exist
+$(checked 1 0 3 0)" paths a.md
+
+# A title may hold its own quote escaped, and a destination's backslash
+# escapes are undone before it resolves, as an escaped ) leaves it open.
+dir escaped
+doc 'b_c(1).md' $'# There\n'
+doc a.md $'[a](gone.md "say \\"hi\\"") [b](b\\_c\\(1\\).md#there) [c](b\\_c\\(1\\).md#absent)\n'
+test_check escaped 1 '' "lint/markdown-links: a.md:1: link to b\\_c\\(1\\).md#absent, whose heading does not exist
+lint/markdown-links: a.md:1: link to gone.md, which does not exist
+$(checked 2 1 3 2)" paths a.md 'b_c(1).md'
+
+# One <...> pair is taken off, and may hold spaces.
+dir angle
+doc 'b c.md' $'# There\n'
+doc a.md $'[a](<b c.md#there>) [b](<b c.md#absent>)\n'
+test_check angle 1 '' "lint/markdown-links: a.md:1: link to b c.md#absent, whose heading does not exist
+$(checked 2 1 2 2)" paths a.md 'b c.md'
+
+# A <...> target may hold its delimiters escaped.
+dir angle-escaped
+doc 'b<c>.md' $'# There\n'
+doc a.md $'[a](<b\\<c\\>.md#there>) [b](<b\\<c\\>.md#absent>)\n'
+test_check angle-escaped 1 '' "lint/markdown-links: a.md:1: link to b\\<c\\>.md#absent, whose heading does not exist
+$(checked 2 1 2 2)" paths a.md 'b<c>.md'
+
+# A query is dropped and the path percent-decoded before it resolves.
+dir query-percent
+doc 'b c.md' $'# There\n'
+doc a.md $'[a](b%20c.md?raw=1#there) [b](b%20c.md?raw=1#absent)\n'
+test_check query-percent 1 '' "lint/markdown-links: a.md:1: link to b%20c.md?raw=1#absent, whose heading does not exist
+$(checked 2 1 2 2)" paths a.md 'b c.md'
+
+dir percent-nul
+doc a.md $'[a](x%00.md)\n'
+test_check percent-nul 1 '' "lint/markdown-links: a.md:1: link to x%00.md, which does not exist
+$(checked 1 0 1 0)" paths a.md
+
+# A path from / may name something on the machine running the lint rather
+# than in the tree, so it is refused rather than resolved.
+dir rooted
+doc a.md $'[a](/etc)\n'
+test_check rooted 1 '' "lint/markdown-links: a.md:1: link to /etc, which is rooted at / rather than its document's directory
+$(checked 1 0 0 0)" paths a.md
+
+dir rooted-percent
+doc a.md $'[a](%2Fetc)\n'
+test_check rooted-percent 1 '' "lint/markdown-links: a.md:1: link to %2Fetc, which is rooted at / rather than its document's directory
+$(checked 1 0 0 0)" paths a.md
+
+# A path climbing out of the working directory may also name something on the
+# machine, so it is refused even where it would come back in, while one
+# climbing out of a subdirectory alone resolves.
+dir climb
+doc b.md $'# There\n'
+doc sub/c.md $'# Here\n'
+doc a.md $'[a](../climb/b.md) [b](sub/../b.md) [c](..)\n'
+test_check climb 1 '' "lint/markdown-links: a.md:1: link to .., which climbs out of the working directory
+lint/markdown-links: a.md:1: link to ../climb/b.md, which climbs out of the working directory
+$(checked 1 0 1 0)" paths a.md
+
+dir anchor-absent
+doc b.md $'# There\n'
+doc a.md $'See [it](b.md#absent).\n'
+test_check anchor-absent 1 '' "lint/markdown-links: a.md:1: link to b.md#absent, whose heading does not exist
+$(checked 2 1 1 1)" paths a.md b.md
+
+dir anchor-present
+doc b.md $'# There\n'
+doc a.md $'See [it](b.md#there).\n'
+test_check anchor-present 0 '' "$(checked 2 1 1 1)" paths a.md b.md
+
+# Both sides resolve to absolute paths before comparison, so a link from
+# another directory reaches the document given.
+dir other-directory
+doc b.md $'# There\n'
+doc sub/a.md $'See [it](../b.md#absent).\n'
+test_check other-directory 1 '' "lint/markdown-links: sub/a.md:1: link to ../b.md#absent, whose heading does not exist
+$(checked 2 1 1 1)" \
+    paths sub/a.md b.md
+
+dir self-anchor-absent
+doc a.md $'# Here\n\nSee [it](#absent).\n'
+test_check self-anchor-absent 1 '' "lint/markdown-links: a.md:3: link to #absent, whose heading does not exist
+$(checked 1 1 0 1)" paths a.md
+
+dir self-anchor-present
+doc a.md $'# Here\n\nSee [it](#here).\n'
+test_check self-anchor-present 0 '' "$(checked 1 1 0 1)" paths a.md
+
+dir anchor-not-given
+doc b.md $'# There\n'
+doc a.md $'See [it](b.md#absent).\n'
+test_check anchor-not-given 0 '' "$(checked 1 0 1 0)" paths a.md
+
+# An anchored link to a missing file is reported as missing, naming the whole
+# target. No document given can be missing, so its anchor is never checked
+# either way.
+dir missing-anchored
+doc a.md $'See [it](missing.md#there).\n'
+test_check missing-anchored 1 '' "lint/markdown-links: a.md:1: link to missing.md#there, which does not exist
+$(checked 1 0 1 0)" paths a.md
+
+dir external
+for target in http://example.com/x.md#y https://example.com/x.md#y \
+    HTTPS://example.com/x.md mailto:a@b.c tel:+441234 ftp://example.com/x.md \
+    //example.com/x.md data:text/plain,x; do
+    doc a.md "See [x]($target)."$'\n'
+    test_check "external $target" 0 '' "$(checked 1 0 0 0)" paths a.md
+done
+
+dir inline-code
+doc a.md $'Write `[it](missing.md)` like that.\n'
+test_check inline-code 0 '' "$(checked 1 0 0 0)" paths a.md
+
+# A span opened with two backticks closes only on two, so it may hold one.
+dir inline-code-double
+doc a.md $'Write ``[it](gone.md) ` x`` here.\n'
+test_check inline-code-double 0 '' "$(checked 1 0 0 0)" paths a.md
+
+# A run of backticks closing no span is literal as a whole, so none of it opens
+# a span with a shorter run later.
+dir inline-code-unclosed
+doc a.md $'Write ``[it](gone.md)` here.\n'
+test_check inline-code-unclosed 1 '' "lint/markdown-links: a.md:1: link to gone.md, which does not exist
+$(checked 1 0 1 0)" paths a.md
+
+# An escaped backtick opens no span, so the link after it is checked, though
+# a backtick straight after it opens one.
+dir inline-code-escaped
+doc a.md $'Type \\` then see [doc](gone.md) and `x`.\nThen \\``[x](gone2.md)` is code.\n'
+test_check inline-code-escaped 1 '' "lint/markdown-links: a.md:1: link to gone.md, which does not exist
+$(checked 1 0 1 0)" paths a.md
+
+# An escaped bracket is literal, so it neither opens a link nor closes a link's
+# text.
+dir escaped-bracket
+doc a.md $'\\[x](gone1.md) [a\\]b](gone2.md)\n'
+test_check escaped-bracket 1 '' "lint/markdown-links: a.md:1: link to gone2.md, which does not exist
+$(checked 1 0 1 0)" paths a.md
+
+# Findings come in line order, not as text, where line 10 would come before
+# line 2.
+dir by-line-number
+doc a.md $'\n[a](gone2.md)\n\n\n\n\n\n\n\n[b](gone10.md)\n'
+test_check by-line-number 1 '' "lint/markdown-links: a.md:2: link to gone2.md, which does not exist
+lint/markdown-links: a.md:10: link to gone10.md, which does not exist
+$(checked 1 0 2 0)" paths a.md
+
+dir by-line-whole-first
+doc a.md $'# A\n[x](gone.md)\n# A\n'
+test_check by-line-whole-first 1 '' "lint/markdown-links: a.md: repeats heading slug(s) a; $slug_finding
+lint/markdown-links: a.md:2: link to gone.md, which does not exist
+$(checked 1 2 1 0)" paths a.md
+
+dir by-line-as-text
+doc a.md $'[z](zz.md) [a](aa.md)\n'
+test_check by-line-as-text 1 '' "lint/markdown-links: a.md:1: link to aa.md, which does not exist
+lint/markdown-links: a.md:1: link to zz.md, which does not exist
+$(checked 1 0 2 0)" paths a.md
+
+# A document named with digits alone is not taken for a line number, which
+# would put its whole-document finding after one on line 3.
+dir by-line-digit-name
+doc 10 $'# A\n# A\n[x](gone.md)\n'
+test_check by-line-digit-name 1 '' "lint/markdown-links: 10: repeats heading slug(s) a; $slug_finding
+lint/markdown-links: 10:3: link to gone.md, which does not exist
+$(checked 1 2 1 0)" paths 10
+
+dir clean
+doc a.md $'# One\n\nSee [two](b.md#two) and [here](#one).\n'
+doc b.md $'# Two\n'
+test_check clean 0 '' "$(checked 2 2 1 2)" paths b.md a.md
+
+dir twice
+doc a.md $'# One\n'
+test_check twice 0 '' "$(checked 1 1 0 0)" paths a.md a.md
+
+# A document that cannot be read is named with the reason, and the rest are
+# still checked.
+dir unreadable
+mkdir d.md
+printf '# Caf\xe9\n' >latin1.md
+doc ok.md $'[x](gone.md)\n'
+test_check unreadable 1 '' "lint/markdown-links: d.md: Is a directory
+lint/markdown-links: latin1.md: not UTF-8 at byte 5
+lint/markdown-links: missing.md: No such file or directory
+lint/markdown-links: ok.md:1: link to gone.md, which does not exist
+$(checked 4 0 1 0)" paths d.md latin1.md missing.md ok.md
+
+# A name that is not UTF-8 is decoded as the filesystem decodes it, so it still
+# opens.
+dir non-utf-8-name
+doc $'\xe9.md' $'# A\n'
+test_check non-utf-8-name 0 '' "$(checked 1 1 0 0)" paths $'\xe9.md'
+
+test_check none 0 '' "$(checked 0 0 0 0)" "$script"
+
+dir one-slug
+doc a.md $'# One\n\n## One\n'
+test_check one-slug 1 '' "lint/markdown-links: a.md: repeats heading slug(s) one; $slug_finding
+$(checked 1 2 0 0)" paths a.md
+
+dir by-file-then-line
+doc a.md $'# One\n\n# One\n\n[x](gone.md)\n'
+doc b.md $'[x](#nowhere)\n\n\n\n\n\n\n\n\n[y](gone.md)\n'
+test_check by-file-then-line 1 '' "lint/markdown-links: a.md: repeats heading slug(s) one; $slug_finding
+lint/markdown-links: a.md:5: link to gone.md, which does not exist
+lint/markdown-links: b.md:1: link to #nowhere, whose heading does not exist
+lint/markdown-links: b.md:10: link to gone.md, which does not exist
+$(checked 2 2 2 1)" paths b.md a.md
+
+# Under the C locale, with UTF-8 mode and locale coercion off, Python's
+# default encoding is ASCII, which cannot read the é.
+dir utf-8
+doc a.md $'# Café\n\n[it](#café)\n'
+test_check utf-8 0 '' "$(checked 1 1 0 1)" \
+    env LC_ALL=C PYTHONUTF8=0 PYTHONCOERCECLOCALE=0 bash -c \
+    "printf '%s\0' a.md | $quoted"
+
+# stdin is open for writing alone, so a read of it would fail rather than
+# return nothing.
+: >"$test_tmp/sink"
+test_usage usage 'lint/markdown-links < PATHS' \
+    bash -c "$quoted a.md 0>$(printf %q "$test_tmp/sink")"
+
+test_finish

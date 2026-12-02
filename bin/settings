@@ -45,12 +45,16 @@ md_files() {
     printf '%s\0' README.md
 }
 
+md_links_files() {
+    printf '%s\0' README.md
+}
+
 dotenv_files() {
     printf '%s\0' .env.example
 }
 
 python_files() {
-    files_shebang python3 kubernetes
+    files_shebang python3 kubernetes lint
 }
 
 # Debian's python3-coverage installs no start-up hook, so a sitecustomize on

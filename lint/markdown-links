@@ -1,0 +1,503 @@
+#!/usr/bin/env -S python3 -W error
+"""Check the links, anchors and heading slugs of Markdown documents, which
+`pandoc --from=gfm` would otherwise render wrong in silence.
+
+Paths arrive NUL-separated on stdin. Fails where an inline link or image names a local
+file that does not exist, is rooted at / or climbs out of the working directory, where
+its anchor into a document given names no heading in it, where a document repeats the
+slug of an ATX heading, or where a document cannot be read or is not UTF-8. Only the
+documents given are read, so an anchor into any other is left unchecked.
+"""
+
+import os
+import re
+import sys
+import unicodedata
+from collections import Counter
+from pathlib import Path
+from urllib.parse import unquote
+
+PROG = "lint/markdown-links"
+
+# The ASCII punctuation a backslash makes literal.
+PUNCT = r"[!-/:-@\[-`{-~]"
+ESCAPE = re.compile(rf"\\({PUNCT})")
+# The blockquotes and list items a line opens: a blockquote's >, with the one space it
+# may take, and a list item's bullet or number, with the spaces after it, which set how
+# far the item's later lines are indented. Each may follow any indentation, as one in a
+# nested list does, so a fence opened on a list item's marker line or in a blockquote,
+# as mdformat writes a list item that opens with code, is not missed and its indented
+# close not taken for an opening that hides the rest of the document.
+CONTAINER = re.compile(r"([ \t]*)(?:(>)[ \t]?|((?:[-+*]|\d{1,9}[.)])[ \t]+))")
+CONTAINERS = re.compile(rf"(?:{CONTAINER.pattern})*")
+BLOCKQUOTE = re.compile(r"[ \t]*>[ \t]?")
+# CommonMark's fence, after its containers: a run of three or more of one marker, then
+# an info string, which after a backtick run may hold no backtick, so a line such as
+# ```x``` is inline code.
+FENCE = re.compile(r"[ \t]*(`{3,}|~{3,})(.*)")
+FRONT_MATTER_OPEN = re.compile(r"\A---\s*\Z")
+# pandoc closes a YAML block on either.
+FRONT_MATTER_CLOSE = re.compile(r"\A(?:---|\.\.\.)\s*\Z")
+# After its containers, a heading may be indented up to three spaces; four make it
+# indented code.
+HEADING = re.compile(r" {0,3}#{1,6}[ \t]+(.*)")
+# A thematic break, three or more of one of -, * and _, which may be spaced, and which
+# CommonMark reads before a list item, so - - - is one.
+THEMATIC_BREAK = re.compile(r" {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*")
+# A setext heading's underline, which ends the paragraph above it.
+SETEXT_UNDERLINE = re.compile(r" {0,3}(?:=+|-+)[ \t]*")
+# CommonMark's HTML blocks, each opening after at most three spaces. The first five end
+# on the line holding their closing string, which may be the line that opens them.
+HTML_UNTIL = [
+    (
+        re.compile(r" {0,3}<(?:pre|script|style|textarea)(?:[ \t>]|\Z)", re.IGNORECASE),
+        re.compile(r"</(?:pre|script|style|textarea)>", re.IGNORECASE),
+    ),
+    (re.compile(r" {0,3}<!--"), re.compile(r"-->")),
+    (re.compile(r" {0,3}<\?"), re.compile(r"\?>")),
+    (re.compile(r" {0,3}<![A-Za-z]"), re.compile(r">")),
+    (re.compile(r" {0,3}<!\[CDATA\["), re.compile(r"\]\]>")),
+]
+# The sixth ends at a blank line, and opens on one of these tags, open or closing. The
+# names are CommonMark 0.31.2's, with source, which GitHub's older spec has in place of
+# search.
+HTML_BLOCK = re.compile(
+    r" {0,3}</?(?:address|article|aside|base|basefont|blockquote|body|caption|center"
+    r"|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer"
+    r"|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu"
+    r"|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|source|summary"
+    r"|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:[ \t>]|/>|\Z)",
+    re.IGNORECASE,
+)
+# CommonMark's raw HTML tags, as they stand inline.
+ATTRIBUTE = (
+    r"[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*"
+    r"""(?:[ \t]*=[ \t]*(?:[^ \t"'=<>`]+|'[^']*'|"[^"]*"))?"""
+)
+OPEN_TAG = rf"<[A-Za-z][A-Za-z0-9-]*(?:{ATTRIBUTE})*[ \t]*/?>"
+CLOSING_TAG = r"</[A-Za-z][A-Za-z0-9-]*[ \t]*>"
+# The seventh, which also ends at a blank line, is any other whole tag alone on its
+# line, and cannot interrupt a paragraph.
+HTML_TAG_LINE = re.compile(
+    rf" {{0,3}}(?!</?(?:pre|script|style|textarea)(?![A-Za-z0-9-]))"
+    rf"(?:{OPEN_TAG}|{CLOSING_TAG})[ \t]*"
+)
+# pandoc drops a raw HTML tag or comment from a heading's text, as GitHub's rendering
+# does, but for a tag opening with <br as written, such as <br/>, which its stringify
+# reads as a space.
+INLINE_HTML = re.compile(rf"{OPEN_TAG}|{CLOSING_TAG}|<!--.*?-->")
+# A backslash escape, a code span, which opens and closes on runs of the same number of
+# backticks, so one written with two may hold a single one, or a run of backticks that
+# closes no span and so is literal. Matched from the left, whichever comes first wins:
+# an escaped backtick opens no span, though the backtick after it may, and a backslash
+# inside a span is literal. Each run is taken whole, as a span's or a literal one, so
+# none is opened from its middle.
+INLINE = re.compile(
+    rf"\\(?P<escaped>{PUNCT})"
+    r"|(?P<run>`+)(?!`)(?P<code>.*?)(?<!`)(?P=run)(?!`)"
+    r"|`+"
+)
+# Links are matched with each backslash escape set aside as a numbered mark, so an
+# escaped delimiter, bracket or parenthesis is never taken for markup. A destination in
+# <...> may hold spaces; any other may not open with <, and ends at the first space or
+# unescaped ), so one holding parentheses is cut short. A title may follow in "", ''
+# or ().
+DESTINATION = (
+    r"\s*(<[^<>\n]*>|(?!<)[^)\s]+)"
+    r"""(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*"""
+)
+# The text may hold one image, so a linked image yields the image's target as group 1
+# and the link's as group 2. An image alone matches from its [, as a link.
+LINK = re.compile(
+    rf"\[[^\]\[]*(?:!\[[^\]\[]*\]\({DESTINATION}\)[^\]\[]*)?\]\({DESTINATION}\)"
+)
+# A scheme, as CommonMark reads one, or a network-path reference.
+EXTERNAL = re.compile(r"\A(?:[A-Za-z][A-Za-z0-9+.-]*:|//)")
+# Underscore emphasis, which opens and closes on whole runs of one length that no
+# letter, digit or underscore touches from outside, so snake_case stays as it is. `*`
+# needs no rule, since slug drops it with the other punctuation.
+UNDERSCORE = re.compile(r"(?<!\w)(_+)(?![\s_])(.+?)(?<![\s_])\1(?!\w)")
+MARKDOWN_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+# A code span or backslash escape set aside, by its number.
+MARK = re.compile(r"\0(\d+)\0")
+# pandoc reads a run of spaces and tabs in the source as one space, before it drops any
+# markup, so the spaces either side of a dropped tag or a link's brackets both stay.
+SPACES = re.compile(r"[ \t]+")
+LINE = re.compile(r"\A(\d+): ")
+
+
+def front_matter_end(lines):
+    """The index of the line after a YAML front matter block, or 0 where there is none.
+
+    As pandoc reads one, a block opens with --- on the first line, not followed by a
+    blank line, and closes on the next --- or ...; otherwise the first --- is a thematic
+    break and every line is Markdown.
+    """
+    if not FRONT_MATTER_OPEN.match(lines[0]) or len(lines) < 2 or not lines[1].strip():
+        return 0
+    for i, line in enumerate(lines[1:], start=1):
+        if FRONT_MATTER_CLOSE.match(line):
+            return i + 1
+    return 0
+
+
+def containers(line):
+    """The containers a line opens, and the rest of the line after them.
+
+    Each is > for a blockquote or, for a list item, the indentation its later lines
+    need, counting tabs to stops of four.
+    """
+    prefix = CONTAINERS.match(line).group(0)
+    found = [
+        ">" if m.group(2) else len((m.group(1) + m.group(3)).expandtabs(4))
+        for m in CONTAINER.finditer(prefix)
+    ]
+    return found, line[len(prefix) :]
+
+
+def within(line, opened):
+    """The rest of a line inside the containers opened, or None where it leaves one.
+
+    A blockquote goes on only on a line holding its >, and a list item on a blank line
+    or one indented as far as its content.
+    """
+    rest = line
+    for c in opened:
+        if c == ">":
+            m = BLOCKQUOTE.match(rest)
+            if m is None:
+                return None
+            rest = rest[m.end() :]
+        elif not rest.strip():
+            return ""
+        else:
+            body = rest.lstrip(" \t")
+            indent = len(rest[: len(rest) - len(body)].expandtabs(4))
+            if indent < c:
+                return None
+            rest = " " * (indent - c) + body
+    return rest
+
+
+def thematic_break(line):
+    """Whether a line is a thematic break, after any of the containers it opens."""
+    prefix = CONTAINERS.match(line).group(0)
+    starts = [0, *(m.end() for m in CONTAINER.finditer(prefix))]
+    return any(THEMATIC_BREAK.fullmatch(line, i) for i in starts)
+
+
+def fence_closes(marker):
+    """A test of whether a line closes the fence opened with marker: a run of its own
+    marker at least as long, with nothing after it, so a ``` inside a ~~~ or ```` block
+    is content."""
+
+    def closes(rest):
+        m = FENCE.fullmatch(rest)
+        return (
+            m is not None
+            and m.group(1)[0] == marker[0]
+            and len(m.group(1)) >= len(marker)
+            and not m.group(2).strip()
+        )
+
+    return closes
+
+
+def html_block(rest, paragraph):
+    """A test of whether a line closes the HTML block rest opens, or None where it opens
+    none."""
+    for start, end in HTML_UNTIL:
+        if start.match(rest):
+            return lambda line, end=end: end.search(line) is not None
+    if HTML_BLOCK.match(rest) or (not paragraph and HTML_TAG_LINE.fullmatch(rest)):
+        return lambda line: not line.strip()
+    return None
+
+
+def prose_lines(text):
+    """Every line outside front matter, fenced blocks and HTML blocks, as (zero-based
+    index, line).
+
+    Lines inside a fence are code, and lines inside an HTML block are HTML, so neither
+    follows the rules below. Each block keeps the containers it opened in, and ends
+    with them, as a fence in a list item ends where the item does, while a line that
+    only looks like its close, such as > ``` inside a fence opened outside a
+    blockquote, is its content.
+    """
+    lines = text.split("\n")
+    out = []
+    block = None
+    # Whether the last line was a paragraph's, which an HTML tag alone cannot interrupt.
+    # A heading, thematic break or setext underline ends one.
+    paragraph = False
+    for i in range(front_matter_end(lines), len(lines)):
+        line = lines[i]
+        if block is not None:
+            opened, closes = block
+            rest = within(line, opened)
+            if rest is not None:
+                if closes(rest):
+                    block = None
+                continue
+            block = None
+            paragraph = False
+        opened, rest = containers(line)
+        m = FENCE.fullmatch(rest)
+        if m is not None and not (m.group(1)[0] == "`" and "`" in m.group(2)):
+            block = opened, fence_closes(m.group(1))
+            paragraph = False
+            continue
+        closes = html_block(rest, paragraph)
+        if closes is not None:
+            if not closes(rest):
+                block = opened, closes
+            paragraph = False
+            continue
+        out.append((i, line))
+        paragraph = (
+            bool(rest.strip())
+            and HEADING.fullmatch(rest) is None
+            and not thematic_break(line)
+            and not (paragraph and SETEXT_UNDERLINE.fullmatch(rest))
+        )
+    return out
+
+
+def code_text(m):
+    """A code span's text, less the one space CommonMark strips from each side of a
+    span that begins and ends with one and is not all spaces."""
+    s = m.group("code")
+    if s.startswith(" ") and s.endswith(" ") and s.strip(" "):
+        s = s[1:-1]
+    return s
+
+
+def slug_char(c):
+    """A character as pandoc's gfm identifiers have it: whitespace becomes -, and a
+    letter, number, combining mark, connector such as _, or - is kept."""
+    category = unicodedata.category(c)
+    if c in "\t\n\v\f\r " or category == "Zs":
+        return "-"
+    if category[0] in "LMN" or category == "Pc" or c == "-":
+        return c
+    return ""
+
+
+def set_aside(text, escaped, code):
+    """text with each backslash escape and code span set aside as a numbered mark, and
+    a function that puts back, for each mark, what escaped or code gave for it.
+
+    A span for which code gives None is dropped, and a run of backticks that closes no
+    span is left as written, so a later expression sees neither code nor an escaped
+    character as markup.
+    """
+    marks = []
+
+    def mark(m):
+        if m.group("escaped"):
+            kept = escaped(m)
+        elif m.group("run"):
+            kept = code(m)
+            if kept is None:
+                return ""
+        else:
+            return m.group(0)
+        marks.append(kept)
+        return f"\0{len(marks) - 1}\0"
+
+    def put_back(s):
+        return MARK.sub(lambda m: marks[int(m.group(1))], s)
+
+    return INLINE.sub(mark, text), put_back
+
+
+def slug(heading):
+    """pandoc's gfm identifier for a heading, as it treats plain text, code, emphasis,
+    links and raw HTML.
+
+    GitHub's anchor is the same but for whitespace, <br> and an empty slug: GitHub
+    turns each space into - and drops other whitespace and every tag, where pandoc
+    reads a run of spaces and tabs as one space, turns that and any other whitespace
+    into -, reads <br> as a space, and names a heading left with nothing section.
+
+    Code spans and backslash-escaped characters are set aside while links, raw HTML
+    and emphasis are stripped, so their text is kept as written, underscores included.
+    Links go before emphasis, so an underscore in a URL pairs with none in the text,
+    and emphasis is stripped until none is left, so nested runs unwrap from the
+    outside. The text is lowercased last, as pandoc does, since it tells <br> from <BR>.
+    """
+    s, put_back = set_aside(
+        heading.strip(" \t"), lambda m: m.group("escaped"), code_text
+    )
+    s = SPACES.sub(" ", s)
+    s = MARKDOWN_LINK.sub(r"\1", s)
+    s = INLINE_HTML.sub(lambda m: " " if m.group(0).startswith("<br") else "", s)
+    while (stripped := UNDERSCORE.sub(r"\2", s)) != s:
+        s = stripped
+    return "".join(map(slug_char, put_back(s).lower())) or "section"
+
+
+def headings(text):
+    out = []
+    for _, line in prose_lines(text):
+        m = HEADING.fullmatch(containers(line)[1])
+        if m:
+            out.append(slug(m.group(1)))
+    return out
+
+
+def check_links(doc, text, anchors, fail):
+    """Resolve every local link, and every anchor into a document we hold.
+
+    Both sides are resolved to absolute paths before comparison. Keyed on the paths as
+    given, a link from docs/A.md to B.md would match no document and the anchor check
+    would quietly cover nothing.
+    """
+    n_links = n_anchors = 0
+
+    for i, line in prose_lines(text):
+        # Code is dropped, and escapes are put back as written once a target is found.
+        prose, put_back = set_aside(line, lambda m: m.group(0), lambda _: None)
+        for match in LINK.findall(prose):
+            for target in map(put_back, filter(None, match)):
+                if target.startswith("<"):
+                    target = target[1:-1]
+                if EXTERNAL.match(target):
+                    continue
+
+                # The anchor is the whole of the target after the first #, and a query
+                # sits between the path and it, once backslash escapes are undone.
+                path, _, anchor = ESCAPE.sub(r"\1", target).partition("#")
+                path = unquote(path.partition("?")[0])
+                # Checked once decoded, since %2Fetc would resolve from / too.
+                if path.startswith("/"):
+                    fail.append(
+                        f"{doc}:{i + 1}: link to {target}, which is rooted at / "
+                        "rather than its document's directory"
+                    )
+                    continue
+                # Taken as written, as a URL's .. is, rather than through symlinks, and
+                # refused for the same reason as a path from /.
+                climbed = os.path.normpath(
+                    os.path.join(os.path.relpath(doc.parent), path)
+                )
+                if path and (climbed == ".." or climbed.startswith("../")):
+                    fail.append(
+                        f"{doc}:{i + 1}: link to {target}, which climbs out of the "
+                        "working directory"
+                    )
+                    continue
+                # A NUL, which %00 decodes to, names no file, and resolve refuses it.
+                if "\0" in path:
+                    resolved = None
+                elif path:
+                    resolved = Path(doc.parent, path).resolve()
+                else:
+                    resolved = doc.resolve()
+
+                if path:
+                    n_links += 1
+                    if resolved is None or not resolved.exists():
+                        fail.append(
+                            f"{doc}:{i + 1}: link to {target}, which does not exist"
+                        )
+                        continue
+
+                if anchor and resolved in anchors:
+                    n_anchors += 1
+                    if anchor not in anchors[resolved]:
+                        fail.append(
+                            f"{doc}:{i + 1}: link to {target}, "
+                            "whose heading does not exist"
+                        )
+
+    return n_links, n_anchors
+
+
+def check_heading_slugs(doc, found, fail):
+    dupes = sorted(h for h, n in Counter(found).items() if n > 1)
+    if dupes:
+        fail.append(
+            f"{doc}: repeats heading slug(s) {', '.join(dupes)}; pandoc "
+            "disambiguates the second silently, so an anchor reaches the "
+            "wrong section"
+        )
+
+
+def read(doc, fail):
+    """The document's text, less a byte order mark, as pandoc reads it, or None with
+    the reason in fail where it cannot be read.
+
+    Read as text, each CRLF or lone CR becomes LF, as each ends a line in CommonMark.
+    """
+    try:
+        return doc.read_text(encoding="utf-8").removeprefix("\ufeff")
+    except OSError as e:
+        fail.append(f"{doc}: {e.strerror}")
+    except UnicodeDecodeError as e:
+        fail.append(f"{doc}: not UTF-8 at byte {e.start}")
+    return None
+
+
+def by_line(doc, findings):
+    """One document's findings in line order, those naming no line first.
+
+    Sorted as text, line 10 would come before line 2.
+    """
+
+    def line(finding):
+        m = LINE.match(finding.removeprefix(f"{doc}:"))
+        return int(m.group(1)) if m else 0
+
+    return sorted(findings, key=lambda finding: (line(finding), finding))
+
+
+def main(argv):
+    if len(argv) != 1:
+        print(f"Usage: {PROG} < PATHS", file=sys.stderr)
+        return 2
+
+    # Decoded as the filesystem decodes names, so one that is not UTF-8 still opens.
+    paths = os.fsdecode(sys.stdin.buffer.read()).split("\0")
+    docs = sorted({Path(p) for p in paths if p})
+
+    fail = {doc: [] for doc in docs}
+    texts = {}
+
+    for doc in docs:
+        text = read(doc, fail[doc])
+        if text is not None:
+            texts[doc] = text
+
+    found_by_doc = {doc: headings(text) for doc, text in texts.items()}
+    anchors = {doc.resolve(): set(found) for doc, found in found_by_doc.items()}
+
+    n_headings = n_links = n_anchors = 0
+
+    for doc, text in texts.items():
+        found = found_by_doc[doc]
+        n_headings += len(found)
+
+        check_heading_slugs(doc, found, fail[doc])
+
+        links, anchor_hits = check_links(doc, text, anchors, fail[doc])
+        n_links += links
+        n_anchors += anchor_hits
+
+    for doc in docs:
+        for finding in by_line(doc, fail[doc]):
+            print(f"{PROG}: {finding}", file=sys.stderr)
+
+    # After the findings, as the other lints print it, so a long list of them cannot
+    # push it out of sight.
+    print(
+        f"{PROG}: checked {len(docs)} document(s), {n_headings} heading(s), "
+        f"{n_links} file link(s), {n_anchors} anchor(s)",
+        file=sys.stderr,
+    )
+
+    return 1 if any(fail.values()) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

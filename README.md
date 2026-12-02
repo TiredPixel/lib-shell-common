@@ -10,10 +10,10 @@ The scripts also run these, which a repository needs wherever it runs them:
 
 - `docker/`: git, and the docker CLI with BuildKit and Compose v2; `docker/upgrade` also runs `curl`, `sha256sum` and `timeout`; for a `# TRACK LOCK` line it also runs `jq`, and a container of the image the lock resolves in, with network
 - `github/`: git; `gh` and `jq` for `github/review-gate`; `base64` and `tr` for `github/tags-fetch`
-- `lint/`: mikefarah's `yq` and `diff` for `lint/yaml-keys`; `jq` and `diff` for `lint/json-keys`; `jq` for `lint/dockerfile-locks` where a `RUN` is in exec form; kubeconform for `lint/kubernetes`
+- `lint/`: mikefarah's `yq` and `diff` for `lint/yaml-keys`; `jq` and `diff` for `lint/json-keys`; `jq` for `lint/dockerfile-locks` where a `RUN` is in exec form; kubeconform for `lint/kubernetes`; python3 for `lint/markdown-links`
 - `kubernetes/`: python3
 - `project/`: git and `make`; the docker CLI with Compose v2 for `project/start` and `project/stop`, which `project/build` and `project/upgrade` also run, with a Compose whose `up` takes `--pull`, `--wait` and `--wait-timeout`, and whose `pull` takes `--ignore-buildable`, for `project/start`; `script` for `project/upgrade`; `timeout` for `project/tag-list-origin`, which `project/tag-create` runs
-- `runner/`: for each pass a repository's settings define, its tools: ShellCheck and shfmt, hadolint and dockerfmt, Compose, checkmake, yq and yamllint, actionlint, kubeconform, jq, taplo, mdformat, dotenv-linter, ruff, semistandard, Prettier and ansible-lint; kcov for `runner/coverage`, with python3's coverage where the settings measure Python; git and the docker CLI with Compose v2 for `runner/format-host`, which runs on the host
+- `runner/`: for each pass a repository's settings define, its tools: ShellCheck and shfmt, hadolint and dockerfmt, Compose, checkmake, yq and yamllint, actionlint, kubeconform, jq, taplo, mdformat, python3, dotenv-linter, ruff, semistandard, Prettier and ansible-lint; kcov for `runner/coverage`, with python3's coverage where the settings measure Python; git and the docker CLI with Compose v2 for `runner/format-host`, which runs on the host
 - `testing/` and `shell/`: Bash alone
 - `ansible/`: ansible-lint, and `jq` for `ansible/inventory-ssh-known-hosts`
 - `helm/`: Helm 4 and kubectl
@@ -64,6 +64,7 @@ Each pass reads a set, a function in `bin/settings` printing NUL-separated paths
 - `json_files` and `json_ordered_files`: jq, with keys sorted or in their own order
 - `toml_files`: taplo
 - `md_files`: mdformat
+- `md_links_files`: `lint/markdown-links`, in `bin/lint` only
 - `dotenv_files`: dotenv-linter
 - `python_files`: ruff
 - `js_files`: semistandard
@@ -428,6 +429,16 @@ git ls-files -z '*.yaml' | lib/shell-common/lint/kubernetes
 
 ```sh
 lib/shell-common/kubernetes/schemas swagger.json /opt/kube-schemas
+```
+
+## Checking Markdown links
+
+`lint/markdown-links` reads NUL-separated Markdown paths on stdin and fails where an inline link or image names a local file that does not exist, where its anchor into one of the documents given names no heading in it, or where a document repeats a heading slug, each of which `pandoc --from=gfm` renders wrong in silence, and where a document cannot be read or is not UTF-8. A target may sit in `<…>` and take a title, either holding its delimiters backslash-escaped, and a linked image's target is checked as well as its link's. A target with a URI scheme, such as `https:` or `tel:`, or opening with `//` is external and passed over; any other has its backslash escapes undone, loses its query, is percent-decoded and resolves against its document's directory. One rooted at `/` once decoded, or climbing with `..` out of the working directory, which is the repository's root as `bin/lint` runs it, fails rather than resolving against the machine the lint runs on, and so does one the lint image's copy of the tree leaves out. An anchor into a document not given is left unchecked, since its headings are not read. ATX headings, including those in a blockquote or list item, are slugged as `pandoc --from=gfm` does, keeping the text of code spans, backslash escapes, emphasis and links, dropping raw HTML tags and comments but for `<br>`, which pandoc reads as a space, and keeping combining marks and connector punctuation; GitHub's anchors differ in whitespace other than single spaces, in `<br>` and in a heading with nothing left to slug, which pandoc names `section`. YAML front matter, as pandoc reads it from the first line after any byte order mark, fenced blocks, HTML blocks, as CommonMark opens and ends them, and inline code are passed over, while a backslash-escaped backtick or bracket is literal, opening no code span or link. A fence closes only on a run of its own marker at least as long as the one that opened it, with nothing after it, within the blockquotes and list items it opened in, so a blockquoted or list-prefixed fence marker inside a fence opened outside them is content, and a fence or HTML block opened on a list item's marker line or in a blockquote ends with them. It names each finding as `lint/markdown-links: PATH:LINE:` or, for a repeated slug or a document it cannot read, `lint/markdown-links: PATH:`, then says how many documents, headings, file links and anchors it checked, and never writes. The rules are stated beside the expressions at the top of `lint/markdown-links`.
+
+It reads lines rather than parsing Markdown, so it leaves some links unchecked or reports them wrongly: reference links and links written in HTML are passed over, as is a link whose text holds brackets other than one image; a link or code span split across lines is read a line at a time; setext headings and an ATX heading's closing `#`s are read wrongly, which mdformat rewrites away in a file `md_files` also names; HTML entities in a heading are slugged as written; a link inside an indented code block is checked as prose, and a fence marker in one, or any fence marker indented four or more spaces, opens a fence that passes over every later line up to its closing marker; a heading, fence or HTML block opened on a later line of a list item, rather than its marker line, is read as though outside the item, so a heading or HTML block indented four or more spaces there is missed and the fence runs to its closing marker even where the item ends first; a target holding unescaped parentheses is cut at the first `)`; and an anchor is not percent-decoded.
+
+```sh
+git ls-files -z '*.md' | lib/shell-common/lint/markdown-links
 ```
 
 ## Checking a release version
