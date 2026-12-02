@@ -40,8 +40,8 @@ checked() {
 }
 
 # Slugs follow pandoc --from=gfm, whose identifiers differ from GitHub's
-# anchors only in whitespace, <br> and an empty heading; each is checked by a
-# link to it that must resolve.
+# anchors only in whitespace, <br>, images and an empty heading; each is
+# checked by a link to it that must resolve.
 dir slug-case
 doc a.md $'# The Three Parts\n\n[x](#the-three-parts)\n'
 test_check slug-case 0 '' "$(checked 1 1 0 1)" paths a.md
@@ -79,6 +79,14 @@ dir slug-nested
 doc a.md $'# __a _b_ c__\n## _see __this__ now_\n## _a __b__\n## [Doc](https://example.com/_x) and _this_\n\n[a](#a-b-c) [b](#see-this-now) [c](#_a-b) [d](#doc-and-this)\n'
 test_check slug-nested 0 '' "$(checked 1 4 0 4)" paths a.md
 
+# An image gives its alt text, alone or in a link's text, and neither the
+# image's target nor the link's is kept, so a linked image gives its alt text,
+# as does each of two images in a link's text.
+dir slug-image
+doc logo.svg ''
+doc a.md $'# [![Logo](logo.svg)](https://example.com)\n## A ![b](https://example.com/b.png) c\n## [d ![e](https://example.com/_e.png) f](https://example.com/_g) and _h_\n## [![i](https://example.com/i.png) ![j](https://example.com/j.png)](https://example.com)\n\n[a](#logo) [b](#a-b-c) [c](#d-e-f-and-h) [d](#i-j)\n'
+test_check slug-image 0 '' "$(checked 1 4 1 4)" paths a.md
+
 # Combining marks and connector punctuation are kept, as pandoc and GitHub keep
 # them, and a decomposed é stays two characters.
 dir slug-unicode
@@ -99,11 +107,12 @@ test_check slug-empty 1 '' "lint/markdown-links: a.md: repeats heading slug(s) s
 $(checked 1 2 0 0)" paths a.md
 
 # A raw HTML tag or comment in a heading is dropped, while one in a code span
-# is code.
+# is code, and a backtick ends an unquoted attribute value, so <b c=`x`> is
+# text and code rather than a tag.
 dir slug-html
-doc a.md $'# A <code>b</code><!-- c -->\n## `<b>` tag\n\n[a](#a-b) [b](#b-tag) [c](#a-codebcode)\n'
-test_check slug-html 1 '' "lint/markdown-links: a.md:4: link to #a-codebcode, whose heading does not exist
-$(checked 1 2 0 3)" paths a.md
+doc a.md $'# A <code>b</code><!-- c -->\n## `<b>` tag\n## a <b c=`x`> d\n\n[a](#a-b) [b](#b-tag) [c](#a-codebcode) [d](#a-b-cx-d)\n'
+test_check slug-html 1 '' "lint/markdown-links: a.md:5: link to #a-codebcode, whose heading does not exist
+$(checked 1 3 0 4)" paths a.md
 
 # pandoc reads a run of spaces as one space before it drops markup, so the
 # spaces either side of a dropped comment or a link's brackets both stay, and
@@ -412,6 +421,11 @@ for target in http://example.com/x.md#y https://example.com/x.md#y \
     test_check "external $target" 0 '' "$(checked 1 0 0 0)" paths a.md
 done
 
+# A target's backslash escapes are undone before its scheme or // is read.
+dir external-escaped
+doc a.md $'See [a](https\\://example.com) and [b](\\/\\/example.com/x.md).\n'
+test_check external-escaped 0 '' "$(checked 1 0 0 0)" paths a.md
+
 dir inline-code
 doc a.md $'Write `[it](missing.md)` like that.\n'
 test_check inline-code 0 '' "$(checked 1 0 0 0)" paths a.md
@@ -433,6 +447,21 @@ $(checked 1 0 1 0)" paths a.md
 dir inline-code-escaped
 doc a.md $'Type \\` then see [doc](gone.md) and `x`.\nThen \\``[x](gone2.md)` is code.\n'
 test_check inline-code-escaped 1 '' "lint/markdown-links: a.md:1: link to gone.md, which does not exist
+$(checked 1 0 1 0)" paths a.md
+
+# A code span between a link's text and its target leaves no link, as
+# CommonMark reads text then code, while links either side of a span are read.
+dir inline-code-between
+doc a.md $'[label]`code`(missing.md) and [a](gone1.md) `x` [b](gone2.md)\n'
+test_check inline-code-between 1 '' "lint/markdown-links: a.md:1: link to gone1.md, which does not exist
+lint/markdown-links: a.md:1: link to gone2.md, which does not exist
+$(checked 1 0 2 0)" paths a.md
+
+# A code span ends a target, so one whose span holds a space leaves no link, as
+# CommonMark reads text then code, while a link after it is read.
+dir inline-code-target
+doc a.md $'[c](x` y `.md) and [d](gone.md)\n'
+test_check inline-code-target 1 '' "lint/markdown-links: a.md:1: link to gone.md, which does not exist
 $(checked 1 0 1 0)" paths a.md
 
 # An escaped bracket is literal, so it neither opens a link nor closes a link's
@@ -490,6 +519,12 @@ lint/markdown-links: latin1.md: not UTF-8 at byte 5
 lint/markdown-links: missing.md: No such file or directory
 lint/markdown-links: ok.md:1: link to gone.md, which does not exist
 $(checked 4 0 1 0)" paths d.md latin1.md missing.md ok.md
+
+# A NUL is read as U+FFFD, as CommonMark reads it, so one shaped like the marks the
+# tool sets text aside with is plain text.
+dir nul
+printf '# a\0009\000b\n\n[x](#a9b)\n' >a.md
+test_check nul 0 '' "$(checked 1 1 0 1)" paths a.md
 
 # A name that is not UTF-8 is decoded as the filesystem decodes it, so it still
 # opens.

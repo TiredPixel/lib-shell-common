@@ -84,7 +84,8 @@ HTML_TAG_LINE = re.compile(
 )
 # pandoc drops a raw HTML tag or comment from a heading's text, as GitHub's rendering
 # does, but for a tag opening with <br as written, such as <br/>, which its stringify
-# reads as a space.
+# reads as a space. A code span's mark holds a backtick, so it ends an unquoted
+# attribute value as the span's own backtick does, and <b c=`x`> is text and code.
 INLINE_HTML = re.compile(rf"{OPEN_TAG}|{CLOSING_TAG}|<!--.*?-->")
 # A backslash escape, a code span, which opens and closes on runs of the same number of
 # backticks, so one written with two may hold a single one, or a run of backticks that
@@ -97,13 +98,16 @@ INLINE = re.compile(
     r"|(?P<run>`+)(?!`)(?P<code>.*?)(?<!`)(?P=run)(?!`)"
     r"|`+"
 )
-# Links are matched with each backslash escape set aside as a numbered mark, so an
-# escaped delimiter, bracket or parenthesis is never taken for markup. A destination in
-# <...> may hold spaces; any other may not open with <, and ends at the first space or
-# unescaped ), so one holding parentheses is cut short. A title may follow in "", ''
-# or ().
+# Links are matched with each backslash escape and code span set aside as a numbered
+# mark, an escape's \0N\0 and a span's \0`N\0, so an escaped delimiter, bracket or
+# parenthesis is never taken for markup, and none is matched across a span, as in
+# [a]`b`(c), which CommonMark reads as text and code. A destination is built of plain
+# characters and escapes' marks alone, so a span's mark ends it. One in <...> may hold
+# spaces; any other may not open with <, and ends at the first space or unescaped ), so
+# one holding parentheses is cut short. A title may follow in "", '' or ().
+ESCAPE_MARK = r"\0\d+\0"
 DESTINATION = (
-    r"\s*(<[^<>\n]*>|(?!<)[^)\s]+)"
+    rf"\s*(<(?:[^<>\n\0]|{ESCAPE_MARK})*>|(?!<)(?:[^)\s\0]|{ESCAPE_MARK})+)"
     r"""(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*"""
 )
 # The text may hold one image, so a linked image yields the image's target as group 1
@@ -111,15 +115,19 @@ DESTINATION = (
 LINK = re.compile(
     rf"\[[^\]\[]*(?:!\[[^\]\[]*\]\({DESTINATION}\)[^\]\[]*)?\]\({DESTINATION}\)"
 )
-# A scheme, as CommonMark reads one, or a network-path reference.
+# A scheme, as CommonMark reads one, or a network-path reference, in a target whose
+# backslash escapes are undone, so https\://x is external too.
 EXTERNAL = re.compile(r"\A(?:[A-Za-z][A-Za-z0-9+.-]*:|//)")
 # Underscore emphasis, which opens and closes on whole runs of one length that no
 # letter, digit or underscore touches from outside, so snake_case stays as it is. `*`
 # needs no rule, since slug drops it with the other punctuation.
 UNDERSCORE = re.compile(r"(?<!\w)(_+)(?![\s_])(.+?)(?<![\s_])\1(?!\w)")
+# In a heading, an image gives its alt text and a link its text, and images go first,
+# so a linked image gives the image's alt text and neither target.
+MARKDOWN_IMAGE = re.compile(r"!\[([^\]]*)\]\([^)]*\)")
 MARKDOWN_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 # A code span or backslash escape set aside, by its number.
-MARK = re.compile(r"\0(\d+)\0")
+MARK = re.compile(r"\0`?(\d+)\0")
 # pandoc reads a run of spaces and tabs in the source as one space, before it drops any
 # markup, so the spaces either side of a dropped tag or a link's brackets both stay.
 SPACES = re.compile(r"[ \t]+")
@@ -284,26 +292,23 @@ def slug_char(c):
 
 
 def set_aside(text, escaped, code):
-    """text with each backslash escape and code span set aside as a numbered mark, and
-    a function that puts back, for each mark, what escaped or code gave for it.
+    """text with each backslash escape set aside as \0N\0 and each code span as \0`N\0,
+    and a function that puts back, for each mark, what escaped or code gave for it.
 
-    A span for which code gives None is dropped, and a run of backticks that closes no
-    span is left as written, so a later expression sees neither code nor an escaped
-    character as markup.
+    A run of backticks that closes no span is left as written, so a later expression
+    sees neither code nor an escaped character as markup.
     """
     marks = []
 
     def mark(m):
         if m.group("escaped"):
-            kept = escaped(m)
+            kept, kind = escaped(m), ""
         elif m.group("run"):
-            kept = code(m)
-            if kept is None:
-                return ""
+            kept, kind = code(m), "`"
         else:
             return m.group(0)
         marks.append(kept)
-        return f"\0{len(marks) - 1}\0"
+        return f"\0{kind}{len(marks) - 1}\0"
 
     def put_back(s):
         return MARK.sub(lambda m: marks[int(m.group(1))], s)
@@ -313,23 +318,27 @@ def set_aside(text, escaped, code):
 
 def slug(heading):
     """pandoc's gfm identifier for a heading, as it treats plain text, code, emphasis,
-    links and raw HTML.
+    images, links and raw HTML.
 
-    GitHub's anchor is the same but for whitespace, <br> and an empty slug: GitHub
-    turns each space into - and drops other whitespace and every tag, where pandoc
-    reads a run of spaces and tabs as one space, turns that and any other whitespace
-    into -, reads <br> as a space, and names a heading left with nothing section.
+    GitHub's anchor is the same but for whitespace, <br>, images and an empty slug:
+    GitHub turns each space into - and drops other whitespace and every tag, an image's
+    alt text with it, since it slugs the heading's rendered text, where pandoc reads a
+    run of spaces and tabs as one space, turns that and any other whitespace into -,
+    reads <br> as a space, keeps an image's alt text, and names a heading left with
+    nothing section.
 
-    Code spans and backslash-escaped characters are set aside while links, raw HTML
-    and emphasis are stripped, so their text is kept as written, underscores included.
-    Links go before emphasis, so an underscore in a URL pairs with none in the text,
-    and emphasis is stripped until none is left, so nested runs unwrap from the
-    outside. The text is lowercased last, as pandoc does, since it tells <br> from <BR>.
+    Code spans and backslash-escaped characters are set aside while images, links, raw
+    HTML and emphasis are stripped, so their text is kept as written, underscores
+    included. Images and links go before emphasis, so an underscore in a URL pairs with
+    none in the text, and emphasis is stripped until none is left, so nested runs
+    unwrap from the outside. The text is lowercased last, as pandoc does, since it tells
+    <br> from <BR>.
     """
     s, put_back = set_aside(
         heading.strip(" \t"), lambda m: m.group("escaped"), code_text
     )
     s = SPACES.sub(" ", s)
+    s = MARKDOWN_IMAGE.sub(r"\1", s)
     s = MARKDOWN_LINK.sub(r"\1", s)
     s = INLINE_HTML.sub(lambda m: " " if m.group(0).startswith("<br") else "", s)
     while (stripped := UNDERSCORE.sub(r"\2", s)) != s:
@@ -356,18 +365,19 @@ def check_links(doc, text, anchors, fail):
     n_links = n_anchors = 0
 
     for i, line in prose_lines(text):
-        # Code is dropped, and escapes are put back as written once a target is found.
-        prose, put_back = set_aside(line, lambda m: m.group(0), lambda _: None)
+        # A target can hold no code span's mark, and its escapes go back as written.
+        prose, put_back = set_aside(line, lambda m: m.group(0), lambda m: m.group(0))
         for match in LINK.findall(prose):
             for target in map(put_back, filter(None, match)):
                 if target.startswith("<"):
                     target = target[1:-1]
-                if EXTERNAL.match(target):
+                unescaped = ESCAPE.sub(r"\1", target)
+                if EXTERNAL.match(unescaped):
                     continue
 
                 # The anchor is the whole of the target after the first #, and a query
-                # sits between the path and it, once backslash escapes are undone.
-                path, _, anchor = ESCAPE.sub(r"\1", target).partition("#")
+                # sits between the path and it.
+                path, _, anchor = unescaped.partition("#")
                 path = unquote(path.partition("?")[0])
                 # Checked once decoded, since %2Fetc would resolve from / too.
                 if path.startswith("/"):
@@ -428,10 +438,16 @@ def read(doc, fail):
     """The document's text, less a byte order mark, as pandoc reads it, or None with
     the reason in fail where it cannot be read.
 
-    Read as text, each CRLF or lone CR becomes LF, as each ends a line in CommonMark.
+    Read as text, each CRLF or lone CR becomes LF, as each ends a line in CommonMark,
+    and each NUL becomes U+FFFD, as CommonMark replaces it, which also keeps the NULs
+    this tool marks set-aside text with out of the document's own.
     """
     try:
-        return doc.read_text(encoding="utf-8").removeprefix("\ufeff")
+        return (
+            doc.read_text(encoding="utf-8")
+            .removeprefix("\ufeff")
+            .replace("\0", "\ufffd")
+        )
     except OSError as e:
         fail.append(f"{doc}: {e.strerror}")
     except UnicodeDecodeError as e:
