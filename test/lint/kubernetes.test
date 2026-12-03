@@ -49,6 +49,13 @@ test_calls invalid kubeconform "$call" "$call" "$call"
 test_check none 0 '' 'lint/kubernetes: checked 0 file(s)' "$script"
 test_calls none kubeconform
 
+# A last path with no NUL after it is checked, not dropped.
+test_check no-trailing-nul 1 $'fake kubeconform: good\nfake kubeconform: bad' \
+    "lint/kubernetes: b.yaml: not valid
+lint/kubernetes: checked 2 file(s)" \
+    bash -c "printf 'a.yaml\0b.yaml' | $(printf %q "$script")"
+test_calls no-trailing-nul kubeconform "$call" "$call"
+
 test_usage argument 'lint/kubernetes < PATHS' "$script" a.yaml
 
 test_finish
