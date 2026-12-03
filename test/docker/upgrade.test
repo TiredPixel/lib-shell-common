@@ -824,6 +824,15 @@ check hash-var-ampersand $'# TRACK ARG H sha256:https://dl.test/v${W}/t_${W}_lin
 check hash-var-names-nothing $'# TRACK ARG H sha256:https://dl.test/${X}\nARG H=1\n' 1 \
     "TRACK ARG H: \${X} names no ARG X line" $'# TRACK ARG H sha256:https://dl.test/${X}\nARG H=1' "fake curl:"
 
+# A sha256 pin, another or itself, has no value a URL could take.
+check hash-var-names-sha256 $'# TRACK ARG G sha256:https://dl.test/v1.2.3/t_1.2.3_linux\n# TRACK ARG H sha256:https://dl.test/${G}\nARG G=1\nARG H=1\n' 1 \
+    "docker/upgrade: @F@:2: TRACK ARG H: \${G} is a sha256 pin, which no URL can name" \
+    $'# TRACK ARG G sha256:https://dl.test/v1.2.3/t_1.2.3_linux\n# TRACK ARG H sha256:https://dl.test/${G}\nARG G=1\nARG H=1' "fake curl:"
+
+check hash-var-names-itself $'# TRACK ARG H sha256:https://dl.test/${H}\nARG H=1\n' 1 \
+    "docker/upgrade: @F@:1: TRACK ARG H: \${H} is a sha256 pin, which no URL can name" \
+    $'# TRACK ARG H sha256:https://dl.test/${H}\nARG H=1' "fake curl:"
+
 check hash-var-differing $'# TRACK ARG H sha256:https://dl.test/${W}\nARG H=1\nARG W=1\nARG W=2\n' 1 \
     "TRACK ARG H: \${W}: its ARG lines hold different values, 1 2" \
     $'# TRACK ARG H sha256:https://dl.test/${W}\nARG H=1\nARG W=1\nARG W=2'

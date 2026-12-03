@@ -130,15 +130,15 @@
 # OWNER/REPO pinned twice in one file, a FROM naming REPO in another form, a
 # TRACK ARG whose ARG has no default, more than one value or another form, or a
 # lookup that fails: each would otherwise leave a pin where it was with no sign
-# that it had not moved. So does a sha256 pin's ${VAR} naming no ARG, or a
-# TRACK LOCK without stage= in a file without exactly one TRACK FROM. Every pin
-# in every file is checked before any is looked up, and no file is written until
-# every pin has been resolved; each that changes, a lock made, grown or shrunk
-# included, is then written to a temporary file beside where it goes, each
-# directory missing above it made, and only once all are written is each moved
-# into place, through any symbolic link and keeping its file's mode, or at 0644
-# where it is new. A run that fails removes every temporary file and every
-# directory it made that is left empty.
+# that it had not moved. So does a sha256 pin's ${VAR} naming no ARG or a sha256
+# pin, or a TRACK LOCK without stage= in a file without exactly one TRACK FROM.
+# Every pin in every file is checked before any is looked up, and no file is
+# written until every pin has been resolved; each that changes, a lock made,
+# grown or shrunk included, is then written to a temporary file beside where it
+# goes, each directory missing above it made, and only once all are written is
+# each moved into place, through any symbolic link and keeping its file's mode,
+# or at 0644 where it is new. A run that fails removes every temporary file and
+# every directory it made that is left empty.
 #
 # With --record, RECORD is written last, for docker/upgrade-commit: the path of
 # each file written, one to a line, then a blank line, then a line for each
@@ -533,7 +533,13 @@ for data in "${args[@]}"; do
     for url in "${urls[@]}"; do
         refs_in "$url"
         for ref in "${refs[@]}"; do
-            [ -z "${kinds[$ref]:-}" ] || continue
+            case ${kinds[$ref]:-} in
+            sha256)
+                refuse_at "$dockerfile" "${track_at["ARG $data"]}" \
+                    "TRACK ARG $name: \${$ref} is a sha256 pin, which no URL can name"
+                ;;
+            github) continue ;;
+            esac
             scan_arg "$ref" "TRACK ARG $name: \${$ref}"
             resolved[$ref]=$value
         done
