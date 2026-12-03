@@ -516,6 +516,14 @@ check no-pins $'FROM x:1\nRUN true\n' 0 \
     "docker/upgrade: @F@: no # TRACK FROM, # TRACK ARG or # TRACK LOCK line, so there is nothing to re-pin" \
     $'FROM x:1\nRUN true'
 
+# An empty Dockerfile, which pins nothing, is left empty and not reported as
+# written.
+check no-pins-empty '' 0 \
+    "docker/upgrade: @F@: no # TRACK FROM, # TRACK ARG or # TRACK LOCK line, so there is nothing to re-pin" \
+    '' "docker/upgrade: wrote"
+[ ! -s "$test_tmp/no-pins-empty.Dockerfile" ] ||
+    test_fail no-pins-empty "the file is no longer empty"
+
 check from-rewrites $'# TRACK FROM r/x:1\nFROM r/x:1 AS dev\nFROM r/x@'"$old"$'\nFROM r/x:2\nFROM r/xy:1\nFROM base\n' \
     0 "" $'# TRACK FROM r/x:1\nFROM r/x@'"$new"$' AS dev\nFROM r/x@'"$new"$'\nFROM r/x@'"$new"$'\nFROM r/xy:1\nFROM base'
 

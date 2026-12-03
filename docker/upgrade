@@ -1404,7 +1404,7 @@ stage() {
                 [ "${new[$i]}" = "${now[$i]}" ] || break
             done
             # The loop ran to its end, or new is empty.
-            [ ${#new[@]} -eq 0 ] || [ "${new[$i]}" != "${now[$i]}" ] || return 0
+            [ ${#new[@]} -ne 0 ] && [ "${new[$i]}" != "${now[$i]}" ] || return 0
         fi
     fi
     make_dirs "${target%/*}"
