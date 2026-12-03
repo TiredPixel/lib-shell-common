@@ -8,15 +8,16 @@
 # "Approve workflow" or "Approve workflows", and pushes the current branch to
 # origin.
 #
-# Refuses before changing anything when nothing is pending, when a proposal's
-# name is not a letter, digit or underscore followed by letters, digits, dots,
-# dashes and underscores ending .yml or .yaml, which keeps the prompt and paths
-# free of control bytes, when a proposal is not a regular file, when anything is
-# already staged, when a proposal is the same as its live workflow, when a live
-# workflow has local changes or is untracked, on a detached HEAD, with no
-# origin, or with no terminal to ask on. Needs only bash and git, so it runs
-# from a fresh clone of a pushed branch whether the proposal is committed or
-# only in the working tree.
+# Refuses before changing anything when nothing is pending, when
+# .github/workflows.new is not a directory, when a proposal's name is not a
+# letter, digit or underscore followed by letters, digits, dots, dashes and
+# underscores ending .yml or .yaml, which keeps the prompt and paths free of
+# control bytes, when a proposal is not a regular file, when anything is already
+# staged, when a proposal is the same as its live workflow, when a live workflow
+# has local changes or is untracked, on a detached HEAD, with no origin, or with
+# no terminal to ask on. Needs only bash and git, so it runs from a fresh clone
+# of a pushed branch whether the proposal is committed or only in the working
+# tree.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -47,10 +48,15 @@ usage() {
 
 [ $# -eq 0 ] || usage
 
-cd "$(git rev-parse --show-toplevel)"
+# Assigned on its own, so that errexit sees git fail outside a repository.
+toplevel=$(git rev-parse --show-toplevel)
+cd "$toplevel"
 
-if ! [ -d "$new" ]; then
+if ! [ -e "$new" ]; then
     die "nothing to approve: $new/ is absent"
+fi
+if ! [ -d "$new" ]; then
+    die "$new is not a directory"
 fi
 entries_of_new
 if [ ${#entries[@]} -eq 0 ]; then

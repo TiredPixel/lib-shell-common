@@ -10,19 +10,18 @@ shopt -s inherit_errexit failglob
 root=$(readlink -f "$(dirname "$0")/../..")
 # shellcheck source=testing/harness
 source "$root/testing/harness"
+# shellcheck source=test/helpers
+source "$root/test/helpers"
 
 assert=$root/project/release-assert
 
 # Nothing from the caller's configuration reaches the fixtures, and nothing
 # above the scratch dir is taken for a repository. File URLs are refused to
 # submodules by default.
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
+test_git_config protocol.file.allow=always user.name=test \
+    user.email=test@example.com init.defaultBranch=main
+export GIT_TERMINAL_PROMPT=0
 export GIT_CEILING_DIRECTORIES=$test_tmp
-export GIT_CONFIG_COUNT=4
-export GIT_CONFIG_KEY_0=protocol.file.allow GIT_CONFIG_VALUE_0=always
-export GIT_CONFIG_KEY_1=user.name GIT_CONFIG_VALUE_1=test
-export GIT_CONFIG_KEY_2=user.email GIT_CONFIG_VALUE_2=test@example.com
-export GIT_CONFIG_KEY_3=init.defaultBranch GIT_CONFIG_VALUE_3=main
 
 p=project/release-assert
 n=0
@@ -190,11 +189,6 @@ commit already held rather than what is in the tree"
 
 # Any argument is a usage error, refused before the tree is checked.
 fixture
-rc=0
-(cd "$w/app" && "$assert" x) >"$w/out" 2>"$w/err" || rc=$?
-if [ -s "$w/out" ]; then
-    test_fail argument "stdout carries: $(<"$w/out")"
-fi
-expect_exact argument 2 "Usage: $p"
+test_usage argument "$p" env -C "$w/app" "$assert" x
 
 test_finish

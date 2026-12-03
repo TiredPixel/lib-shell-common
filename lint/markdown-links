@@ -9,6 +9,47 @@ climbs out of the working directory, where its anchor into a document given name
 heading in it, where a document repeats a heading slug, or where a document cannot be
 read, is not UTF-8 or is nested too deeply to read. Only the documents given are read,
 so an anchor into any other is left unchecked.
+
+The tool differs from pandoc 3.1.11.1, as compared on 2026-12-03, where markdown-it, as
+it is set up, does: pandoc spells an emoji in a heading as its GitHub name, such as
+`grinning-emoji` for `# 😀 emoji`, which the slug drops; pandoc expands a tab in a
+heading's code span to the next multiple of four columns, so its slug may hold several
+`-` where the tool's holds one; Debian 13's markdown-it-py 3.0.0 follows CommonMark 0.30
+where pandoc follows 0.31.2, so `<!-->` is text rather than a comment, an inline comment
+holding `--`, as one spanning a table's delimiter row does, is text whose links are
+checked, an underscore beside a symbol, as in `£_a_£`, is literal rather than emphasis,
+so its slug keeps it, and `<source>` opens an HTML block even on a paragraph's next line
+while `<search>` does not, the reverse of 0.31.2; a footnote labelled with a space, such
+as `[^x y]`, is read as a link reference definition, so a reference to it is a link, its
+label kept in a heading's slug and the note's first word checked as its target; a line
+such as `    > # I`, a `>` indented four spaces after a blockquote's paragraph,
+continues the blockquote, so its heading is read, where pandoc and CommonMark read it as
+text of the paragraph; a reference link's label matches as markdown-it matches it,
+lowercased then uppercased rather than case-folded, so a dotless `ı` matches `I` and `i`
+in the tool alone; a NUL in a target is read as U+FFFD where pandoc keeps it, `&#0;`
+stays as written where pandoc reads U+FFFD, and a target holding another raw control
+character, such as U+0001, makes no link, so it goes unchecked; pandoc reads a bullet
+list item opening with `[ ]`, `[x]` or `[X]` as a task, the rest of its line as blocks,
+so `- [ ] # A` holds a heading, and a blockquote opening with `[!NOTE]` or another
+alert's name as an alert, where the tool reads each marker as text, or as a shortcut
+reference link where its label is defined; and a bare URL is text, as markdown-it reads
+GFM's autolinks only with linkify-it-py, which the tool goes without since they are
+external, so emphasis inside one in a heading, such as the `_a_` of
+`https://example.com/_a_`, is dropped from the slug where pandoc keeps it, and a link or
+image straight after one, as in `https://example.com/[a](b.md)`, is checked where pandoc
+takes it into the URL.
+
+pandoc also departs from CommonMark and GitHub where the tool does not: a `<!--` in a
+link's destination or title, as in `[a](x.md "<!--")`, opens a comment up to the next
+`-->`, so links in between are text; an unindented line holding only an HTML tag, such
+as `<span>`, ends a blockquote's paragraph and opens an HTML block where CommonMark
+continues the paragraph lazily; a title may follow a `<…>` destination with no space, as
+in `[a](<x.md>"T")`; front matter whose YAML does not parse, or whose mapping has a key
+that is itself a list or mapping, such as `[a]: b`, is an error, which the tool, passing
+it over as front matter, does not report; and pandoc never finishes a document whose
+footnotes refer to each other in a cycle, as one referring to itself does, even where
+none is referenced, while the tool reads such a reference as it reads any other in a
+footnote.
 """
 
 import os
@@ -331,16 +372,22 @@ def read_markdown(text):
     """The slugs of a document's headings, and its links' and images' targets as
     (zero-based line, target), each in the order pandoc reads them.
 
-    A footnote's content is read where it is first referenced. pandoc copies it to
-    each later reference too, which adds nothing to check. One never referenced is
-    dropped, pandoc reads a reference inside a footnote to another as empty text, and
-    it takes the first of two definitions of a label. pandoc never finishes where
-    footnotes refer to each other in a cycle, as one referring to itself does, even
-    where none is referenced, while the tool reads such a reference as any other in a
-    footnote. pandoc gives a heading in a footnote no id, so
-    its slug is None. A link's line is the one its [ or ![ stands on, and a reference
-    link's that of its use, not its definition.
+    A footnote's content is read where it is first referenced. pandoc copies it to each
+    later reference too, which adds nothing to check. One never referenced is dropped,
+    pandoc reads a reference inside a footnote to another as empty text, and it takes
+    the first of two definitions of a label. pandoc never finishes where footnotes refer
+    to each other in a cycle, as one referring to itself does, even where none is
+    referenced, while the tool reads such a reference as any other in a footnote. pandoc
+    gives a heading in a footnote no id, where GitHub gives it one, so its slug is None.
+    A link's line is the one its [ or ![ stands on, and a reference link's that of its
+    use, not its definition.
+
+    A linked image's target is read as well as its link's. Code, raw HTML and TeX maths
+    hold no link, and a link reference definition is read only where a link uses it, as
+    pandoc drops one nothing uses.
     """
+    # NFC, as pandoc normalises a document, so a target naming a file whose name is
+    # stored decomposed names no file, as in pandoc.
     tokens = MD.parse(
         without_front_matter(unicodedata.normalize("NFC", text)),
         {"footnotes": {"refs": Folded()}},
@@ -418,11 +465,12 @@ def check_links(doc, links, anchors, fail):
         if EXTERNAL.match(target):
             continue
 
-        # The anchor is the whole of the target after the first #, and a query sits
-        # between the path and it.
+        # The anchor is the whole of the target after the first #, compared as written
+        # rather than percent-decoded, and a query sits between the path and it.
         path, _, anchor = target.partition("#")
         path = unquote(path.partition("?")[0])
-        # Checked once decoded, since %2Fetc would resolve from / too.
+        # Refused rather than resolved against the machine the lint runs on, and
+        # checked once decoded, since %2Fetc would resolve from / too.
         if path.startswith("/"):
             fail.append(
                 f"{doc}:{line + 1}: link to {target}, which is rooted at / "
@@ -465,7 +513,8 @@ def check_links(doc, links, anchors, fail):
 
 def check_heading_slugs(doc, slugs, fail):
     """Name each slug more than one heading has, but the empty one, which no link can
-    reach, and None, for a heading with no id."""
+    reach, and None, for a heading with no id. The repeat fails even though an anchor
+    may name the numbered id identifiers gives it."""
     dupes = sorted(s for s, n in Counter(slugs).items() if n > 1 and s)
     if dupes:
         fail.append(

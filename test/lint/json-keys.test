@@ -111,6 +111,19 @@ $(checked 2)" keys_on -- invalid.json top.json
 
 test_check none 0 '' "$(checked 0)" "$keys"
 
+# A last path with no NUL after it is checked, not dropped.
+test_check no-trailing-nul 1 "$top_diff" "lint/json-keys: top.json: keys not sorted
+$(checked 2)" bash -c "printf 'sorted.json\0top.json' | $quoted"
+
+# A command inside the loop that reads stdin cannot eat the paths still to come.
+real_jq=$(command -v jq)
+test_stub --stdin jq "exec $(printf %q "$real_jq") \"\$@\""
+test_check stdin-drained 1 "$top_diff"$'\n'"$nested_diff" \
+    "lint/json-keys: top.json: keys not sorted
+lint/json-keys: nested.json: keys not sorted
+$(checked 3)" keys_on -- top.json sorted.json nested.json
+rm -- "$test_tmp/path/jq" "$test_tmp/jq.calls" "$test_tmp/jq.stdin"
+
 # diff failing other than on a difference stops the run with its status.
 test_stub diff 'echo "fake diff: read error" >&2; exit 2'
 test_check diff-fails 2 '' 'fake diff: read error' \

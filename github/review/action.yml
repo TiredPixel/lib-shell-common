@@ -12,7 +12,7 @@ inputs:
     required: true
   checks:
     default: ""
-    description: Checks to post beside those the rules require, space-separated.
+    description: Checks to post beside the required ones, whitespace-separated.
     required: false
   token:
     description: An installation token of the review app.

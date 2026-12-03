@@ -18,17 +18,16 @@ shopt -s inherit_errexit failglob
 root=$(readlink -f "$(dirname "$0")/../..")
 # shellcheck source=testing/harness
 source "$root/testing/harness"
+# shellcheck source=test/helpers
+source "$root/test/helpers"
 
 upgrade=$root/project/upgrade
 
 # Nothing from the caller's configuration reaches the fixtures. File URLs are
 # refused to submodules by default.
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
-export GIT_CONFIG_COUNT=4
-export GIT_CONFIG_KEY_0=protocol.file.allow GIT_CONFIG_VALUE_0=always
-export GIT_CONFIG_KEY_1=user.name GIT_CONFIG_VALUE_1=test
-export GIT_CONFIG_KEY_2=user.email GIT_CONFIG_VALUE_2=test@example.com
-export GIT_CONFIG_KEY_3=init.defaultBranch GIT_CONFIG_VALUE_3=main
+test_git_config protocol.file.allow=always user.name=test \
+    user.email=test@example.com init.defaultBranch=main
+export GIT_TERMINAL_PROMPT=0
 # The cases match git's messages, which git translates.
 export LC_ALL=C
 
@@ -237,8 +236,11 @@ fi
 # Any other arguments print the usage and run nothing.
 usage_case() {
     fixture
-    check "usage $*" 2 "" "$@"
-    expect_err "usage $*" "Usage: project/upgrade [--from PROJECT | --skip-upgrade]"
+    test_usage "usage $*" "project/upgrade [--from PROJECT | --skip-upgrade]" \
+        env -C "$w/app" "$upgrade" "$@"
+    if [ -n "$(<"$FAKE_LOG")" ]; then
+        test_fail "usage $*" "the log is: $(<"$FAKE_LOG")"
+    fi
 }
 usage_case --from
 usage_case --from ""

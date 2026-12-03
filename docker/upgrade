@@ -130,15 +130,15 @@
 # OWNER/REPO pinned twice in one file, a FROM naming REPO in another form, a
 # TRACK ARG whose ARG has no default, more than one value or another form, or a
 # lookup that fails: each would otherwise leave a pin where it was with no sign
-# that it had not moved. So does a sha256 pin's ${VAR} naming no ARG, or a
-# TRACK LOCK without stage= in a file without exactly one TRACK FROM. Every pin
-# in every file is checked before any is looked up, and no file is written until
-# every pin has been resolved; each that changes, a lock made, grown or shrunk
-# included, is then written to a temporary file beside where it goes, each
-# directory missing above it made, and only once all are written is each moved
-# into place, through any symbolic link and keeping its file's mode, or at 0644
-# where it is new. A run that fails removes every temporary file and every
-# directory it made that is left empty.
+# that it had not moved. So does a sha256 pin's ${VAR} naming no ARG or a sha256
+# pin, or a TRACK LOCK without stage= in a file without exactly one TRACK FROM.
+# Every pin in every file is checked before any is looked up, and no file is
+# written until every pin has been resolved; each that changes, a lock made,
+# grown or shrunk included, is then written to a temporary file beside where it
+# goes, each directory missing above it made, and only once all are written is
+# each moved into place, through any symbolic link and keeping its file's mode,
+# or at 0644 where it is new. A run that fails removes every temporary file and
+# every directory it made that is left empty.
 #
 # With --record, RECORD is written last, for docker/upgrade-commit: the path of
 # each file written, one to a line, then a blank line, then a line for each
@@ -264,6 +264,28 @@ if [ -n "$dockerfile" ]; then
     lockdir=$(dirname -- "$dockerfile")/$(basename -- "$dockerfile").lock
 fi
 
+# Refuses path $1 where git holds changes to it.
+uncommitted() {
+    local dirty
+    dirty=$(git -C "$(dirname -- "$1")" status --porcelain \
+        -- ":(literal)$(basename -- "$1")")
+    [ -z "$dirty" ] ||
+        refuse "$1" "has changes not committed; commit or stash them first"
+}
+# Refuses file $1, written in place at $2, the file it names through any
+# symbolic link, where git holds changes to $2 or $2 is in another repository
+# than $1: the commit is made in the repository holding the file as named, where
+# git adds no file of a submodule or another repository.
+committed() {
+    local top there
+    top=$(git -C "$(dirname -- "$1")" rev-parse --show-toplevel)
+    there=$(git -C "$(dirname -- "$2")" rev-parse --show-toplevel)
+    [ "$top" = "$there" ] ||
+        refuse "$1" "links to $2, in the repository $there," \
+            "not $top, so docker/upgrade-commit could not commit it; re-pin" \
+            "it in its own repository, or without --record"
+    uncommitted "$2"
+}
 # The commit takes the record's paths whole, so a record still there would be
 # lost, and an edit already in the Dockerfile, its locks or a file written in
 # place would be committed with the pins.
@@ -272,32 +294,10 @@ if [ -n "$record" ]; then
         refuse "$record" "is an earlier upgrade's record still pending;" \
             "commit it with docker/upgrade-commit or remove it first"
     fi
-fi
-# Refuses file $1, written in place at $2, the file it names through any
-# symbolic link, where git holds changes to $2 or $2 is in another repository
-# than $1: the commit is made in the repository holding the file as named, where
-# git adds no file of a submodule or another repository.
-committed() {
-    local top there dirty
-    top=$(git -C "$(dirname -- "$1")" rev-parse --show-toplevel)
-    there=$(git -C "$(dirname -- "$2")" rev-parse --show-toplevel)
-    [ "$top" = "$there" ] ||
-        refuse "$1" "links to $2, in the repository $there," \
-            "not $top, so docker/upgrade-commit could not commit it; re-pin" \
-            "it in its own repository, or without --record"
-    dirty=$(git -C "$(dirname -- "$2")" status --porcelain \
-        -- ":(literal)$(basename -- "$2")")
-    [ -z "$dirty" ] ||
-        refuse "$2" "has changes not committed; commit or stash them first"
-}
-if [ -n "$record" ] && [ -n "$dockerfile" ]; then
-    committed "$dockerfile" "$target"
-    dirty=$(git -C "$(dirname -- "$dockerfile")" status --porcelain \
-        -- ":(literal)$(basename -- "$lockdir")")
-    [ -z "$dirty" ] ||
-        refuse "$lockdir" "has changes not committed; commit or stash them first"
-fi
-if [ -n "$record" ]; then
+    if [ -n "$dockerfile" ]; then
+        committed "$dockerfile" "$target"
+        uncommitted "$lockdir"
+    fi
     for w in "${!workflows[@]}"; do
         [ "${kind_of[$w]}" = "a workflow" ] ||
             committed "${workflows[$w]}" "${proposals[$w]}"
@@ -533,7 +533,13 @@ for data in "${args[@]}"; do
     for url in "${urls[@]}"; do
         refs_in "$url"
         for ref in "${refs[@]}"; do
-            [ -z "${kinds[$ref]:-}" ] || continue
+            case ${kinds[$ref]:-} in
+            sha256)
+                refuse_at "$dockerfile" "${track_at["ARG $data"]}" \
+                    "TRACK ARG $name: \${$ref} is a sha256 pin, which no URL can name"
+                ;;
+            github) continue ;;
+            esac
             scan_arg "$ref" "TRACK ARG $name: \${$ref}"
             resolved[$ref]=$value
         done
@@ -1191,10 +1197,9 @@ for name in "${lock_names[@]}"; do
         say "resolving TRACK LOCK $name in $image"
         report=$(resolve_in pypi "${specs[@]}") ||
             die "TRACK LOCK $name: resolving it in $image failed"
-        listed=$(jq -r "$listing" <<<"$report") ||
+        if ! listed=$(jq -r "$listing" <<<"$report") || [ -z "$listed" ]; then
             die "TRACK LOCK $name: lock-resolve gave no pip report"
-        [ -n "$listed" ] ||
-            die "TRACK LOCK $name: lock-resolve gave no pip report"
+        fi
         gated=$(jq -r "$markers" <<<"$report")
         if [ -n "$gated" ]; then
             mapfile -t gated_lines <<<"$gated"
@@ -1405,7 +1410,7 @@ stage() {
                 [ "${new[$i]}" = "${now[$i]}" ] || break
             done
             # The loop ran to its end, or new is empty.
-            [ ${#new[@]} -eq 0 ] || [ "${new[$i]}" != "${now[$i]}" ] || return 0
+            [ ${#new[@]} -ne 0 ] && [ "${new[$i]}" != "${now[$i]}" ] || return 0
         fi
     fi
     make_dirs "${target%/*}"

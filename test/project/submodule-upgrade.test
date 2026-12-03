@@ -10,6 +10,10 @@ shopt -s inherit_errexit failglob
 root=$(readlink -f "$(dirname "$0")/../..")
 # shellcheck source=testing/harness
 source "$root/testing/harness"
+# shellcheck source=test/helpers
+source "$root/test/helpers"
+# shellcheck source=test/fixtures/project/submodules
+source "$root/test/fixtures/project/submodules"
 
 prog=project/submodule-upgrade
 upgrade=$root/$prog
@@ -17,25 +21,12 @@ upgrade=$root/$prog
 # Nothing from the caller's configuration reaches the fixtures, and no fixture
 # finds a repository above the scratch dir. The file protocol, local paths
 # included, is refused to submodules by default.
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
+test_git_config protocol.file.allow=always user.name=test \
+    user.email=test@example.com init.defaultBranch=main
+export GIT_TERMINAL_PROMPT=0
 export GIT_CEILING_DIRECTORIES=$test_tmp
-export GIT_CONFIG_COUNT=4
-export GIT_CONFIG_KEY_0=protocol.file.allow GIT_CONFIG_VALUE_0=always
-export GIT_CONFIG_KEY_1=user.name GIT_CONFIG_VALUE_1=test
-export GIT_CONFIG_KEY_2=user.email GIT_CONFIG_VALUE_2=test@example.com
-export GIT_CONFIG_KEY_3=init.defaultBranch GIT_CONFIG_VALUE_3=main
 
 n=0
-
-# Creates bare remote $w/$1.git and $w/$1.up, a clone holding one commit on
-# main, pushed.
-mkrepo() {
-    git init -q --bare "$w/$1.git"
-    git init -q "$w/$1.up"
-    git -C "$w/$1.up" commit -q --allow-empty -m init
-    git -C "$w/$1.up" remote add origin "$w/$1.git"
-    git -C "$w/$1.up" push -q -u origin main
-}
 
 # A fresh fixture in $w: app at $w/app with lib and other checked out at their
 # first commits, then lib's upstream one commit on, adding deep.
@@ -122,6 +113,15 @@ for path in other docs lib/sub missing; do
 done
 [ "$(git -C "$w/app/lib" rev-parse HEAD)" = "$at" ] ||
     test_fail refused "lib moved"
+
+# Run by a relative path, through a link to the library's directory, under an
+# exported CDPATH that makes cd print the directory it finds, and that holds a
+# decoy of each PATH.
+fixture
+ln -s -- "$root/project" "$w/app/tools"
+mkdir -p "$w/decoy/lib"
+CDPATH="$w/decoy:." upgrade=tools/submodule-upgrade upgrades cdpath lib
+moved cdpath lib main
 
 test_usage usage "$prog PATH..." "$upgrade"
 

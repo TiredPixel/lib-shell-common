@@ -128,7 +128,7 @@ files_shebang() {
 }
 
 # .github/workflows.new/ exists only while a proposal waits.
-workflow_files() {
+workflow_files_found() {
     local -a dirs=(.github/workflows)
 
     if [ -d .github/workflows.new ]; then
@@ -138,8 +138,10 @@ workflow_files() {
         \( -name '*.yml' -o -name '*.yaml' \)
 }
 
-workflow_yamllint_files() {
-    workflows_unreplaced
+# A project's settings that define workflow_files again call
+# workflow_files_found to extend the default rather than copy it.
+workflow_files() {
+    workflow_files_found
 }
 
 # workflow_files less each live workflow a proposal of the same name replaces:
@@ -167,7 +169,7 @@ yamllint_files() {
             "$set"
         fi
     done
-    workflow_yamllint_files
+    workflows_unreplaced
 }
 
 # shellcheck source=/dev/null # An override would mark its default unreachable.

@@ -59,4 +59,12 @@ test_check not-dir 1 '' \
     'github/workflows-pending: .github/workflows.new is not a directory' \
     env -C "$r" "$pending"
 
+# Outside a repository, git's failure stops the run, even where the directory
+# holds a pending proposal.
+mkdir -p "$test_tmp/plain/.github/workflows.new"
+: >"$test_tmp/plain/.github/workflows.new/build.yml"
+test_check outside-repository 128 '' \
+    'fatal: not a git repository (or any of the parent directories): .git' \
+    env -C "$test_tmp/plain" "$pending"
+
 test_finish

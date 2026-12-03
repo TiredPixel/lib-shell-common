@@ -11,17 +11,16 @@ shopt -s inherit_errexit failglob
 root=$(readlink -f "$(dirname "$0")/../..")
 # shellcheck source=testing/harness
 source "$root/testing/harness"
+# shellcheck source=test/helpers
+source "$root/test/helpers"
 
 # Nothing from the caller's configuration reaches the fixtures, and no fixture
 # finds a repository above the scratch dir. The file protocol, local paths
 # included, is refused to submodules by default.
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
+test_git_config protocol.file.allow=always user.name=test \
+    user.email=test@example.com init.defaultBranch=main
+export GIT_TERMINAL_PROMPT=0
 export GIT_CEILING_DIRECTORIES=$test_tmp
-export GIT_CONFIG_COUNT=4
-export GIT_CONFIG_KEY_0=protocol.file.allow GIT_CONFIG_VALUE_0=always
-export GIT_CONFIG_KEY_1=user.name GIT_CONFIG_VALUE_1=test
-export GIT_CONFIG_KEY_2=user.email GIT_CONFIG_VALUE_2=test@example.com
-export GIT_CONFIG_KEY_3=init.defaultBranch GIT_CONFIG_VALUE_3=main
 
 n=0
 prog=docker/upgrade-guard
@@ -144,6 +143,12 @@ $lib" tmp/upgrade.record
 fixture
 git -C "$l/nested" commit -q --allow-empty -m forwards
 check lib-nested 0 '' tmp/upgrade.record
+
+# Run by a relative path, as a consumer's Makefile runs it, under an exported
+# CDPATH that makes cd print the directory it finds.
+fixture
+test_check cdpath 0 '' '' env -C "$w/app" CDPATH=. \
+    lib/shell-common/docker/upgrade-guard tmp/upgrade.record
 
 fixture
 usage="$prog [--skip-pending] RECORD"

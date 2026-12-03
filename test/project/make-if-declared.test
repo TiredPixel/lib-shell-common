@@ -149,10 +149,8 @@ for args in no-target empty-target; do
     project Makefile "build:\n$recipe"
     target=()
     [ "$args" = no-target ] || target=('')
-    run "$args" 2 "${target[@]}"
-    if [ "$(<"$w/err")" != "Usage: project/make-if-declared TARGET [COMMAND...]" ]; then
-        test_fail "$args" "stderr is: $(<"$w/err")"
-    fi
+    test_usage "$args" "project/make-if-declared TARGET [COMMAND...]" \
+        env -C "$w" "$declared" "${target[@]}"
     expect_log "$args" ""
 done
 

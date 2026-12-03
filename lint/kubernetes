@@ -19,7 +19,10 @@ schemas='/opt/kube-schemas/{{.ResourceKind}}-{{.Group}}-{{.ResourceAPIVersion}}.
 invalid=0
 checked=0
 
-while IFS= read -r -d '' f <&3; do
+# The path list is read from fd 3 and stdin is /dev/null, so nothing run inside
+# the loop can consume the paths still to come. A last path with no NUL after
+# it is still checked, rather than dropped in silence.
+while IFS= read -r -d '' f <&3 || [ -n "$f" ]; do
     checked=$((checked + 1))
     if ! kubeconform -strict -schema-location "$schemas" - <"$f"; then
         echo "$prog: $f: not valid" >&2

@@ -466,6 +466,11 @@ for extra in review/codex review/codex/code/x other/codex/code "review/a b/c"; d
     want_err+=" not review/REVIEWER/KIND"$'\n'"$usage"
     REVIEW_GATE_CHECKS="review/codex/code $extra" check "usage-extra-$extra" 2
 done
+want_log=""
+want_err="github/review-gate: REVIEW_GATE_CHECKS: other/codex/code is not"
+want_err+=" review/REVIEWER/KIND"$'\n'"$usage"
+REVIEW_GATE_CHECKS=$'review/codex/code\nother/codex/code' \
+    check usage-extra-line-2 2
 
 # A number naming no pull request, such as a plain issue's, fails on the pull
 # request's 404 and reads nothing further.
@@ -536,6 +541,10 @@ api rules "$(rules review/codex/security)"
 want_both waiting "$waiting_code" "$waiting_security"
 REVIEW_GATE_CHECKS=" review/codex/security  review/codex/code " \
     check extra-and-required 0
+api rules '[]'
+want_both waiting "$waiting_code" "$waiting_security"
+REVIEW_GATE_CHECKS=$'review/codex/code\n\treview/codex/security\n' \
+    check extra-lines 0
 api rules "$(rules review/codex)"
 want_err="github/review-gate: main requires review/codex, which is not"
 want_err+=" review/REVIEWER/KIND"

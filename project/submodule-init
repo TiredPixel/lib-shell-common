@@ -12,6 +12,9 @@
 # work project/release-assert deliberately allows. --checkout overrides a
 # submodule.<name>.update of rebase, merge or none, which would otherwise rebase
 # or merge onto the recorded commit, or leave the submodule empty.
+#
+# project/submodule-upgrade runs it on macOS too, so it uses no GNU-only form of
+# a utility.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 

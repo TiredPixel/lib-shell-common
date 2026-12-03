@@ -35,3 +35,33 @@ rewrite() {
     rm -- "$rewrite_out" ${rewrite_copy:+"$rewrite_copy"} || return
     return "$rewrite_status"
 }
+
+# Runs the command after $2 with file $1 as stdin and, only where its output
+# differs from the file, writes it to the new file $2, creating $2's directory;
+# $1 is never written. An existing $2 is refused rather than replaced, so no
+# earlier output is lost, and a write that fails removes what it left. Each
+# step's failure is returned, as rewrite's is.
+rewrite_to() {
+    local rewrite_file=$1 rewrite_target=$2 rewrite_out rewrite_status=0
+
+    shift 2
+    rewrite_out=$(mktemp) || return
+    if ! "$@" <"$rewrite_file" >"$rewrite_out"; then
+        rewrite_status=1
+    elif cmp -s -- "$rewrite_file" "$rewrite_out"; then
+        :
+    elif [ -e "$rewrite_target" ] || [ -L "$rewrite_target" ]; then
+        echo "${prog:-${0##*/}}: $rewrite_target: exists" >&2
+        rewrite_status=1
+    elif ! mkdir -p -- "$(dirname -- "$rewrite_target")"; then
+        rewrite_status=1
+    elif cat -- "$rewrite_out" >"$rewrite_target"; then
+        echo "${prog:-${0##*/}}: $rewrite_file: rewritten as" \
+            "$rewrite_target" >&2
+    else
+        rewrite_status=1
+        rm -f -- "$rewrite_target" || return
+    fi
+    rm -- "$rewrite_out" || return
+    return "$rewrite_status"
+}

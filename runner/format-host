@@ -15,14 +15,18 @@
 # governs the binds only: the image's own copy follows the repository's
 # .dockerignore, in which /.* covers top-level names only and **/.* every depth.
 # A directory holding a submodule, an ignored path or a path left out is
-# descended into, so none of them is bound and its other files still are. A
-# symlink, which the image's copy already carries, and a path missing on disk,
-# which a bind would create as a directory, are left out. Each run's container
-# is fresh, so a single-file bind cannot go stale across an editor's save by
-# rename. A tracked make file, named Makefile, makefile, GNUmakefile or *.mk at
-# any depth, is bound read-only, over any directory bound around it, since the
-# host's next make reads it and no format pass writes one. Each RUN_OPTION, such
-# as --build or -T, goes to docker compose run as given.
+# descended into, so none of them is bound and its other files still are. Where
+# that is .github and .github/workflows exists, .github/workflows.new is bound
+# of its own, made first where missing, so a proposal bin/format writes there
+# reaches the host, unless it is descended into too or is itself a submodule, an
+# ignored path or a path left out. A symlink, which the image's copy already
+# carries, and a path missing on disk, which a bind would create as a directory,
+# are left out. Each run's container is fresh, so a single-file bind cannot go
+# stale across an editor's save by rename. A tracked make file, named Makefile,
+# makefile, GNUmakefile or *.mk at any depth, is bound read-only, over any
+# directory bound around it, since the host's next make reads it and no format
+# pass writes one. Each RUN_OPTION, such as --build or -T, goes to docker
+# compose run as given.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -43,7 +47,9 @@ done
 service=$2
 shift 2
 
-cd "$(git rev-parse --show-toplevel)"
+# Assigned on its own, so that errexit sees git fail outside a repository.
+toplevel=$(git rev-parse --show-toplevel)
+cd "$toplevel"
 
 lists=$(mktemp -d)
 trap 'rm -rf -- "$lists"' EXIT
@@ -61,7 +67,9 @@ mapfile -t -d '' others <"$lists/others"
 mapfile -t -d '' ignored <"$lists/ignored"
 mapfile -t -d '' stage <"$lists/stage"
 
-declare -A gitlink=() descend=() entries=() unreported=()
+# Each path excluded whole, a submodule, an ignored path or a path left out, is
+# in excluded, and each directory above one in descend.
+declare -A gitlink=() excluded=() descend=() entries=() unreported=()
 
 descend_into_parents() {
     local path=${1%/}
@@ -128,10 +136,12 @@ for record in "${stage[@]}"; do
     if [[ $record == 160000\ * ]]; then
         path=${record#*$'\t'}
         gitlink[$path]=1
+        excluded[$path]=1
         descend_into_parents "$path"
     fi
 done
 for path in "${ignored[@]}"; do
+    excluded[${path%/}]=1
     descend_into_parents "$path"
 done
 
@@ -143,6 +153,7 @@ list_entries() {
 
     for path in "${others[@]}"; do
         if left_out "$path"; then
+            excluded[${path%/}]=1
             descend_into_parents "$path"
         else
             bound_others+=("$path")
@@ -176,6 +187,37 @@ if [ ${#directories[@]} -gt 0 ]; then
             descend_into_parents "$path"
         done
         list_entries
+    fi
+fi
+
+# runner/format proposes a live workflow's formatted form in
+# .github/workflows.new/, which a bind of .github whole carries to the host.
+# Where .github is descended into instead, that directory is bound of its own,
+# made on the host first where missing, since a proposal written to the image's
+# copy would be lost. One descended into itself keeps its files bound by name,
+# and one excluded whole, as ignored, a submodule or an untracked repository, is
+# neither made nor bound, since the bind would carry what the exclusion keeps
+# out. Git lists only an ignored path that exists, so a missing one is asked of
+# git check-ignore, with a trailing slash so that a pattern for directories only
+# matches it; otherwise the first run would make it and a later one, finding it
+# ignored, would no longer bind it.
+proposals=.github/workflows.new
+if [ -n "${descend[.github]+set}" ] && [ -z "${descend[$proposals]+set}" ] &&
+    [ -z "${excluded[$proposals]+set}" ] && [ -d .github/workflows ]; then
+    if [ -e "$proposals" ] || [ -L "$proposals" ]; then
+        entries[$proposals]=1
+    else
+        # 0 is ignored and 1 not; git reports any other status itself.
+        status=0
+        git check-ignore -q -- "$proposals/" || status=$?
+        case $status in
+        0) ;;
+        1)
+            mkdir -- "$proposals"
+            entries[$proposals]=1
+            ;;
+        *) exit "$status" ;;
+        esac
     fi
 fi
 

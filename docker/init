@@ -19,10 +19,19 @@ if [ "$TAG" = HEAD ]; then
     # A caller that pushes nothing sets init_detached=commit before sourcing,
     # and its image is then named by the commit, so a build mid-bisect or
     # mid-rebase, as a project's tests run one, needs no branch. A caller that
-    # pushes sets nothing, so its empty tag gives a reference docker refuses,
-    # and no registry collects an image for every commit built.
+    # pushes sets nothing, and is refused here, before it builds, so no
+    # registry collects an image for every commit. Checked and exited
+    # explicitly, as docker/repo's check is, so it exits 1 with or without
+    # errexit.
     if [ -z "$TAG" ] && [ "${init_detached:-}" = commit ]; then
         TAG=$(git rev-parse --short HEAD)
+    fi
+
+    if [ -z "$TAG" ]; then
+        echo "${prog:-${0##*/}}: TAG: HEAD is detached and none of" \
+            "CIRCLE_BRANCH, CIRCLE_TAG, GITHUB_HEAD_REF or GITHUB_REF_NAME" \
+            "is set; check out a branch" >&2
+        exit 1
     fi
 fi
 unset init_detached

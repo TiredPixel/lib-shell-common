@@ -23,10 +23,11 @@
 # The head commit and base branch are read from the API, never from the event,
 # so a run started by an older event still checks the latest commit. The checks
 # posted are each review/REVIEWER/KIND check the base branch's rules require,
-# and each named in REVIEW_GATE_CHECKS, space-separated, so a reviewer can be
-# tried before any rule requires its checks. A number naming no pull request,
-# such as an issue's, fails the run, since the pull request's read answers 404;
-# telling an issue from the issues endpoint would need Issues read.
+# and each named in REVIEW_GATE_CHECKS, separated by spaces, tabs or newlines,
+# so a reviewer can be tried before any rule requires its checks. A number
+# naming no pull request, such as an issue's, fails the run, since the pull
+# request's read answers 404; telling an issue from the issues endpoint would
+# need Issues read.
 #
 # Each check run is created once on the head commit, then updated in place: the
 # latest run this app made of that name there is the one patched, and it is left
@@ -205,7 +206,8 @@ fi
 if ! [[ $app =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
     bad_argument "$(printf %q "$app") is not an app slug"
 fi
-read -r -a extra <<<"${REVIEW_GATE_CHECKS:-}"
+# Reading to a NUL takes every line; read returns 1 as the value holds none.
+read -r -d '' -a extra <<<"${REVIEW_GATE_CHECKS:-}" || true
 for name in "${extra[@]}"; do
     if ! [[ $name =~ $check_name ]]; then
         bad_argument "REVIEW_GATE_CHECKS: $(printf %q "$name") is not" \
@@ -442,15 +444,27 @@ if ! [[ $since =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; t
     die "commit $short has no committer date"
 fi
 
-# A GraphQL actor's login as the REST API gives it, with [bot] after an app's,
+# The GitHub App Codex posts as, by login and id, given to each jq program below
+# that names Codex as $codex_login and $codex_id.
+codex_login=chatgpt-codex-connector
+codex_id=199175422
+codex_args=(--arg codex_login "$codex_login" --argjson codex_id "$codex_id")
+
+# The definitions the jq programs below share: stamp, whether a value is a time
+# as GitHub gives one; bot, Codex's login as the REST API gives it; and who, a
+# GraphQL actor's login as the REST API gives it, with [bot] after an app's,
 # and, for a Bot named as Codex is but with another id, that id after it, so it
 # is never taken for Codex.
 # shellcheck disable=SC2016 # jq's own $variables, not the shell's
-who_jq='def who: if type != "object" then null
-    elif .__typename != "Bot" then .login
-    elif .login == "chatgpt-codex-connector" and .databaseId != 199175422
-    then "\(.login)[bot] \(.databaseId)"
-    else "\(.login)[bot]" end;'
+defs_jq='
+    def stamp: type == "string"
+        and test("^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$");
+    def bot: "\($codex_login)[bot]";
+    def who: if type != "object" then null
+        elif .__typename != "Bot" then .login
+        elif .login == $codex_login and .databaseId != $codex_id
+        then "\(.login)[bot] \(.databaseId)"
+        else "\(.login)[bot]" end;'
 
 # The comments, each as {id, node, body, created, updated, login, editor,
 # edited}, node being its GraphQL id. GraphQL alone says who last edited a
@@ -473,7 +487,7 @@ query='query($owner: String!, $name: String!, $number: Int!,
 }'
 gh api graphql --paginate -f owner="${repo%/*}" -f name="${repo#*/}" \
     -F number="$number" -f query="$query" >"$work/pages"
-jq -s "$who_jq"'
+jq -s "${codex_args[@]}" "$defs_jq"'
     [.[].data.repository.pullRequest.comments.nodes[]
      | {id: .databaseId, node: .id, body: (.body // ""), created: .createdAt,
         updated: (.lastEditedAt // .createdAt), login: (.author | who),
@@ -508,9 +522,7 @@ query='query($owner: String!, $name: String!, $number: Int!) {
 gh api graphql -f owner="${repo%/*}" -f name="${repo#*/}" \
     -F number="$number" -f query="$query" >"$work/bases"
 # shellcheck disable=SC2016 # jq's own $variables, not the shell's
-based=$(jq -r '
-    def stamp: type == "string"
-        and test("^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$");
+based=$(jq -r "${codex_args[@]}" "$defs_jq"'
     (try .data.repository.pullRequest.timelineItems.nodes catch null) as $n
     | if $n == [] then ""
       elif ($n | type) == "array"
@@ -521,14 +533,14 @@ based=$(jq -r '
 # an account of Codex's login, or by an author GitHub does not give, has been,
 # empty where none has, or unreadable where the deletions are not all read.
 # shellcheck disable=SC2016 # jq's own $variables, not the shell's
-deleted=$(jq -r '
+deleted=$(jq -r "${codex_args[@]}" '
     (try .data.repository.pullRequest.deletions catch null) as $d
     | if ($d | type) != "object" or ($d.nodes | type) != "array"
         or any($d.nodes[]; type != "object")
         or (try $d.pageInfo.hasNextPage catch null) != false
       then "unreadable"
       elif any($d.nodes[]; .deletedCommentAuthor
-          | type != "object" or .login == "chatgpt-codex-connector")
+          | type != "object" or .login == $codex_login)
       then "codex"
       else "" end' "$work/bases")
 
@@ -536,17 +548,19 @@ deleted=$(jq -r '
 # codex where Codex's app submitted it.
 gh api --paginate "repos/$repo/pulls/$number/reviews?per_page=100" \
     >"$work/review-pages"
-jq -s '[.[][] | {id, commit: .commit_id, submitted: .submitted_at,
-    body: (.body // ""),
-    codex: (.user.id == 199175422 and .user.type == "Bot"
-        and .user.login == "chatgpt-codex-connector[bot]")}]' \
+# shellcheck disable=SC2016 # jq's own $variables, not the shell's
+jq -s "${codex_args[@]}" "$defs_jq"'
+    [.[][] | {id, commit: .commit_id, submitted: .submitted_at,
+     body: (.body // ""),
+     codex: (.user.id == $codex_id and .user.type == "Bot"
+         and .user.login == bot)}]' \
     "$work/review-pages" >"$work/reviews"
 
 # Every page of the edit history of Codex's last summary comment, the one the
 # codex reviewer reads; none where there is no summary.
 : >"$work/edits"
-summary=$(jq -r '
-    map(select(.login == "chatgpt-codex-connector[bot]" and (.body
+summary=$(jq -r "${codex_args[@]}" "$defs_jq"'
+    map(select(.login == bot and (.body
         | startswith("<!-- codex-pull-request-review-summary -->"))))
     | last | .node? | strings' "$work/comments")
 if [ -n "$summary" ]; then
@@ -571,10 +585,7 @@ fi
 
 # shellcheck disable=SC2016 # jq's own $variables, not the shell's
 codex_jq='
-    def bot: "chatgpt-codex-connector[bot]";
     def sha40: type == "string" and test("^[0-9a-f]{40}$");
-    def stamp: type == "string"
-        and test("^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ$");
     def check($status; $conclusion; $title; $summary):
         {status: $status, conclusion: $conclusion, title: $title,
          summary: $summary};
@@ -878,9 +889,9 @@ codex_jq='
                         failed("Codex\u0027s summary gives no trigger the gate recognises for its \($what) of \($short), and no clean receipt confirms it. \($retry)")
                       else
                         clean("Codex\u0027s \($what) of \($short) completed clean.")
-                        + {start: $start, uses: (if $trigger == "Manual request"
-                            or ($trigger | IN("PR opened", "New commits") | not)
-                            then $receipt | map(.id) else [] end)}
+                        + {start: $start, uses: (if $trigger
+                            | IN("PR opened", "New commits") then []
+                            else $receipt | map(.id) end)}
                       end
                   end
               end
@@ -909,7 +920,7 @@ review_codex() {
     jq -c --arg head "$head" --arg kind "$1" --arg record "$2" \
         --arg since "$since" --arg based "$based" --arg deleted "$deleted" \
         --slurpfile edits "$work/edits" --slurpfile reviews "$work/reviews" \
-        "$who_jq$codex_jq" "$work/comments"
+        "${codex_args[@]}" "$defs_jq$codex_jq" "$work/comments"
 }
 
 # The state, as review_REVIEWER prints it, of a check that fails with title $1

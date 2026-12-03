@@ -39,6 +39,8 @@ shopt -s inherit_errexit failglob
 root=$(readlink -f "$(dirname "$0")/../..")
 # shellcheck source=testing/harness
 source "$root/testing/harness"
+# shellcheck source=test/helpers
+source "$root/test/helpers"
 
 source=$root/docker
 
@@ -470,11 +472,8 @@ printf '%s\trefs/tags/v2\n%s\trefs/tags/v2^{}\n' "$c4" "$c2" >"$test_tmp/tags/o/
 
 # The real git, for the repositories a --record run needs, reads nothing from
 # the caller's configuration and finds no repository above the scratch dir.
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+test_git_config user.name=test user.email=test@example.com
 export GIT_CEILING_DIRECTORIES=$test_tmp
-export GIT_CONFIG_COUNT=2
-export GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=test
-export GIT_CONFIG_KEY_1=user.email GIT_CONFIG_VALUE_1=test@example.com
 
 # Commits everything in $1, making it a repository where it is not one.
 commit_all() {
@@ -516,6 +515,14 @@ check() {
 check no-pins $'FROM x:1\nRUN true\n' 0 \
     "docker/upgrade: @F@: no # TRACK FROM, # TRACK ARG or # TRACK LOCK line, so there is nothing to re-pin" \
     $'FROM x:1\nRUN true'
+
+# An empty Dockerfile, which pins nothing, is left empty and not reported as
+# written.
+check no-pins-empty '' 0 \
+    "docker/upgrade: @F@: no # TRACK FROM, # TRACK ARG or # TRACK LOCK line, so there is nothing to re-pin" \
+    '' "docker/upgrade: wrote"
+[ ! -s "$test_tmp/no-pins-empty.Dockerfile" ] ||
+    test_fail no-pins-empty "the file is no longer empty"
 
 check from-rewrites $'# TRACK FROM r/x:1\nFROM r/x:1 AS dev\nFROM r/x@'"$old"$'\nFROM r/x:2\nFROM r/xy:1\nFROM base\n' \
     0 "" $'# TRACK FROM r/x:1\nFROM r/x@'"$new"$' AS dev\nFROM r/x@'"$new"$'\nFROM r/x@'"$new"$'\nFROM r/xy:1\nFROM base'
@@ -816,6 +823,15 @@ check hash-var-ampersand $'# TRACK ARG H sha256:https://dl.test/v${W}/t_${W}_lin
 
 check hash-var-names-nothing $'# TRACK ARG H sha256:https://dl.test/${X}\nARG H=1\n' 1 \
     "TRACK ARG H: \${X} names no ARG X line" $'# TRACK ARG H sha256:https://dl.test/${X}\nARG H=1' "fake curl:"
+
+# A sha256 pin, another or itself, has no value a URL could take.
+check hash-var-names-sha256 $'# TRACK ARG G sha256:https://dl.test/v1.2.3/t_1.2.3_linux\n# TRACK ARG H sha256:https://dl.test/${G}\nARG G=1\nARG H=1\n' 1 \
+    "docker/upgrade: @F@:2: TRACK ARG H: \${G} is a sha256 pin, which no URL can name" \
+    $'# TRACK ARG G sha256:https://dl.test/v1.2.3/t_1.2.3_linux\n# TRACK ARG H sha256:https://dl.test/${G}\nARG G=1\nARG H=1' "fake curl:"
+
+check hash-var-names-itself $'# TRACK ARG H sha256:https://dl.test/${H}\nARG H=1\n' 1 \
+    "docker/upgrade: @F@:1: TRACK ARG H: \${H} is a sha256 pin, which no URL can name" \
+    $'# TRACK ARG H sha256:https://dl.test/${H}\nARG H=1' "fake curl:"
 
 check hash-var-differing $'# TRACK ARG H sha256:https://dl.test/${W}\nARG H=1\nARG W=1\nARG W=2\n' 1 \
     "TRACK ARG H: \${W}: its ARG lines hold different values, 1 2" \

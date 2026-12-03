@@ -15,6 +15,12 @@ source "$root/testing/harness"
 script=$root/runner/lint
 order=$test_tmp/order.calls
 
+# The options ansible/test and ansible/format share, as the fake logs them.
+# shellcheck source=ansible/lint-args
+source "$root/ansible/lint-args"
+lint=$(printf '%q ' "${ansible_lint_args[@]}")
+lint=${lint% }
+
 # Fakes command $1, or $2 after --stdin, running the shell code after it once
 # the shared lines have.
 fake() {
@@ -145,7 +151,7 @@ test_calls full ruff 'check a.py' 'format --diff a.py'
 test_calls full semistandard a.js
 test_calls full prettier '--check a.css a.html'
 test_calls full ansible-lint \
-    "--offline --project-dir . --strict --exclude lib/ --exclude group_vars/\\*/\\*vault.yml -- play p\\ q" \
+    "$lint -- play p\\ q" \
     ANSIBLE_CONFIG=play/ansible.cfg
 test_calls full extra ''
 if [ "$(<"$test_tmp/kubeconform.stdin")" != 'kind: Pod' ]; then
@@ -220,7 +226,7 @@ lint: checking Ansible' env -C "$t" "$script"
 test_calls bare order yq yamllint actionlint ansible-lint
 test_calls bare actionlint "$actionlint_ignore .github/workflows/build.yml"
 test_calls bare ansible-lint \
-    "--offline --project-dir . --strict --exclude lib/ --exclude group_vars/\\*/\\*vault.yml --" \
+    "$lint --" \
     ANSIBLE_CONFIG=
 : >"$t/.github/actionlint.yaml"
 test_check actionlint-config 0 '' 'lint: checking 1 sorted YAML file(s)
@@ -265,5 +271,23 @@ lint/yaml-keys: checked 1 file(s)
 lint: checking 1 YAML file(s) with yamllint
 lint: checking 1 workflow(s)
 lint: checking 1 Markdown file(s)' env -C "$t" "$script"
+
+# A live workflow that a proposal replaces is left to actionlint alone, since
+# only approving the proposal changes it.
+for tool in yq yamllint actionlint; do
+    : >"$test_tmp/$tool.calls"
+done
+t=$(tree proposal)
+echo '# shellcheck shell=bash' >"$t/bin/settings"
+mkdir -- "$t/.github/workflows.new"
+echo 'on: push' >"$t/.github/workflows.new/build.yml"
+test_check proposal 0 '' 'lint: checking 1 sorted YAML file(s)
+lint/yaml-keys: checked 1 file(s)
+lint: checking 1 YAML file(s) with yamllint
+lint: checking 2 workflow(s)' env -C "$t" "$script"
+test_calls proposal yq "-P sort_keys\\(..\\) .github/workflows.new/build.yml"
+test_calls proposal yamllint '--strict -- .github/workflows.new/build.yml'
+test_calls proposal actionlint \
+    "$actionlint_ignore .github/workflows.new/build.yml .github/workflows/build.yml"
 
 test_finish

@@ -1,6 +1,7 @@
 # shellcheck shell=bash
-# Left untooled: INI and its dialects, ignore and plain-text files, and files
-# a tool writes whole.
+# Left untooled: INI and its dialects, ignore and plain-text files, files a
+# tool writes whole, and the Markdown in test/fixtures/github/review-gate/,
+# which keeps the form of Codex's comments.
 
 shell_files() {
     files_shebang bash ansible bin docker github helm lint project runner \
@@ -27,13 +28,7 @@ yaml_files() {
 
 # Also github/review.yml, the template repositories copy, checked as a workflow.
 workflow_files() {
-    local -a dirs=(.github/workflows)
-
-    if [ -d .github/workflows.new ]; then
-        dirs+=(.github/workflows.new)
-    fi
-    files_sorted "${dirs[@]}" -maxdepth 1 -type f \
-        \( -name '*.yml' -o -name '*.yaml' \)
+    workflow_files_found
     printf '%s\0' github/review.yml
 }
 
