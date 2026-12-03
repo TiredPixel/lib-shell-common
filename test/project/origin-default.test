@@ -84,6 +84,22 @@ for mode in plain strict strict-if; do
             test_fail "$mode-$dir" "origin/HEAD is $head"
     done
 
+    # A clone fetching only some branches, here not the default, has the
+    # default branch's tracking ref it already holds brought up to date, since
+    # its own fetches leave that ref as it was.
+    fixture
+    git -C "$w/clone" config remote.origin.fetch \
+        '+refs/heads/main:refs/remotes/origin/main'
+    git -C "$w/lib.up" commit -q --allow-empty -m next2
+    git -C "$w/lib.up" push -q
+    git -C "$w/clone" fetch -q
+    test_check "$mode-stale" 0 trunk/next '' \
+        bash --norc --noprofile "$test_tmp/default" "$w/clone" "$mode" \
+        "$helper" .
+    test_expect "$mode-stale" origin/trunk/next \
+        "$(git -C "$w/clone" rev-parse refs/remotes/origin/trunk/next)" \
+        "$(git -C "$w/lib.git" rev-parse trunk/next)" cat "$test_tmp/err"
+
     # An origin whose HEAD is dangling or detached names no default branch: the
     # refusal names the directory unless it is ., prints nothing, and leaves
     # origin/HEAD as it was.

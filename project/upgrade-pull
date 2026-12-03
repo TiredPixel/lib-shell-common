@@ -30,10 +30,10 @@ f_projects=.projects
 # Only listed projects commit an upgrade, so no other submodule is branched. A
 # detached HEAD has no branch to name or to pull into; symbolic-ref exits 1 for
 # one, and any other failure, such as no repository, is left to git's own
-# message. The default branch is asked of origin each run, for the reason
-# project/origin-default gives, once origin is fetched, so that a branch it has
-# made its default since the last fetch can be recorded and pulled. Like the
-# pulls, the fetch leaves submodules alone, whose URLs submodule-init has yet
+# message. The default branch is asked of origin and fetched each run, for the
+# reasons project/origin-default gives. origin is fetched whole first, so that
+# each of its tracking refs, not only the default branch's, is current. Like the
+# pulls, both fetches leave submodules alone, whose URLs submodule-init has yet
 # to bring in line.
 detached=0
 branch=$(git symbolic-ref -q --short HEAD) || detached=$?

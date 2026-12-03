@@ -24,13 +24,13 @@ source "$dir/origin-default"
 # checkout before pull, because a submodule is checked out at a recorded commit
 # and a detached HEAD has nothing to pull into. The branch is asked of origin
 # rather than a literal, so a project whose default branch is not the usual one
-# still follows its own, and each run, for the reason project/origin-default
-# gives. origin is fetched first, so that a branch it has made its default since
-# the last fetch can be checked out; like the pull, the fetch leaves submodules
-# alone, whose URLs PROJECT_SUBMODULE_INIT has yet to bring in line. git
-# submodule update --remote is not used: it also defaults to the remote HEAD,
-# but under --rebase or --merge acts on whatever branch the submodule already
-# has checked out.
+# still follows its own, and is asked and fetched each run, for the reasons
+# project/origin-default gives. origin is fetched whole first, so that each of
+# its tracking refs, not only the default branch's, is current; like the pull,
+# both fetches leave submodules alone, whose URLs PROJECT_SUBMODULE_INIT has yet
+# to bring in line. git submodule update --remote is not used: it also defaults
+# to the remote HEAD, but under --rebase or --merge acts on whatever branch the
+# submodule already has checked out.
 #
 # A listed project on the sweep's branch takes it here, in place of its default
 # branch, so its submodules are brought in line with that branch before foreach

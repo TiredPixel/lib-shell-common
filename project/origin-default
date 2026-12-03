@@ -14,8 +14,10 @@
 # Asks origin of the repository in directory $1 which branch is its default now,
 # records it as origin/HEAD and prints it. It is asked each time rather than
 # read from origin/HEAD, since by default a fetch leaves the one cached at clone
-# as it was, and a repository made with git init and pushed has none. The
-# caller fetches origin first, since origin/HEAD can name only a branch fetched.
+# as it was, and a repository made with git init and pushed has none. The branch
+# is fetched into its tracking ref here, since origin/HEAD can name only a
+# branch fetched, and a clone fetching only some branches, as git clone
+# --single-branch makes, may lack that ref or hold it stale.
 # An origin whose HEAD is dangling or detached names none, which is refused,
 # under the caller's $prog and naming $1 unless it is ., with status 1.
 origin_default() {
@@ -42,6 +44,8 @@ origin_default() {
     fi
 
     # To stderr, so that nothing git prints joins the name.
+    git -C "$dir" fetch -q --no-recurse-submodules origin \
+        "+refs/heads/$name:refs/remotes/origin/$name" >&2 || return
     git -C "$dir" remote set-head origin "$name" >&2 || return
     printf '%s\n' "$name"
 }

@@ -354,6 +354,21 @@ expect dirty-ahead "lib's commit" "$(head_of "$w/app/lib")" \
     "$(git -C "$w/lib.git" rev-parse release/x)"
 expect dirty-ahead "lib's file" "$(<"$w/app/lib/file")" local
 
+# A clone fetching only some branches, as git clone --single-branch makes of a
+# branch other than origin's default, holds no tracking ref of the default
+# branch, which recording origin/HEAD needs, and still fast-forwards its own.
+fixture
+git -C "$w/app.up" checkout -q -b topic
+git -C "$w/app.up" push -q -u origin topic
+rm -rf -- "$w/app"
+git clone -q --single-branch --branch topic --recurse-submodules \
+    "$w/app.git" "$w/app"
+upcommit app topic2
+run single-branch
+expect single-branch status "$rc" 0
+expect single-branch "app's commit" "$(head_of "$w/app")" \
+    "$(git -C "$w/app.git" rev-parse topic)"
+
 # A parent branch with no upstream, as one made for the sweep, has nothing to
 # fast-forward and goes on to move the submodules.
 fixture
