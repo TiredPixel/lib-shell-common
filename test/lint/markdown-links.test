@@ -40,11 +40,17 @@ checked() {
 }
 
 # Slugs follow pandoc --from=gfm, whose identifiers differ from GitHub's
-# anchors only in whitespace, <br>, images and an empty heading; each is
-# checked by a link to it that must resolve.
+# anchors only in whitespace, <br>, images and emoji, and in headings in
+# footnotes, which GitHub gives ids; each is checked by a link to it that must
+# resolve.
 dir slug-case
 doc a.md $'# The Three Parts\n\n[x](#the-three-parts)\n'
 test_check slug-case 0 '' "$(checked 1 1 0 1)" paths a.md
+
+# Each character is lowercased alone, so a final capital sigma becomes σ.
+dir slug-sigma
+doc a.md $'# ΟΔΟΣ\n\n[x](#οδοσ)\n'
+test_check slug-sigma 0 '' "$(checked 1 1 0 1)" paths a.md
 
 dir slug-punctuation
 doc a.md $'# Why no caching?\n\n[x](#why-no-caching)\n'
@@ -88,23 +94,46 @@ doc a.md $'# [![Logo](logo.svg)](https://example.com)\n## A ![b](https://example
 test_check slug-image 0 '' "$(checked 1 4 1 4)" paths a.md
 
 # Combining marks and connector punctuation are kept, as pandoc and GitHub keep
-# them, and a decomposed é stays two characters.
+# them, and a decomposed é is composed, as pandoc reads a document
+# NFC-normalised.
 dir slug-unicode
 doc a.md $'# हिन्दी\n## a‿b\n## Cafe\xcc\x81\n\n[a](#हिन्दी) [b](#a‿b) [c](#cafe\xcc\x81)\n'
 test_check slug-unicode 0 '' "$(checked 1 3 0 3)" paths a.md
 
-# pandoc reads a run of spaces and tabs as one space, and turns other
-# whitespace, such as a no-break space, into - too.
-dir slug-whitespace
-doc a.md $'# a  b\n## c\td\n## e\xc2\xa0f\n\n[a](#a-b) [b](#c-d) [c](#e-f)\n'
-test_check slug-whitespace 0 '' "$(checked 1 3 0 3)" paths a.md
+# The heading and the link may each be written decomposed or composed.
+dir slug-nfc
+doc a.md $'# Cafe\xcc\x81\n## Caf\xc3\xa9 au lait\n\n[a](#caf\xc3\xa9) [b](#cafe\xcc\x81-au-lait)\n'
+test_check slug-nfc 0 '' "$(checked 1 2 0 2)" paths a.md
 
-# pandoc names a heading left with nothing section, so a later Section repeats
-# its slug.
+# HTML entities are slugged as the characters they stand for.
+dir slug-entity
+doc a.md $'# a &amp; b &#x5F;c&#95;\n\n[a](#a--b-_c_)\n'
+test_check slug-entity 0 '' "$(checked 1 1 0 1)" paths a.md
+
+# pandoc reads a run of spaces and tabs as one space, and turns other
+# whitespace, such as a no-break space, or a vertical tab in a code span, into
+# - too.
+dir slug-whitespace
+doc a.md $'# a  b\n## c\td\n## e\xc2\xa0f\n## g `h\vi` j\n\n[a](#a-b) [b](#c-d) [c](#e-f) [d](#g-h-i-j)\n'
+test_check slug-whitespace 0 '' "$(checked 1 4 0 4)" paths a.md
+
+# pandoc gives a heading left with nothing to slug no id, so a later Section
+# repeats no slug, but the next such heading gets -1, as a repeat would.
 dir slug-empty
-doc a.md $'# !!!\n## Section\n'
-test_check slug-empty 1 '' "lint/markdown-links: a.md: repeats heading slug(s) section; $slug_finding
-$(checked 1 2 0 0)" paths a.md
+doc a.md $'# !!!\n## Section\n# ???\n\n[x](#-1)\n'
+test_check slug-empty 0 '' "$(checked 1 3 0 1)" paths a.md
+
+# A heading with nothing to slug has no id at all, where pandoc's own
+# Markdown would give it section.
+dir slug-empty-section
+doc a.md $'# !!!\n\n[x](#section)\n'
+test_check slug-empty-section 1 '' "lint/markdown-links: a.md:3: link to #section, whose heading does not exist
+$(checked 1 1 0 1)" paths a.md
+
+# TeX maths is slugged as written, spaces and entities included.
+dir slug-math
+doc a.md $'# Cost $x  y$ and $a &lt; b$\n\n[x](#cost-x--y-and-a-lt-b)\n'
+test_check slug-math 0 '' "$(checked 1 1 0 1)" paths a.md
 
 # A raw HTML tag or comment in a heading is dropped, while one in a code span
 # is code, and a backtick ends an unquoted attribute value, so <b c=`x`> is
@@ -122,13 +151,48 @@ doc a.md $'# a <!-- x --> b\n## c [ d ](a.md) e\n## f<br>g<br/>h\n## i<BR>j\n\n[
 test_check slug-html-space 1 '' "lint/markdown-links: a.md:6: link to #a-b, whose heading does not exist
 $(checked 1 4 1 5)" paths a.md
 
-# A heading in a blockquote or list item, or indented up to three spaces, is a
-# heading, while one indented four is code, as is a # with no space after it.
+# A heading in a blockquote or list item, or indented up to three spaces past
+# its container's content, is a heading, so one indented four in a list item
+# whose content is indented three is too, while a # with no space after it is
+# text.
 dir heading-container
 doc a.md $'> # Note\n\n- # Item\n1. > ## Deep\n\n   # Indented\n\n    # code\n\n#tag\n\n[a](#note) [b](#item) [c](#deep) [d](#indented) [e](#code) [f](#tag)\n'
-test_check heading-container 1 '' "lint/markdown-links: a.md:12: link to #code, whose heading does not exist
-lint/markdown-links: a.md:12: link to #tag, whose heading does not exist
-$(checked 1 4 0 6)" paths a.md
+test_check heading-container 1 '' "lint/markdown-links: a.md:12: link to #tag, whose heading does not exist
+$(checked 1 5 0 6)" paths a.md
+
+# A setext heading may run over several lines, which its slug joins with -,
+# as it does at a hard break.
+dir heading-setext
+doc a.md $'One\n===\n\nTwo words\n---\n\nThree\nlines\n---\n\nFour\\\nfive\n---\n\n[a](#one) [b](#two-words) [c](#three-lines) [d](#four-five)\n'
+test_check heading-setext 0 '' "$(checked 1 4 0 4)" paths a.md
+
+# A list nested ten deep is read to its end, and the rest of the document after
+# it, where markdown-it's default limit would drop both.
+dir nested-deep
+doc a.md "$(for i in {0..9}; do printf "%$((i * 2))s- l$i\n" ''; done)"$'\n\n# After\n\n[x](#after) [y](gone.md)\n'
+test_check nested-deep 1 '' "lint/markdown-links: a.md:14: link to gone.md, which does not exist
+$(checked 1 1 1 1)" paths a.md
+
+# A document nested too deeply for Python's stack is named, rather than read
+# in part.
+dir nested-too-deep
+doc a.md "$(printf '> %.0s' {1..1000})[x](gone.md)"$'\n'
+test_check nested-too-deep 1 '' "lint/markdown-links: a.md: nested too deeply to read
+$(checked 1 0 0 0)" paths a.md
+
+# A closing run of #s, after a space, is no part of the heading, while one
+# after other text or escaped is.
+dir heading-closing
+doc a.md $'# A #\n## B ##   \n### C # x\n#### D \\#\n\n[a](#a) [b](#b) [c](#c--x) [d](#d-)\n'
+test_check heading-closing 0 '' "$(checked 1 4 0 4)" paths a.md
+
+# A line indented four spaces outside a list item is code, so neither a link, a
+# heading nor a fence marker there is read.
+dir indented-code
+doc a.md $'    [a](gone1.md)\n    # Code\n    ```\n\n[b](gone2.md) [c](#code)\n'
+test_check indented-code 1 '' "lint/markdown-links: a.md:5: link to #code, whose heading does not exist
+lint/markdown-links: a.md:5: link to gone2.md, which does not exist
+$(checked 1 0 1 1)" paths a.md
 
 dir fence-excluded
 doc a.md $'[a](a.md)\n```sh\n[x](gone.md)\n```\n[b](a.md)\n'
@@ -139,6 +203,13 @@ test_check fence-excluded 0 '' "$(checked 1 0 2 0)" paths a.md
 dir fence-own-marker
 doc a.md $'~~~\n```\n[x](gone.md)\n```\n~~~\n[y](gone.md)\n'
 test_check fence-own-marker 1 '' "lint/markdown-links: a.md:6: link to gone.md, which does not exist
+$(checked 1 0 1 0)" paths a.md
+
+# A closing fence may be indented up to three spaces, so one indented four is
+# content.
+dir fence-indented-close
+doc a.md $'```\n[a](gone1.md)\n    ```\n[b](gone2.md)\n```\n[c](gone3.md)\n'
+test_check fence-indented-close 1 '' "lint/markdown-links: a.md:6: link to gone3.md, which does not exist
 $(checked 1 0 1 0)" paths a.md
 
 dir fence-tilde
@@ -201,13 +272,20 @@ $(checked 1 0 1 0)" paths a.md
 dir html-block-paragraph
 doc a.md $'Text\n<div>\n[a](gone1.md)\n\n---\n<span>\n[b](gone2.md)\n\nTitle\n===\n<span>\n[c](gone3.md)\n\n===\n<span>\n[d](gone4.md)\n'
 test_check html-block-paragraph 1 '' "lint/markdown-links: a.md:16: link to gone4.md, which does not exist
-$(checked 1 0 1 0)" paths a.md
+$(checked 1 1 1 0)" paths a.md
 
 # pandoc reads CRLF line endings as LF, so a heading's slug and a tag alone on
 # its line are unchanged by them.
 dir crlf
 doc a.md $'# A\r\n\r\n<span>\r\n[x](gone.md)\r\n\r\n[y](#a)\r\n'
 test_check crlf 0 '' "$(checked 1 1 0 1)" paths a.md
+
+# pandoc drops a lone CR, joining the text either side, in a heading or a
+# target alike.
+dir cr-lone
+doc a.md $'# Title\rwith CR\n\n[a](#titlewith-cr) [b](gone\r1.md)\n'
+test_check cr-lone 1 '' "lint/markdown-links: a.md:3: link to gone1.md, which does not exist
+$(checked 1 1 1 1)" paths a.md
 
 dir fence-close-info
 doc a.md $'```sh\n``` not a close\n[x](gone.md)\n```\n[y](gone.md)\n'
@@ -238,6 +316,39 @@ $(checked 1 1 0 1)" paths a.md
 dir front-matter-dots
 doc a.md $'---\n# one\n...\n# Real\n[x](#real)\n\n---\n'
 test_check front-matter-dots 0 '' "$(checked 1 1 0 1)" paths a.md
+
+dir front-matter-trailing
+doc a.md $'---\n# one\n---  \n# Real\n[x](#one)\n'
+test_check front-matter-trailing 1 '' "lint/markdown-links: a.md:5: link to #one, whose heading does not exist
+$(checked 1 1 0 1)" paths a.md
+
+# YAML that does not parse, which pandoc fails on, is still passed over.
+dir front-matter-invalid
+doc a.md $'---\n# one\n[\n---\n# Real\n[x](#one)\n'
+test_check front-matter-invalid 1 '' "lint/markdown-links: a.md:6: link to #one, whose heading does not exist
+$(checked 1 1 0 1)" paths a.md
+
+# pandoc takes as metadata only YAML whose first document is a mapping or whose
+# only one is null, so a lone string is Markdown: a thematic break, then a
+# setext heading.
+dir front-matter-scalar
+doc a.md $'---\njust a string\n---\n# H\n\n[a](#just-a-string) [b](#h)\n'
+test_check front-matter-scalar 0 '' "$(checked 1 2 0 2)" paths a.md
+
+# pandoc reads a scalar as null by what it holds rather than by its tag, so
+# !!map or !foo ~ alone is metadata, while !!null x, a quoted "" or !!str is
+# not, nor is a null followed by a second document, or a list.
+dir front-matter-tagged
+doc a.md $'---\n!!map\n---\n# H\n\n[a](#h) [b](#map)\n'
+doc b.md $'---\n!foo ~\n---\n# H\n\n[c](#h) [d](#foo-)\n'
+doc c.md $'---\n!!null x\n---\n\n[e](#null-x)\n'
+doc d.md $'---\n!!null ""\n---\n\n[f](#null-)\n'
+doc e.md $'---\n!!str\n---\n\n[g](#str)\n'
+doc f.md $'---\n~\n--- x\n---\n\n[h](#-----x)\n'
+doc g.md $'---\n- # A\n---\n\n[i](#a)\n'
+test_check front-matter-tagged 1 '' "lint/markdown-links: a.md:6: link to #map, whose heading does not exist
+lint/markdown-links: b.md:6: link to #foo-, whose heading does not exist
+$(checked 7 7 0 9)" paths a.md b.md c.md d.md e.md f.md g.md
 
 # Without a closing ---, or with a blank line after the first, that one is a
 # thematic break.
@@ -271,6 +382,14 @@ doc a.md $'# two\n# one\n# three\n# two\n# one\n# one\n'
 test_check slugs-repeated 1 '' "lint/markdown-links: a.md: repeats heading slug(s) one, two; $slug_finding
 $(checked 1 6 0 0)" paths a.md
 
+# pandoc gives a repeat its slug with -1 after it, then -2, which an anchor may
+# name, though the repeat still fails.
+dir slugs-numbered
+doc a.md $'# a\n# a\n\n[x](#a-1) [y](#a-2)\n'
+test_check slugs-numbered 1 '' "lint/markdown-links: a.md: repeats heading slug(s) a; $slug_finding
+lint/markdown-links: a.md:4: link to #a-2, whose heading does not exist
+$(checked 1 2 0 2)" paths a.md
+
 dir slugs-distinct
 doc a.md $'# One\n# Two\n'
 test_check slugs-distinct 0 '' "$(checked 1 2 0 0)" paths a.md
@@ -282,6 +401,12 @@ test_check no-headings 0 '' "$(checked 1 0 0 0)" paths a.md
 dir missing-file
 doc a.md $'See [it](missing.md).\n'
 test_check missing-file 1 '' "lint/markdown-links: a.md:1: link to missing.md, which does not exist
+$(checked 1 0 1 0)" paths a.md
+
+# A path through a file names nothing.
+dir missing-through-file
+doc a.md $'[x](a.md/x)\n'
+test_check missing-through-file 1 '' "lint/markdown-links: a.md:1: link to a.md/x, which does not exist
 $(checked 1 0 1 0)" paths a.md
 
 dir missing-http-name
@@ -314,11 +439,12 @@ lint/markdown-links: a.md:3: link to gone3.md, which does not exist
 $(checked 1 0 3 0)" paths a.md
 
 # A title may hold its own quote escaped, and a destination's backslash
-# escapes are undone before it resolves, as an escaped ) leaves it open.
+# escapes are undone before it resolves, as an escaped ) leaves it open, and
+# before a finding names it.
 dir escaped
 doc 'b_c(1).md' $'# There\n'
 doc a.md $'[a](gone.md "say \\"hi\\"") [b](b\\_c\\(1\\).md#there) [c](b\\_c\\(1\\).md#absent)\n'
-test_check escaped 1 '' "lint/markdown-links: a.md:1: link to b\\_c\\(1\\).md#absent, whose heading does not exist
+test_check escaped 1 '' "lint/markdown-links: a.md:1: link to b_c(1).md#absent, whose heading does not exist
 lint/markdown-links: a.md:1: link to gone.md, which does not exist
 $(checked 2 1 3 2)" paths a.md 'b_c(1).md'
 
@@ -333,8 +459,126 @@ $(checked 2 1 2 2)" paths a.md 'b c.md'
 dir angle-escaped
 doc 'b<c>.md' $'# There\n'
 doc a.md $'[a](<b\\<c\\>.md#there>) [b](<b\\<c\\>.md#absent>)\n'
-test_check angle-escaped 1 '' "lint/markdown-links: a.md:1: link to b\\<c\\>.md#absent, whose heading does not exist
+test_check angle-escaped 1 '' "lint/markdown-links: a.md:1: link to b<c>.md#absent, whose heading does not exist
 $(checked 2 1 2 2)" paths a.md 'b<c>.md'
+
+# A destination may hold balanced parentheses, and a link's text brackets, in a
+# heading too.
+dir parentheses
+doc a.md $'[a [b] c](gone(1).md)\n\n# x [a [b] c](a.md) z\n\n[d](#x-a-b-c-z)\n'
+test_check parentheses 1 '' "lint/markdown-links: a.md:1: link to gone(1).md, which does not exist
+$(checked 1 1 2 1)" paths a.md
+
+# A reference link, full, collapsed or shortcut, or image is checked where it
+# is used, while a definition nothing uses is not, as pandoc drops it.
+dir reference
+doc b.md $'# There\n'
+doc a.md $'[a][r] [b][] [r]\n![c][img]\n\n[r]: gone1.md\n[b]: b.md#absent\n[img]: <gone 2.png> "T"\n[unused]: gone3.md\n'
+test_check reference 1 '' "lint/markdown-links: a.md:1: link to b.md#absent, whose heading does not exist
+lint/markdown-links: a.md:1: link to gone1.md, which does not exist
+lint/markdown-links: a.md:1: link to gone1.md, which does not exist
+lint/markdown-links: a.md:2: link to gone 2.png, which does not exist
+$(checked 2 1 4 1)" paths a.md b.md
+
+# A footnote is read where it is referenced, while one never referenced, or
+# referenced only from a footnote, is dropped, as pandoc drops it; pandoc gives
+# a heading in a footnote no id.
+dir footnote
+doc a.md $'Note[^n].\n\n[^n]: # Inner\n    [a](gone1.md) and[^m]\n\n[^m]: [b](gone2.md)\n\n[c](#inner)\n'
+test_check footnote 1 '' "lint/markdown-links: a.md:4: link to gone1.md, which does not exist
+lint/markdown-links: a.md:8: link to #inner, whose heading does not exist
+$(checked 1 1 1 1)" paths a.md
+
+# A heading in a footnote numbers nothing, so the first heading with an empty
+# slug still has no id.
+dir footnote-numbering
+doc a.md $'Note[^n].\n\n[^n]: # !!!\n\n# ???\n\n[x](#-1)\n'
+test_check footnote-numbering 1 '' "lint/markdown-links: a.md:7: link to #-1, whose heading does not exist
+$(checked 1 2 0 1)" paths a.md
+
+# A footnote's label matches whatever its case, the first of two definitions
+# counting, and a note referenced twice is read once. A link's text may hold a
+# reference, while a reference followed by a target is a note and text, as
+# pandoc reads them.
+dir footnote-label
+doc a.md $'Ref[^NoTe] and again[^nOTE], [link[^n]](gone2.md) and [^n](gone3.md).\n\n[^Note]: [a](gone1.md)\n[^n]: text\n[^NOTE]: [b](gone4.md)\n'
+test_check footnote-label 1 '' "lint/markdown-links: a.md:1: link to gone2.md, which does not exist
+lint/markdown-links: a.md:3: link to gone1.md, which does not exist
+$(checked 1 0 2 0)" paths a.md
+
+# Text between $s is TeX maths, as pandoc reads it, so a link inside it is no
+# link, nor is a $ inside braces or escaped a close, and display maths may span
+# lines. A $ that a space follows opens none, an escaped one neither, and one
+# that a space comes before closes none.
+dir math
+doc a.md $'Text $[a](gone1.md)$ and $5 for [b](gone2.md), 10$ more.\n\n$$\n[c](gone3.md)\n$$\n\n${x$[f](gone6.md)}$ and $x\\$[g](gone7.md)$\n\n$ [d](gone4.md)$ and \\$[e](gone5.md)$ and $x [h](gone8.md) $\n'
+test_check math 1 '' "lint/markdown-links: a.md:9: link to gone4.md, which does not exist
+lint/markdown-links: a.md:9: link to gone5.md, which does not exist
+lint/markdown-links: a.md:9: link to gone8.md, which does not exist
+$(checked 1 0 3 0)" paths a.md
+
+# A $ that a tab follows opens no maths, and one that a tab or line end comes
+# before closes none, nor does a $ after a } with no { open.
+dir math-open-close
+doc a.md $'$\t[a](gone1.md)$\n\n$x [b](gone2.md)\t$\n\n$a}[c](gone3.md)$\n\n$x [d](gone4.md)\n$\n'
+test_check math-open-close 1 '' "lint/markdown-links: a.md:1: link to gone1.md, which does not exist
+lint/markdown-links: a.md:3: link to gone2.md, which does not exist
+lint/markdown-links: a.md:5: link to gone3.md, which does not exist
+lint/markdown-links: a.md:7: link to gone4.md, which does not exist
+$(checked 1 0 4 0)" paths a.md
+
+# A pipe table's header is a paragraph's only line, so it interrupts no
+# paragraph and opens no other block, and each later line holding a | that no
+# backslash comes before is a row, even one that would open a heading or
+# blockquote, so a | inside a target splits its cell, while a line without one
+# ends the table. A cell past the header's count is dropped.
+dir table
+doc a.md $'Text\n| a | b |\n|---|---|\n[a](gone1.md)\n\n| a | b |\n|---|---|\n# Heading | x\n> [b](gone2|x.md) | y\n| c | d | [c](gone3.md) |\n# After\n\n| a | b |\n|---|---|\n# Escaped \\| pipe\n\n# Head | x\n|---|---|\n\n[d](#heading--x) [e](#after) [f](#escaped--pipe) [g](#head--x)\n'
+test_check table 1 '' "lint/markdown-links: a.md:4: link to gone1.md, which does not exist
+lint/markdown-links: a.md:20: link to #heading--x, whose heading does not exist
+$(checked 1 3 1 4)" paths a.md
+
+# pandoc takes three columns of a row's indent past its container, so in a row
+# indented four or more the rest opens an empty first cell, moving the others
+# along, while a line indented less than the container ends the table, so a
+# heading there is read.
+dir table-indent
+doc a.md $'| a |\n|---|\n    | [a](gone1.md) |\n   | [b](gone2.md) |\n\n- | a | b |\n  |---|---|\n     | [c](gone3.md) | [d](gone4.md) |\n      | [e](gone5.md) | [f](gone6.md) |\n# H | x\n\n[g](#h--x)\n'
+test_check table-indent 1 '' "lint/markdown-links: a.md:4: link to gone2.md, which does not exist
+lint/markdown-links: a.md:8: link to gone3.md, which does not exist
+lint/markdown-links: a.md:8: link to gone4.md, which does not exist
+lint/markdown-links: a.md:9: link to gone5.md, which does not exist
+$(checked 1 1 4 1)" paths a.md
+
+# A finding names the line its link's [ stands on, within a paragraph, table,
+# list item, footnote or image's alt text, while a code span split across
+# lines hides a link as one on a line does.
+dir line-in-block
+doc a.md $'Text\nmore [a](gone1.md) and\n[b\nc](gone2.md)\n\n| x |\n|---|\n| y |\n| [d](gone3.md) |\n\n> - item\n>   [e](gone4.md)\n\nNote[^n].\n\n[^n]: Text\n    [f](gone5.md)\n\n![a\n[g](gone6.md)](gone7.png)\n\n`a\n[h](gone8.md)`\n'
+test_check line-in-block 1 '' "lint/markdown-links: a.md:2: link to gone1.md, which does not exist
+lint/markdown-links: a.md:3: link to gone2.md, which does not exist
+lint/markdown-links: a.md:9: link to gone3.md, which does not exist
+lint/markdown-links: a.md:12: link to gone4.md, which does not exist
+lint/markdown-links: a.md:17: link to gone5.md, which does not exist
+lint/markdown-links: a.md:19: link to gone7.png, which does not exist
+lint/markdown-links: a.md:20: link to gone6.md, which does not exist
+$(checked 1 0 7 0)" paths a.md
+
+# A link in an image's alt text names its own line, where the image opens on a
+# later line of its block.
+dir line-in-image
+doc a.md $'Text\n![a\n[g](gone1.md)](gone2.png)\n'
+test_check line-in-image 1 '' "lint/markdown-links: a.md:2: link to gone2.png, which does not exist
+lint/markdown-links: a.md:3: link to gone1.md, which does not exist
+$(checked 1 0 2 0)" paths a.md
+
+# A target that cannot be checked, such as one whose name is too long, is
+# named with the reason.
+dir unchecked
+long=$(printf 'b%.0s' {1..300}).md
+doc a.md "[x]($long)"$'\n'
+test_check unchecked 1 '' "lint/markdown-links: a.md:1: link to $long, which cannot be checked: File name too long
+$(checked 1 0 1 0)" paths a.md
 
 # A query is dropped and the path percent-decoded before it resolves.
 dir query-percent
@@ -520,8 +764,7 @@ lint/markdown-links: missing.md: No such file or directory
 lint/markdown-links: ok.md:1: link to gone.md, which does not exist
 $(checked 4 0 1 0)" paths d.md latin1.md missing.md ok.md
 
-# A NUL is read as U+FFFD, as CommonMark reads it, so one shaped like the marks the
-# tool sets text aside with is plain text.
+# A NUL is read as U+FFFD, as CommonMark reads it.
 dir nul
 printf '# a\0009\000b\n\n[x](#a9b)\n' >a.md
 test_check nul 0 '' "$(checked 1 1 0 1)" paths a.md

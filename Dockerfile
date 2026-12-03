@@ -56,7 +56,10 @@ RUN apt-get update \
         locales \
         make \
         python3-coverage \
+        python3-markdown-it \
+        python3-mdit-py-plugins \
         python3-venv \
+        python3-yaml \
         shellcheck \
         shfmt \
         yamllint \
