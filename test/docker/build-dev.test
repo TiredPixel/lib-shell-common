@@ -50,6 +50,8 @@ build() {
 push="push r/x:a-b.dev"
 pushed="fake docker: pushed r/x:a-b.dev"
 broken="fatal: bad object HEAD"$'\n'
+detached="TAG: HEAD is detached and none of CIRCLE_BRANCH, CIRCLE_TAG,"
+detached+=" GITHUB_HEAD_REF or GITHUB_REF_NAME is set; check out a branch"
 
 for model in latest stable; do
     caches="--cache-from r/x:a-b.dev --cache-from r/x:latest.dev"
@@ -90,6 +92,11 @@ for model in latest stable; do
     FAKE_BRANCH=HEAD check "$model-nopush-detached" "build-dev-$model-nopush" \
         0 "${built//a-b.dev/1a2b3c4.dev}" "fake docker: built" \
         "fake docker: building"
+
+    # The build that pushes is refused there before docker is called, so no
+    # registry collects an image for every commit.
+    FAKE_BRANCH=HEAD check "$model-detached" "build-dev-$model" 1 "" "" \
+        "docker/build-dev-$model: $detached"
 
     # Any argument is a usage error, refused before docker is called.
     for script in "build-dev-$model-nopush" "build-dev-$model"; do

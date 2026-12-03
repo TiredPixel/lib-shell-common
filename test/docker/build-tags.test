@@ -99,6 +99,14 @@ check github-tag 0 HEAD 1.2 1.2 "$calls" GITHUB_REF_NAME=1.2
 expect v1.2 v1.2 v1
 check circle-tag 0 HEAD v1.2 v1.2 "$calls" CIRCLE_TAG=v1.2
 
+# A detached HEAD with no CI branch or tag variable stops the run before docker
+# is called.
+want_out=""
+want_err="docker/build-tags: TAG: HEAD is detached and none of CIRCLE_BRANCH,"
+want_err+=" CIRCLE_TAG, GITHUB_HEAD_REF or GITHUB_REF_NAME is set;"
+want_err+=" check out a branch"
+check detached 1 HEAD 1.2 1.2 ""
+
 # No annotated tag stops the run before docker is called.
 want_out=""
 want_err="fatal: No names found, cannot describe anything."
