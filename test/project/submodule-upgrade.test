@@ -114,6 +114,15 @@ done
 [ "$(git -C "$w/app/lib" rev-parse HEAD)" = "$at" ] ||
     test_fail refused "lib moved"
 
+# Run by a relative path, through a link to the library's directory, under an
+# exported CDPATH that makes cd print the directory it finds, and that holds a
+# decoy of each PATH.
+fixture
+ln -s -- "$root/project" "$w/app/tools"
+mkdir -p "$w/decoy/lib"
+CDPATH="$w/decoy:." upgrade=tools/submodule-upgrade upgrades cdpath lib
+moved cdpath lib main
+
 test_usage usage "$prog PATH..." "$upgrade"
 
 test_finish

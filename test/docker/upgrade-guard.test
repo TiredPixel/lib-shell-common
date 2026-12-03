@@ -144,6 +144,12 @@ fixture
 git -C "$l/nested" commit -q --allow-empty -m forwards
 check lib-nested 0 '' tmp/upgrade.record
 
+# Run by a relative path, as a consumer's Makefile runs it, under an exported
+# CDPATH that makes cd print the directory it finds.
+fixture
+test_check cdpath 0 '' '' env -C "$w/app" CDPATH=. \
+    lib/shell-common/docker/upgrade-guard tmp/upgrade.record
+
 fixture
 usage="$prog [--skip-pending] RECORD"
 test_usage usage-none "$usage" env -C "$w/app" "$guard"

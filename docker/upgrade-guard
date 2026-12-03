@@ -32,7 +32,9 @@ fi
 [ $# -eq 1 ] || usage
 record=$1
 
-dir=$(cd "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+# CDPATH is cleared for the cd, which would otherwise print the directory it
+# finds through it, or find a directory of the same name elsewhere.
+dir=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 top=$(git rev-parse --show-toplevel)
 
 # Exits 1 where checkout $1's index or working tree differs from its HEAD or it
