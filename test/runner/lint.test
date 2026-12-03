@@ -69,6 +69,7 @@ json_files() { printf '%s\0' a.json; }
 json_ordered_files() { printf '%s\0' o.json; }
 toml_files() { printf '%s\0' a.toml; }
 md_files() { printf '%s\0' README.md; }
+md_links_files() { printf '%s\0' README.md l.md; }
 dotenv_files() { printf '%s\0' .env.example; }
 python_files() { printf '%s\0' a.py; }
 js_files() { printf '%s\0' a.js; }
@@ -85,6 +86,8 @@ for f in a.yml u.yml a.json o.json; do
     echo '{}' >"$t/$f"
 done
 echo 'kind: Pod' >"$t/k.yaml"
+echo '# Read me' >"$t/README.md"
+echo '# Links' >"$t/l.md"
 
 progress='lint: checking 2 shell file(s)
 lint: checking 1 direnv file(s)
@@ -105,6 +108,8 @@ lint: checking 1 ordered JSON file(s)
 lint/json-keys: checked 1 file(s)
 lint: checking 1 TOML file(s)
 lint: checking 1 Markdown file(s)
+lint: checking links in 2 Markdown file(s)
+lint/markdown-links: checked 2 document(s), 2 heading(s), 0 file link(s), 0 anchor(s)
 lint: checking 1 dotenv file(s)
 lint: checking 1 Python file(s)
 lint: checking 1 JavaScript file(s)
@@ -182,6 +187,10 @@ echo 'RUN pip install x' >>"$t/Dockerfile"
 fails fails-dockerfile-locks '' 'lint: failed: dockerfile-locks'
 echo 'FROM scratch' >"$t/Dockerfile"
 
+echo '[x](gone.md)' >>"$t/README.md"
+fails fails-markdown-links '' 'lint: failed: markdown-links'
+echo '# Read me' >"$t/README.md"
+
 test_usage usage lint env -C "$t" "$script" x
 
 # A defined set naming nothing is a setup fault, so the run stops at once.
@@ -242,5 +251,19 @@ lint/json-keys: checked 1 file(s)
 lint: checking Ansible' env -C "$t" "$script"
 test_calls overrides yq "-P -I4 sort_keys\\(..\\) .github/workflows/build.yml"
 test_calls overrides jq '--indent 4 --sort-keys . a.json'
+
+# The link check reads a set of its own, so md_files, which nearly every
+# repository defines for its README, leaves it off, broken link and all.
+t=$(tree md-only)
+printf '[x](gone.md)\n' >"$t/README.md"
+cat >"$t/bin/settings" <<'EOF'
+# shellcheck shell=bash
+md_files() { printf '%s\0' README.md; }
+EOF
+test_check md-only 0 '' 'lint: checking 1 sorted YAML file(s)
+lint/yaml-keys: checked 1 file(s)
+lint: checking 1 YAML file(s) with yamllint
+lint: checking 1 workflow(s)
+lint: checking 1 Markdown file(s)' env -C "$t" "$script"
 
 test_finish

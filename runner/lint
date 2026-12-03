@@ -12,7 +12,8 @@ source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/core"
 
 # Filled by collect, through a nameref ShellCheck cannot follow.
 declare -a shell envrc docker compose make workflow yaml yaml_unsorted \
-    yamllint kube json json_ordered toml md dotenv python js web ansible
+    yamllint kube json json_ordered toml md md_links dotenv python js web \
+    ansible
 
 if defines shell_files; then
     collect shell shell_files
@@ -115,6 +116,13 @@ if defines md_files; then
     collect md md_files
     echo "$prog: checking ${#md[@]} Markdown file(s)" >&2
     check mdformat mdformat --check "${md[@]}"
+fi
+
+if defines md_links_files; then
+    collect md_links md_links_files
+    echo "$prog: checking links in ${#md_links[@]} Markdown file(s)" >&2
+    check markdown-links "$lib/lint/markdown-links" \
+        < <(printf '%s\0' "${md_links[@]}")
 fi
 
 if defines dotenv_files; then
