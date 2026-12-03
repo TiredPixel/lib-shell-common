@@ -19,6 +19,8 @@ usage() {
 [ $# -eq 0 ] || usage
 
 dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+# shellcheck source=project/origin-default
+source "$dir/origin-default"
 
 f_projects=.projects
 
@@ -28,8 +30,11 @@ f_projects=.projects
 # Only listed projects commit an upgrade, so no other submodule is branched. A
 # detached HEAD has no branch to name or to pull into; symbolic-ref exits 1 for
 # one, and any other failure, such as no repository, is left to git's own
-# message. A repository made with git init and pushed has no origin/HEAD, so
-# origin is asked where it is missing.
+# message. The default branch is asked of origin each run, for the reason
+# project/origin-default gives, once origin is fetched, so that a branch it has
+# made its default since the last fetch can be recorded and pulled. Like the
+# pulls, the fetch leaves submodules alone, whose URLs submodule-init has yet
+# to bring in line.
 detached=0
 branch=$(git symbolic-ref -q --short HEAD) || detached=$?
 case $detached in
@@ -40,26 +45,8 @@ case $detached in
     ;;
 *) exit "$detached" ;;
 esac
-if ref=$(git symbolic-ref -q --short refs/remotes/origin/HEAD); then
-    default=${ref#origin/}
-else
-    # Assigned on its own, so that errexit sees git fail.
-    heads=$(git ls-remote --symref origin HEAD)
-    default=
-    while IFS= read -r line <&3; do
-        case $line in
-        "ref: refs/heads/"*$'\t'HEAD)
-            line=${line#ref: refs/heads/}
-            default=${line%$'\t'HEAD}
-            break
-            ;;
-        esac
-    done 3<<<"$heads"
-    if [ -z "$default" ]; then
-        echo "$prog: origin names no default branch" >&2
-        exit 1
-    fi
-fi
+git fetch -q --no-recurse-submodules origin
+default=$(origin_default .)
 
 # --ff-only here and below, whatever the caller's pull.rebase or pull.ff: a
 # diverged branch stops the sweep, where a merge or a rebase would succeed,

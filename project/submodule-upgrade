@@ -3,13 +3,14 @@
 # Moves each PATH, a submodule checked out here, to the head of the branch its
 # origin names as default now, fast-forward only, then brings PATH's own
 # submodules to the commits it records. The branch is asked of origin each run
-# and written to origin/HEAD, since by default a fetch leaves the one cached at
-# clone as it was. git submodule update --remote is not used: under --rebase or
-# --merge it acts on whatever branch the submodule already has checked out.
+# and written to origin/HEAD, for the reason project/origin-default gives. git
+# submodule update --remote is not used: under --rebase or --merge it acts on
+# whatever branch the submodule already has checked out.
 #
-# It, and project/submodule-init, which it runs, use no GNU-only form of a
-# utility, such as readlink -f, so that both run on macOS too; that is why this
-# script finds its own directory with cd and pwd -P.
+# It, project/origin-default, which it sources, and project/submodule-init,
+# which it runs, use no GNU-only form of a utility, such as readlink -f, so that
+# all three run on macOS too; that is why this script finds its own directory
+# with cd and pwd -P.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -25,6 +26,8 @@ usage() {
 # CDPATH is cleared for each cd, which would otherwise print the directory it
 # finds through it, or find a directory of the same name elsewhere.
 dir=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+# shellcheck source=project/origin-default
+source "$dir/origin-default"
 top=$(git rev-parse --show-toplevel)
 
 # An empty directory, as an uninitialised submodule is, answers with this
@@ -41,10 +44,7 @@ done
 
 for path; do
     git -C "$path" fetch -q origin
-    symref=$(git -C "$path" ls-remote --symref origin HEAD)
-    read -r _ ref _ <<<"$symref"
-    branch=${ref#refs/heads/}
-    git -C "$path" remote set-head origin "$branch"
+    branch=$(origin_default "$path")
     git -C "$path" checkout -q --no-recurse-submodules "$branch"
     git -C "$path" pull -q --ff-only --no-recurse-submodules origin "$branch"
     (CDPATH='' cd -- "$path" && "$dir/submodule-init") >&2

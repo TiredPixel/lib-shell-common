@@ -217,6 +217,51 @@ run no-origin-head-branch
 expect no-origin-head-branch status "$rc" 0
 expect no-origin-head-branch "lib's branch" "$(branch_of "$w/app/lib")" topic
 
+# Makes branch $2, one commit on, the default branch of $w/$1.git, as when
+# origin renames its default branch after the clone. A fetch leaves the clone's
+# origin/HEAD naming the old one.
+rename() {
+    git -C "$w/$1.up" switch -q -c "$2"
+    git -C "$w/$1.up" commit -q --allow-empty -m "$2"
+    git -C "$w/$1.up" push -q -u origin "$2"
+    git -C "$w/$1.git" symbolic-ref HEAD "refs/heads/$2"
+}
+
+# A submodule follows a default branch its origin renamed after the clone.
+fixture
+rename lib release/y
+run renamed
+expect renamed status "$rc" 0
+expect renamed "lib's branch" "$(branch_of "$w/app/lib")" release/y
+expect renamed "lib's commit" "$(head_of "$w/app/lib")" \
+    "$(git -C "$w/lib.git" rev-parse release/y)"
+
+# A run on the default branch the parent's origin renamed after the clone is no
+# feature branch: a listed project stays on its own default branch.
+fixture
+printf 'lib\n' >"$w/app/.projects"
+rename app next
+git -C "$w/app" fetch -q
+git -C "$w/app" checkout -q next
+upcommit lib lib2
+run renamed-parent
+expect renamed-parent status "$rc" 0
+expect renamed-parent "app's commit" "$(head_of "$w/app")" \
+    "$(git -C "$w/app.git" rev-parse next)"
+expect renamed-parent "lib's branch" "$(branch_of "$w/app/lib")" release/x
+expect renamed-parent "lib's commit" "$(head_of "$w/app/lib")" \
+    "$(git -C "$w/lib.git" rev-parse release/x)"
+
+# A parent branch with no upstream is fast-forwarded to the default branch its
+# origin renamed after the clone, before anything has fetched it.
+fixture
+git -C "$w/app" checkout -q -b local
+rename app next
+run renamed-no-upstream
+expect renamed-no-upstream status "$rc" 0
+expect renamed-no-upstream "app's commit" "$(head_of "$w/app")" \
+    "$(git -C "$w/app.git" rev-parse next)"
+
 # On the default branch, a listed project stays on its own default branch.
 fixture
 printf 'lib\n' >"$w/app/.projects"
@@ -404,14 +449,14 @@ if ! grep -qxF "project/upgrade-pull: HEAD is detached; check out a branch" \
     test_fail detached "stderr lacks the refusal: $(output)"
 fi
 
-# With no origin/HEAD to read, an origin whose HEAD is dangling or detached names
-# no default branch, so the run stops before anything moves, where it would take
-# the branch it is on for a feature branch and branch each listed project. The
-# refusal is the script's own line, so each case runs it apart from run.
+# An origin whose HEAD is dangling or detached names no default branch, whatever
+# origin/HEAD still names, so the run stops before anything moves, where it
+# would take the branch it is on for a feature branch and branch each listed
+# project. The refusal is the script's own line, so each case runs it apart from
+# run.
 for how in dangling detached; do
     fixture
     printf 'lib\n' >"$w/app/.projects"
-    no_origin_head
     upcommit app app2
     upcommit lib lib2
     if [ "$how" = dangling ]; then
