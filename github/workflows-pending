@@ -21,7 +21,9 @@ usage() {
 
 [ $# -eq 0 ] || usage
 
-cd "$(git rev-parse --show-toplevel)"
+# Assigned on its own, so that errexit sees git fail outside a repository.
+toplevel=$(git rev-parse --show-toplevel)
+cd "$toplevel"
 
 if ! [ -e "$new" ]; then
     exit 0

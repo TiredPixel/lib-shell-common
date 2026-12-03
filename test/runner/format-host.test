@@ -271,6 +271,13 @@ fi
 test_check status 3 '' '' env -C "$t" FAKE_DOCKER=3 "$script" -- tooling format
 test_calls status docker "$(call "$t" -- kept.md)"
 
+# Outside a repository, git's failure stops the run before docker is called.
+mkdir -- "$test_tmp/plain"
+test_check outside-repository 128 '' \
+    'fatal: not a git repository (or any of the parent directories): .git' \
+    env -C "$test_tmp/plain" "$script" -- tooling format
+test_calls outside-repository docker
+
 for args in '' tooling '-- tooling' '--build tooling format'; do
     read -r -a words <<<"$args"
     test_usage "usage $args" \

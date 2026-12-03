@@ -200,6 +200,16 @@ expect_refused not-dir \
     "github/workflows-approve: .github/workflows.new is not a directory"
 expect_unchanged not-dir "$before"
 
+# Outside a repository, git's failure stops the run.
+fixture
+mkdir -- "$w/plain"
+r=$w/plain
+run . ""
+expect outside-repository status "$rc" 128
+expect outside-repository stdout "$(<"$w/out")" ""
+expect outside-repository stderr "$(<"$w/err")" \
+    "fatal: not a git repository (or any of the parent directories): .git"
+
 # Any argument is a usage error, before anything is looked at.
 fixture
 propose build.yml 'name: new'
