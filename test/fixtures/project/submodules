@@ -1,0 +1,79 @@
+# shellcheck shell=bash
+#
+# Sourced after testing/harness and test/helpers by the tests that build
+# repositories in a scratch dir, $w, each with a bare remote, $w/NAME.git, and
+# an upstream clone that commits to it, $w/NAME.up. A test that calls output,
+# expect or expect_failure keeps the script's status in rc, its stdout in
+# $w/out and its stderr in $w/err. Sets no shell options: the test has set its
+# own.
+
+# Creates bare remote $w/$1.git, its default branch $2, else main, and $w/$1.up,
+# a clone holding one commit on it, pushed.
+mkrepo() {
+    local branch=${2:-main}
+    # shellcheck disable=SC2154 # The sourcing test sets w, as the header says.
+    git init -q --bare "$w/$1.git"
+    git -C "$w/$1.git" symbolic-ref HEAD "refs/heads/$branch"
+    git init -q -b "$branch" "$w/$1.up"
+    git -C "$w/$1.up" commit -q --allow-empty -m init
+    git -C "$w/$1.up" remote add origin "$w/$1.git"
+    git -C "$w/$1.up" push -q -u origin "$branch"
+}
+
+# Makes an empty commit, message $2, on $w/$1.up's current branch and pushes it.
+upcommit() {
+    git -C "$w/$1.up" commit -q --allow-empty -m "$2"
+    git -C "$w/$1.up" push -q
+}
+
+# Adds bare remote $w/$2.git to $w/$1.up as submodule $2 and pushes it.
+upadd() {
+    git -C "$w/$1.up" submodule add -q "$w/$2.git" "$2"
+    git -C "$w/$1.up" commit -q -m "add $2"
+    git -C "$w/$1.up" push -q
+}
+
+# Whether $1 is the top of a repository: git would otherwise answer the
+# questions below from the repository above it.
+is_repo() {
+    local top
+    top=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null) || top=
+    [ -n "$top" ] && [ "$top" -ef "$1" ]
+}
+
+# The commit $1 has checked out, or "no repository".
+head_of() {
+    if is_repo "$1"; then
+        git -C "$1" rev-parse HEAD
+    else
+        echo "no repository"
+    fi
+}
+
+# The commit repository $1 records for its submodule $2.
+recorded() {
+    git -C "$1" rev-parse "HEAD:$2"
+}
+
+# The script's stdout and stderr, $w shown as W so a report reads the same from
+# run to run.
+output() {
+    local out err
+    out=$(<"$w/out")
+    err=$(<"$w/err")
+    echo "stdout: ${out//"$w"/W}"
+    echo "stderr: ${err//"$w"/W}"
+}
+
+# Records a failure of case $1 where $3 is not $4, $2 naming what was asked.
+expect() {
+    test_expect "$@" output
+}
+
+# Records a failure of case $1 unless the script failed.
+expect_failure() {
+    # shellcheck disable=SC2154 # The sourcing test sets rc, as the header says.
+    if [ "$rc" -eq 0 ]; then
+        test_fail "$1" "exit 0, not a failure: $(output)"
+    fi
+}

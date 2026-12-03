@@ -29,6 +29,9 @@
 # after the blank are not moves as docker/upgrade --record writes them is
 # refused before anything is staged or removed, since its text would become the
 # commit's body.
+#
+# It, and docker/upgrade-move, which it sources, use no GNU-only form of a
+# utility, such as readlink -f, so that both run on macOS too.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -76,30 +79,21 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/upgrade-move"
 # Empty where no pin moved; else the paths written, then a blank line, then the
 # moves. Anything else is refused before it is staged or removed, since RECORD
 # can name any file, and its lines would be taken as paths and a commit's body.
-mapfile -t lines <"$record"
-paths=()
-moves=()
+record_read "$record"
 if [ ${#lines[@]} -gt 0 ]; then
-    blank=""
-    for i in "${!lines[@]}"; do
-        if [ -z "${lines[$i]}" ]; then
-            blank=$i
-            break
-        fi
-    done
-    paths=("${lines[@]:0:${blank:-0}}")
-    moves=("${lines[@]:${blank:-0}+1}")
-    if [ -z "$blank" ] || [ ${#paths[@]} -eq 0 ] || [ ${#moves[@]} -eq 0 ]; then
+    if [ -z "$record_blank" ] || [ ${#paths[@]} -eq 0 ] ||
+        [ ${#moves[@]} -eq 0 ]; then
         echo "$prog: $record: not a record docker/upgrade --record writes" >&2
         exit 1
     fi
     for i in "${!moves[@]}"; do
         if [ -z "${moves[$i]}" ]; then
-            echo "$prog: $record:$((blank + i + 2)): a second blank line" >&2
+            echo "$prog: $record:$((record_blank + i + 2)): a second blank" \
+                "line" >&2
             exit 1
         elif ! is_move "${moves[$i]}"; then
-            echo "$prog: $record:$((blank + i + 2)): not a move docker/upgrade" \
-                "--record writes" >&2
+            echo "$prog: $record:$((record_blank + i + 2)): not a move" \
+                "docker/upgrade --record writes" >&2
             exit 1
         fi
     done

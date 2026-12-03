@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+#
+# Stands in for gpg as git's gpg.program, signing as test-key. Answers only the
+# call git makes to sign, with the status line git looks for after a newline.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+if [ "$*" != "--status-fd=2 -bsau test-key" ]; then
+    echo "fake gpg: unexpected arguments: $*" >&2
+    exit 2
+fi
+cat >/dev/null
+printf '[GNUPG:] KEY_CONSIDERED FAKE 0\n[GNUPG:] SIG_CREATED D 1 8 00 0 FAKE\n' >&2
+printf -- '-----BEGIN PGP SIGNATURE-----\n\nfake\n-----END PGP SIGNATURE-----\n'

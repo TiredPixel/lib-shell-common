@@ -10,41 +10,20 @@ shopt -s inherit_errexit failglob
 root=$(readlink -f "$(dirname "$0")/../..")
 # shellcheck source=testing/harness
 source "$root/testing/harness"
+# shellcheck source=test/helpers
+source "$root/test/helpers"
+# shellcheck source=test/fixtures/project/submodules
+source "$root/test/fixtures/project/submodules"
 
 pull=$root/project/pull
 
 # Nothing from the caller's configuration reaches the fixtures. File URLs are
 # refused to submodules by default.
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
-export GIT_CONFIG_COUNT=4
-export GIT_CONFIG_KEY_0=protocol.file.allow GIT_CONFIG_VALUE_0=always
-export GIT_CONFIG_KEY_1=user.name GIT_CONFIG_VALUE_1=test
-export GIT_CONFIG_KEY_2=user.email GIT_CONFIG_VALUE_2=test@example.com
-export GIT_CONFIG_KEY_3=init.defaultBranch GIT_CONFIG_VALUE_3=main
+test_git_config protocol.file.allow=always user.name=test \
+    user.email=test@example.com init.defaultBranch=main
+export GIT_TERMINAL_PROMPT=0
 
 n=0
-
-# Creates bare remote $w/$1.git and $w/$1.up, a clone holding one commit.
-mkrepo() {
-    git init -q --bare "$w/$1.git"
-    git init -q "$w/$1.up"
-    git -C "$w/$1.up" commit -q --allow-empty -m init
-    git -C "$w/$1.up" remote add origin "$w/$1.git"
-    git -C "$w/$1.up" push -q -u origin main
-}
-
-# Makes an empty commit, message $2, in $w/$1.up and pushes it.
-upcommit() {
-    git -C "$w/$1.up" commit -q --allow-empty -m "$2"
-    git -C "$w/$1.up" push -q
-}
-
-# Adds bare remote $w/$2.git to $w/$1.up as submodule $2 and pushes it.
-upadd() {
-    git -C "$w/$1.up" submodule add -q "$w/$2.git" "$2"
-    git -C "$w/$1.up" commit -q -m "add $2"
-    git -C "$w/$1.up" push -q
-}
 
 # Records in $w/$1.up its submodule $2 at the head of $2's remote, and pushes.
 uprecord() {
@@ -79,57 +58,11 @@ fixture() {
     git clone -q --recurse-submodules "$w/app.git" "$w/app"
 }
 
-# Whether $1 is the top of a repository: git would otherwise answer the
-# questions below from the repository above it.
-is_repo() {
-    local top
-    top=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null) || top=
-    [ -n "$top" ] && [ "$top" -ef "$1" ]
-}
-
-# The commit $1 has checked out, or "no repository".
-head_of() {
-    if is_repo "$1"; then
-        git -C "$1" rev-parse HEAD
-    else
-        echo "no repository"
-    fi
-}
-
-# The commit repository $1 records for its submodule $2.
-recorded() {
-    git -C "$1" rev-parse "HEAD:$2"
-}
-
-# project/pull's stdout and stderr, $w shown as W so a report reads the same
-# from run to run.
-output() {
-    local out err
-    out=$(<"$w/out")
-    err=$(<"$w/err")
-    echo "stdout: ${out//"$w"/W}"
-    echo "stderr: ${err//"$w"/W}"
-}
-
-# Runs project/pull in app for case $1, keeping its status in rc, its stdout in
-# $w/out and its stderr in $w/err.
+# Runs project/pull in app, keeping its status in rc, its stdout in $w/out and
+# its stderr in $w/err.
 run() {
     rc=0
     (cd "$w/app" && "$pull") >"$w/out" 2>"$w/err" || rc=$?
-}
-
-# Records a failure of case $1 where $3 is not $4, $2 naming what was asked.
-expect() {
-    if [ "$3" != "$4" ]; then
-        test_fail "$1" "$2 is $3, not $4: $(output)"
-    fi
-}
-
-# Records a failure of case $1 unless project/pull failed.
-expect_failure() {
-    if [ "$rc" -eq 0 ]; then
-        test_fail "$1" "exit 0, not a failure: $(output)"
-    fi
 }
 
 # Records a failure of case $1 unless lib and deep are each on the commit its
@@ -148,7 +81,7 @@ fixture
 upcommit lib lib2
 uprecord app lib
 upcommit deep deep2
-run recorded
+run
 expect recorded status "$rc" 0
 expect recorded "app's commit" "$(head_of "$w/app")" \
     "$(git -C "$w/app.git" rev-parse main)"
@@ -164,7 +97,7 @@ fixture
 git -C "$w/app/lib" checkout -q main
 git -C "$w/app/lib" commit -q --allow-empty -m local
 own=$(head_of "$w/app/lib")
-run ahead
+run
 expect ahead status "$rc" 0
 expect_recorded ahead
 expect ahead "lib's main" "$(git -C "$w/app/lib" rev-parse main)" "$own"
@@ -177,7 +110,7 @@ upadd app extra
 mkrepo more
 upadd lib more
 uprecord app lib
-run added
+run
 expect added status "$rc" 0
 expect_recorded added
 expect added "extra's commit" "$(head_of "$w/app/extra")" \
@@ -196,7 +129,7 @@ upmove lib deep
 upcommit deep deep2
 uprecord lib deep
 uprecord app lib
-run moved
+run
 expect moved status "$rc" 0
 expect_recorded moved
 expect moved "app's lib URL" "$(git -C "$w/app" config submodule.lib.url)" \
@@ -217,7 +150,7 @@ git -C "$w/app.up" config -f .gitmodules submodule.extra.update none
 git -C "$w/app.up" add .gitmodules
 git -C "$w/app.up" commit -q -m "add extra"
 git -C "$w/app.up" push -q
-run update-none
+run
 expect update-none status "$rc" 0
 expect update-none "extra's commit" "$(head_of "$w/app/extra")" \
     "$(recorded "$w/app" extra)"
@@ -231,7 +164,7 @@ git -C "$w/lib.up" commit -q -m file
 git -C "$w/lib.up" push -q
 uprecord app lib
 echo local >"$w/app/lib/file"
-run dirty
+run
 expect_failure dirty
 expect dirty "lib's file" "$(<"$w/app/lib/file")" local
 
@@ -249,7 +182,7 @@ for parent in no-upstream diverged; do
     upcommit lib lib2
     uprecord app lib
     before=$(head_of "$w/app/lib")
-    run "$parent"
+    run
     expect_failure "$parent"
     expect "$parent" "lib's commit" "$(head_of "$w/app/lib")" "$before"
 done
@@ -258,11 +191,9 @@ done
 fixture
 upcommit app app2
 before=$(head_of "$w/app")
-rc=0
-(cd "$w/app" && "$pull" x) >"$w/out" 2>"$w/err" || rc=$?
-expect argument status "$rc" 2
-expect argument stdout "$(<"$w/out")" ""
-expect argument stderr "$(<"$w/err")" "Usage: project/pull"
+test_usage argument project/pull env -C "$w/app" "$pull" x
+# Where expect's message looks for the run's output.
+cp -- "$test_tmp/out" "$test_tmp/err" "$w/"
 expect argument "app's commit" "$(head_of "$w/app")" "$before"
 
 test_finish

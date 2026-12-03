@@ -10,22 +10,19 @@ shopt -s inherit_errexit failglob
 root=$(readlink -f "$(dirname "$0")/../..")
 # shellcheck source=testing/harness
 source "$root/testing/harness"
+# shellcheck source=test/helpers
+source "$root/test/helpers"
 
 commit=$root/docker/upgrade-commit
 
 # Nothing from the caller's configuration reaches the fixtures, and no fixture
 # finds a repository above the scratch dir. The file protocol, local paths
-# included, is refused to submodules by default.
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
+# included, is refused to submodules by default. Rename detection is on, so the
+# staged rename below shows that upgrade-commit turns it off.
+test_git_config protocol.file.allow=always user.name=test \
+    user.email=test@example.com init.defaultBranch=main diff.renames=true
+export GIT_TERMINAL_PROMPT=0
 export GIT_CEILING_DIRECTORIES=$test_tmp
-export GIT_CONFIG_COUNT=5
-export GIT_CONFIG_KEY_0=protocol.file.allow GIT_CONFIG_VALUE_0=always
-export GIT_CONFIG_KEY_1=user.name GIT_CONFIG_VALUE_1=test
-export GIT_CONFIG_KEY_2=user.email GIT_CONFIG_VALUE_2=test@example.com
-export GIT_CONFIG_KEY_3=init.defaultBranch GIT_CONFIG_VALUE_3=main
-# Rename detection is on, so the staged rename below shows that upgrade-commit
-# turns it off.
-export GIT_CONFIG_KEY_4=diff.renames GIT_CONFIG_VALUE_4=true
 
 n=0
 moves=("V 1.0.0 -> 1.2.3" "o/r@v1 v0 -> 3333333")

@@ -10,6 +10,10 @@
 # passed over, since a sweep from a repository holding this one moves them
 # first. An edited copy of this script runs in its place, so it cannot refuse
 # its own edits.
+#
+# It, and github/workflows-pending, which it runs, use no GNU-only form of a
+# utility, such as readlink -f, so that both run on macOS too; that is why this
+# script finds its own directory with cd and pwd -P.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 

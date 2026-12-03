@@ -6,6 +6,10 @@
 # and written to origin/HEAD, since by default a fetch leaves the one cached at
 # clone as it was. git submodule update --remote is not used: under --rebase or
 # --merge it acts on whatever branch the submodule already has checked out.
+#
+# It, and project/submodule-init, which it runs, use no GNU-only form of a
+# utility, such as readlink -f, so that both run on macOS too; that is why this
+# script finds its own directory with cd and pwd -P.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 

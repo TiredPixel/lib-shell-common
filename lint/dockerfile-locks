@@ -69,15 +69,15 @@
 #       unless the RUN is --network=none, since an isolated build fetches its
 #       build dependencies with no hash check
 #
-# Every other command passes, bun ci among them. This catches the
-# unlocked installs a Dockerfile's author writes by mistake, not those written
-# to evade it, which a suppression comment would pass anyway. Not seen: eval,
-# find -exec, any other wrapper, such as exec, nice, timeout, flock or xargs, a
-# wrapper's option value other than -u's or -C's, a command substitution inside
-# double quotes, an option overridden later, as --only-binary=:all: is by
-# --no-binary or npx's --no by --yes, abbreviated, grouped or unusual options,
-# npm's command prefixes, such as upd for update, an option's value written
-# before the command, a command a variable names, a script piped into a shell, a
+# Every other command passes, bun ci among them. This catches the unlocked
+# installs a Dockerfile's author writes by mistake, not those written to evade
+# it, which a suppression comment would pass anyway. Not seen: eval, find -exec,
+# any other wrapper, such as exec, nice, timeout, flock or xargs, a wrapper's
+# option value other than -u's or -C's, a command substitution inside double
+# quotes, an option overridden later, as --only-binary=:all: is by --no-binary
+# or npx's --no by --yes, abbreviated, grouped or unusual options, npm's command
+# prefixes, such as upd for update, an option's value written before the
+# command, a command a variable names, a script piped into a shell, a
 # requirement pip reads from a URL beside --no-index, a lock from standard
 # input, npm init given an initializer, options set in the environment or a
 # configuration file, a lock's own options, such as --find-links in it, any
@@ -87,11 +87,11 @@
 # alone, that sudo, env -i, env -u, export -n and unset drop a variable, VAR+=,
 # the scope of an export made in a subshell, pipeline or command substitution,
 # an assignment before a special builtin other than export, which sh keeps, a
-# redirection before the command word, a RUN with several heredocs, whose
-# bodies are read as one by the first command holding a << word, a << word
-# quoted or inside a script, a << word with no command other than as the whole
-# RUN, and npm's engine-strict and update-notifier set through
-# npm_config_engine_strict, npm_config_update_notifier or an .npmrc.
+# redirection before the command word, a RUN with several heredocs, whose bodies
+# are read as one by the first command holding a << word, a << word quoted or
+# inside a script, a << word with no command other than as the whole RUN, and
+# npm's engine-strict and update-notifier set through npm_config_engine_strict,
+# npm_config_update_notifier or an .npmrc.
 #
 # A RUN is let through by a comment line among those directly above its first
 # line, the nearest such comment taken, REASON required, so one with no reason

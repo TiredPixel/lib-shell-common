@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 #
-# Brings the repository in line with its origin and moves no lock: fast-forwards
-# it to its upstream, then checks out every submodule, recursively, at the
-# commit its parent records, initialising any added upstream. Taking newer
-# commits into a submodule is an upgrade's work -- project/upgrade-pull's.
+# Brings the repository in line with its origin and moves no submodule to a
+# commit its parent does not record: fast-forwards it to its upstream, then
+# checks out every submodule, recursively, at the commit its parent records,
+# initialising any added upstream. Taking newer commits into a submodule is an
+# upgrade's work -- project/upgrade-pull's.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 

@@ -11,7 +11,6 @@ object with properties takes no others. Fails where two definitions claim the
 same file.
 """
 
-import copy
 import json
 import sys
 from pathlib import Path
@@ -109,9 +108,11 @@ def main(argv):
             if path in written:
                 sys.exit(f"{PROG}: {path}: both {written[path]} and {name}")
             written[path] = name
-            doc = copy.deepcopy(definitions[name])
-            doc["definitions"] = {
-                n: definitions[n] for n in sorted(reached(definitions, name))
+            doc = {
+                **definitions[name],
+                "definitions": {
+                    n: definitions[n] for n in sorted(reached(definitions, name))
+                },
             }
             path.write_text(json.dumps(doc, sort_keys=True), encoding="utf-8")
     return 0

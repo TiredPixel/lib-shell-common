@@ -65,7 +65,8 @@ RUN apt-get update \
         yamllint \
     && rm -rf /var/lib/apt/lists/*
 
-# So test/lint/version-assert.test can see [0-9] match other scripts' digits.
+# So test/docker/init.test can run under en_US.UTF-8, which it names, and
+# test/lint/version-assert.test can see [0-9] match other scripts' digits.
 RUN localedef -i en_US -f UTF-8 en_US.UTF-8
 
 ENV LANG=C.UTF-8 \
@@ -114,10 +115,12 @@ RUN case $(uname -m) in \
 # dotenv-linter publishes no SHA-256
 # (github.com/dotenv-linter/dotenv-linter/releases, read 2026-11-20), so the
 # hashes are of the downloads.
-ENV DOTENV_LINTER_SKIP_UPDATES=true
 ARG DOTENV_LINTER_SHA256_AMD64=9e2f1f6eb88a71ac15ef209f78f5a68644db82f132d2677112b4f80ec2bd2127
 ARG DOTENV_LINTER_SHA256_ARM64=c4113aafd35e5f9095b2f757061d07cc8eb5cc0bcd755249877af08b7ffafb9a
 ARG DOTENV_LINTER_VERSION=4.0.0
+# check otherwise asks crates.io for a newer release once a day; true alone,
+# since 1 is refused (dotenv-linter's dotenv-cli/src/cli.rs, read 2026-11-20).
+ENV DOTENV_LINTER_SKIP_UPDATES=true
 RUN case $(uname -m) in \
         aarch64) arch=aarch64 sha256=${DOTENV_LINTER_SHA256_ARM64} ;; \
         x86_64) arch=x86_64 sha256=${DOTENV_LINTER_SHA256_AMD64} ;; \
@@ -158,8 +161,9 @@ ARG TAPLO_SHA256_ARM64=033681d01eec8376c3fd38fa3703c79316f5e14bb013d859943b60a07
 ARG TAPLO_VERSION=0.10.0
 # /etc/taplo.toml, which the RUN below writes, turns schemas off: taplo's lint,
 # check and validate otherwise fetch the schema a #:schema directive or a
-# top-level $schema key names, which --no-schema does not stop (README,
-# Turning off update checks and self-upgrades).
+# top-level $schema key names, which --no-schema does not stop (taplo's
+# Configuration File page and crates/taplo-cli/src/commands/lint.rs, read
+# 2026-12-03).
 ENV TAPLO_CONFIG=/etc/taplo.toml
 RUN case $(uname -m) in \
         aarch64) arch=aarch64 sha256=${TAPLO_SHA256_ARM64} ;; \

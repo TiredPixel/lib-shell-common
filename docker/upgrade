@@ -264,6 +264,28 @@ if [ -n "$dockerfile" ]; then
     lockdir=$(dirname -- "$dockerfile")/$(basename -- "$dockerfile").lock
 fi
 
+# Refuses path $1 where git holds changes to it.
+uncommitted() {
+    local dirty
+    dirty=$(git -C "$(dirname -- "$1")" status --porcelain \
+        -- ":(literal)$(basename -- "$1")")
+    [ -z "$dirty" ] ||
+        refuse "$1" "has changes not committed; commit or stash them first"
+}
+# Refuses file $1, written in place at $2, the file it names through any
+# symbolic link, where git holds changes to $2 or $2 is in another repository
+# than $1: the commit is made in the repository holding the file as named, where
+# git adds no file of a submodule or another repository.
+committed() {
+    local top there
+    top=$(git -C "$(dirname -- "$1")" rev-parse --show-toplevel)
+    there=$(git -C "$(dirname -- "$2")" rev-parse --show-toplevel)
+    [ "$top" = "$there" ] ||
+        refuse "$1" "links to $2, in the repository $there," \
+            "not $top, so docker/upgrade-commit could not commit it; re-pin" \
+            "it in its own repository, or without --record"
+    uncommitted "$2"
+}
 # The commit takes the record's paths whole, so a record still there would be
 # lost, and an edit already in the Dockerfile, its locks or a file written in
 # place would be committed with the pins.
@@ -272,32 +294,10 @@ if [ -n "$record" ]; then
         refuse "$record" "is an earlier upgrade's record still pending;" \
             "commit it with docker/upgrade-commit or remove it first"
     fi
-fi
-# Refuses file $1, written in place at $2, the file it names through any
-# symbolic link, where git holds changes to $2 or $2 is in another repository
-# than $1: the commit is made in the repository holding the file as named, where
-# git adds no file of a submodule or another repository.
-committed() {
-    local top there dirty
-    top=$(git -C "$(dirname -- "$1")" rev-parse --show-toplevel)
-    there=$(git -C "$(dirname -- "$2")" rev-parse --show-toplevel)
-    [ "$top" = "$there" ] ||
-        refuse "$1" "links to $2, in the repository $there," \
-            "not $top, so docker/upgrade-commit could not commit it; re-pin" \
-            "it in its own repository, or without --record"
-    dirty=$(git -C "$(dirname -- "$2")" status --porcelain \
-        -- ":(literal)$(basename -- "$2")")
-    [ -z "$dirty" ] ||
-        refuse "$2" "has changes not committed; commit or stash them first"
-}
-if [ -n "$record" ] && [ -n "$dockerfile" ]; then
-    committed "$dockerfile" "$target"
-    dirty=$(git -C "$(dirname -- "$dockerfile")" status --porcelain \
-        -- ":(literal)$(basename -- "$lockdir")")
-    [ -z "$dirty" ] ||
-        refuse "$lockdir" "has changes not committed; commit or stash them first"
-fi
-if [ -n "$record" ]; then
+    if [ -n "$dockerfile" ]; then
+        committed "$dockerfile" "$target"
+        uncommitted "$lockdir"
+    fi
     for w in "${!workflows[@]}"; do
         [ "${kind_of[$w]}" = "a workflow" ] ||
             committed "${workflows[$w]}" "${proposals[$w]}"
@@ -1191,10 +1191,9 @@ for name in "${lock_names[@]}"; do
         say "resolving TRACK LOCK $name in $image"
         report=$(resolve_in pypi "${specs[@]}") ||
             die "TRACK LOCK $name: resolving it in $image failed"
-        listed=$(jq -r "$listing" <<<"$report") ||
+        if ! listed=$(jq -r "$listing" <<<"$report") || [ -z "$listed" ]; then
             die "TRACK LOCK $name: lock-resolve gave no pip report"
-        [ -n "$listed" ] ||
-            die "TRACK LOCK $name: lock-resolve gave no pip report"
+        fi
         gated=$(jq -r "$markers" <<<"$report")
         if [ -n "$gated" ]; then
             mapfile -t gated_lines <<<"$gated"

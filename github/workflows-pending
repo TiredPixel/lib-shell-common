@@ -4,6 +4,9 @@
 # repository holding the current directory, listing each pending path, so CI
 # cannot pass with a proposal left unapproved. Passes when the directory is
 # absent or empty.
+#
+# docker/upgrade-guard runs it on macOS too, so it uses no GNU-only form of a
+# utility.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 

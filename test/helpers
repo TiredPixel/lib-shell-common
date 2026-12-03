@@ -1,0 +1,28 @@
+# shellcheck shell=bash
+#
+# Sourced by this repository's own tests after testing/harness, for helpers they
+# share. They are kept out of testing/harness, since other projects source it
+# and come to rely on what it defines. Sets no shell options: the test has set
+# its own.
+
+# Keeps git from reading the caller's global and system configuration, giving it
+# instead each KEY=VALUE argument, split at the first =, in the order given, as
+# GIT_CONFIG_KEY_n and GIT_CONFIG_VALUE_n; GIT_CONFIG_COUNT is set to their
+# number whatever was inherited, so none of the caller's keys reach git.
+test_git_config() {
+    local i=0 pair
+    export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+    for pair; do
+        export "GIT_CONFIG_KEY_$i=${pair%%=*}" "GIT_CONFIG_VALUE_$i=${pair#*=}"
+        i=$((i + 1))
+    done
+    export GIT_CONFIG_COUNT=$i
+}
+
+# Fails case $1 where $3 is not $4, $2 naming what was compared, the message
+# ending in the output of $5..., which runs only then.
+test_expect() {
+    if [ "$3" != "$4" ]; then
+        test_fail "$1" "$2 is $3, not $4: $("${@:5}")"
+    fi
+}
