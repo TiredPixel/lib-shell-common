@@ -190,6 +190,48 @@ if ! [ -d "$t/.github/workflows.new" ]; then
     test_fail proposals-made '.github/workflows.new was not made'
 fi
 
+# A .github/workflows.new that is itself ignored, a submodule or an untracked
+# repository is neither made nor bound, though .github is taken entry by entry.
+t=$(repo proposals-ignored)
+printf '/.github/workflows.new/\n' >"$t/.gitignore"
+tracked "$t" .gitignore .github/workflows/build.yml
+write "$t" .github/workflows.new/build.yml
+test_check proposals-ignored 0 '' '' env -C "$t" "$script" -- tooling format
+test_calls proposals-ignored docker \
+    "$(call "$t" -- .github/workflows .gitignore)"
+t=$(repo proposals-gitlink)
+tracked "$t" .github/workflows/build.yml
+write "$t" .github/workflows.new/build.yml
+git -C "$t/.github/workflows.new" init -q
+git -C "$t/.github/workflows.new" add build.yml
+git -C "$t/.github/workflows.new" commit -q -m a
+sub=$(git -C "$t/.github/workflows.new" rev-parse HEAD)
+git -C "$t" update-index --add --cacheinfo \
+    "160000,$sub,.github/workflows.new"
+test_check proposals-gitlink 0 '' '' env -C "$t" "$script" -- tooling format
+test_calls proposals-gitlink docker "$(call "$t" -- .github/workflows)"
+t=$(repo proposals-nested-repo)
+tracked "$t" .github/workflows/build.yml
+write "$t" .github/workflows.new/build.yml
+git -C "$t/.github/workflows.new" init -q
+test_check proposals-nested-repo 0 '' '' env -C "$t" "$script" -- tooling format
+test_calls proposals-nested-repo docker \
+    "$(call "$t" -- .github/workflows)"
+
+# An ignored .github/workflows.new that is missing is not made either, which git
+# cannot list, so a later run, finding it ignored, would not bind it.
+t=$(repo proposals-ignored-missing)
+printf '/.github/workflows.new/\n/.github/x.local\n' >"$t/.gitignore"
+tracked "$t" .gitignore .github/workflows/build.yml
+write "$t" .github/x.local
+test_check proposals-ignored-missing 0 '' '' \
+    env -C "$t" "$script" -- tooling format
+test_calls proposals-ignored-missing docker \
+    "$(call "$t" -- .github/workflows .gitignore)"
+if [ -e "$t/.github/workflows.new" ]; then
+    test_fail proposals-ignored-missing '.github/workflows.new was made'
+fi
+
 # Only a single leading .github/ is not counted: a second, one further down and
 # an untracked file of that name are.
 t=$(repo dots-9)
