@@ -522,7 +522,7 @@ A public repository therefore needs an Actions event policy that explicitly allo
 
 Add the policy under the repository's Settings, Actions, Policies, or an organisation's for the repositories it owns, or through the REST endpoints `/repos/OWNER/REPO/actions/policies` or `/orgs/ORG/actions/policies`, as a rule of type `restrict_action_events`. Such a rule lets workflows run only on the events it allows, so its `allowed_events` lists every event any of the repository's workflows uses, not `pull_request_target` alone: the gate's `pull_request_target` and `issue_comment`, and each other workflow's, such as `push`, `pull_request`, `schedule` or `workflow_dispatch`. The fields are in GitHub's [*REST API endpoints for GitHub Actions policies*](https://docs.github.com/en/rest/actions/policies). GitHub's documentation does not say whether a repository a personal account owns has the Policies page or its endpoint; where neither is there, the policy comes from an organisation owning the repository, so transferring it to one, or asking GitHub Support, is what remains.
 
-The checks posted are those the base branch's rules require. To post others as well, such as to try the gate before any rule requires its checks, set the Actions variable `REVIEW_GATE_CHECKS` to name them, space-separated:
+The checks posted are those the base branch's rules require. To post others as well, such as to try the gate before any rule requires its checks, set the Actions variable `REVIEW_GATE_CHECKS` to name them, separated by spaces, tabs or newlines:
 
 ```sh
 gh variable set REVIEW_GATE_CHECKS --body 'review/codex/code review/codex/security'

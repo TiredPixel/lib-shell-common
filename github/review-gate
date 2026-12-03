@@ -23,10 +23,11 @@
 # The head commit and base branch are read from the API, never from the event,
 # so a run started by an older event still checks the latest commit. The checks
 # posted are each review/REVIEWER/KIND check the base branch's rules require,
-# and each named in REVIEW_GATE_CHECKS, space-separated, so a reviewer can be
-# tried before any rule requires its checks. A number naming no pull request,
-# such as an issue's, fails the run, since the pull request's read answers 404;
-# telling an issue from the issues endpoint would need Issues read.
+# and each named in REVIEW_GATE_CHECKS, separated by spaces, tabs or newlines,
+# so a reviewer can be tried before any rule requires its checks. A number
+# naming no pull request, such as an issue's, fails the run, since the pull
+# request's read answers 404; telling an issue from the issues endpoint would
+# need Issues read.
 #
 # Each check run is created once on the head commit, then updated in place: the
 # latest run this app made of that name there is the one patched, and it is left
@@ -205,7 +206,8 @@ fi
 if ! [[ $app =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
     bad_argument "$(printf %q "$app") is not an app slug"
 fi
-read -r -a extra <<<"${REVIEW_GATE_CHECKS:-}"
+# Reading to a NUL takes every line; read returns 1 as the value holds none.
+read -r -d '' -a extra <<<"${REVIEW_GATE_CHECKS:-}" || true
 for name in "${extra[@]}"; do
     if ! [[ $name =~ $check_name ]]; then
         bad_argument "REVIEW_GATE_CHECKS: $(printf %q "$name") is not" \
