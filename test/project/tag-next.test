@@ -71,6 +71,11 @@ fixture
 tag app 1.08
 test_check leading-zero 0 1.9 "$swept" next
 
+# With no MAJOR.MINOR tag anywhere, it says so.
+fixture
+tag app v1.0 1.0.1
+test_check no-tag 1 '' "$swept"$'\nproject/tag-next: no MAJOR.MINOR tag in this project or any it sweeps' next
+
 test_usage argument project/tag-next "$script" x
 
 test_finish

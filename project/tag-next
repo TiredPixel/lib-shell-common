@@ -18,5 +18,9 @@ usage() {
 tags=$("$dir/each" git tag -l --no-column)
 last=$({ grep -xE '[0-9]+\.[0-9]+' <<<"$tags" || [ $? -eq 1 ]; } |
     sort -V | sed -n '$p')
+if [ -z "$last" ]; then
+    echo "$prog: no MAJOR.MINOR tag in this project or any it sweeps" >&2
+    exit 1
+fi
 
 echo "${last%.*}.$((10#${last#*.} + 1))"
