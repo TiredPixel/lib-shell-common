@@ -191,6 +191,15 @@ expect_refused absent \
     "github/workflows-approve: nothing to approve: .github/workflows.new/ is absent"
 expect_unchanged absent "$before"
 
+# A workflows.new that is not a directory is named as such, not as absent.
+fixture
+: >"$r/.github/workflows.new"
+before=$(state)
+run . ""
+expect_refused not-dir \
+    "github/workflows-approve: .github/workflows.new is not a directory"
+expect_unchanged not-dir "$before"
+
 # Any argument is a usage error, before anything is looked at.
 fixture
 propose build.yml 'name: new'
