@@ -11,9 +11,9 @@ source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/core"
 [ $# -eq 0 ] || usage
 
 # Filled by collect, through a nameref ShellCheck cannot follow.
-declare -a shell envrc docker compose make workflow yaml yaml_unsorted \
-    yamllint kube json json_ordered toml md md_links dotenv python js web \
-    ansible
+declare -a shell envrc docker compose make workflow workflow_unreplaced yaml \
+    yaml_unsorted yamllint kube json json_ordered toml md md_links dotenv \
+    python js web ansible
 
 if defines shell_files; then
     collect shell shell_files
@@ -55,11 +55,14 @@ if defines make_files; then
 fi
 
 collect workflow workflow_files
+# Less each live workflow a proposal replaces, as format and yamllint take
+# them, while actionlint checks every workflow.
+collect workflow_unreplaced workflows_unreplaced
 yaml=()
 if defines yaml_files; then
     collect yaml yaml_files
 fi
-yaml+=("${workflow[@]}")
+yaml+=("${workflow_unreplaced[@]}")
 echo "$prog: checking ${#yaml[@]} sorted YAML file(s)" >&2
 check yaml-keys "$lib/lint/yaml-keys" -- "${yq_args[@]}" \
     < <(printf '%s\0' "${yaml[@]}")

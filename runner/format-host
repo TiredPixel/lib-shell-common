@@ -15,14 +15,17 @@
 # governs the binds only: the image's own copy follows the repository's
 # .dockerignore, in which /.* covers top-level names only and **/.* every depth.
 # A directory holding a submodule, an ignored path or a path left out is
-# descended into, so none of them is bound and its other files still are. A
-# symlink, which the image's copy already carries, and a path missing on disk,
-# which a bind would create as a directory, are left out. Each run's container
-# is fresh, so a single-file bind cannot go stale across an editor's save by
-# rename. A tracked make file, named Makefile, makefile, GNUmakefile or *.mk at
-# any depth, is bound read-only, over any directory bound around it, since the
-# host's next make reads it and no format pass writes one. Each RUN_OPTION, such
-# as --build or -T, goes to docker compose run as given.
+# descended into, so none of them is bound and its other files still are. Where
+# that is .github and .github/workflows exists, .github/workflows.new is bound
+# of its own, made first where missing, so a proposal bin/format writes there
+# reaches the host, unless it is descended into too. A symlink, which the
+# image's copy already carries, and a path missing on disk, which a bind would
+# create as a directory, are left out. Each run's container is fresh, so a
+# single-file bind cannot go stale across an editor's save by rename. A tracked
+# make file, named Makefile, makefile, GNUmakefile or *.mk at any depth, is
+# bound read-only, over any directory bound around it, since the host's next
+# make reads it and no format pass writes one. Each RUN_OPTION, such as --build
+# or -T, goes to docker compose run as given.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -179,6 +182,20 @@ if [ ${#directories[@]} -gt 0 ]; then
         done
         list_entries
     fi
+fi
+
+# runner/format proposes a live workflow's formatted form in
+# .github/workflows.new/, which a bind of .github whole carries to the host.
+# Where .github is descended into instead, that directory is bound of its own,
+# made on the host first where missing, since a proposal written to the image's
+# copy would be lost. One descended into itself keeps its files bound by name.
+proposals=.github/workflows.new
+if [ -n "${descend[.github]+set}" ] && [ -z "${descend[$proposals]+set}" ] &&
+    [ -d .github/workflows ]; then
+    if ! [ -e "$proposals" ] && ! [ -L "$proposals" ]; then
+        mkdir -- "$proposals"
+    fi
+    entries[$proposals]=1
 fi
 
 # Each also an entry of its own, whether or not a directory above it is bound.

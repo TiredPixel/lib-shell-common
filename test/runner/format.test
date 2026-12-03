@@ -106,6 +106,10 @@ passes=(shfmt shfmt dockerfmt yq yq yq jq jq taplo mdformat dotenv-linter ruff
     ruff semistandard prettier ansible-lint extra)
 
 test_check full 0 '' "$progress" env -C "$t" "$script"
+# A live workflow already in form leaves no proposal.
+if [ -e "$t/.github/workflows.new" ]; then
+    test_fail full 'a proposal was written'
+fi
 test_calls full order "${passes[@]}"
 test_calls full shfmt '-i 4 --filename s.sh' '-i 4 -ln bash --filename .envrc'
 test_calls full dockerfmt '--newline --write Dockerfile'
@@ -130,7 +134,7 @@ test_check rewrite 0 '' "$(
     echo 'format: .envrc: rewritten'
     sed -n '3,4p' <<<"$progress"
     echo 'format: a.yml: rewritten'
-    echo 'format: .github/workflows/build.yml: rewritten'
+    echo 'format: .github/workflows/build.yml: rewritten as .github/workflows.new/build.yml'
     sed -n '5p' <<<"$progress"
     echo 'format: u.yml: rewritten'
     sed -n '6p' <<<"$progress"
@@ -142,6 +146,13 @@ test_check rewrite 0 '' "$(
 if [ "$(<"$t/a.yml")" != $'a.yml\nrewritten' ]; then
     test_fail rewrite "a.yml holds: $(<"$t/a.yml")"
 fi
+# A live workflow is never written: its formatted form is proposed beside it.
+if [ "$(<"$t/.github/workflows/build.yml")" != 'on: push' ]; then
+    test_fail rewrite "the live workflow holds: $(<"$t/.github/workflows/build.yml")"
+elif [ "$(<"$t/.github/workflows.new/build.yml")" != $'on: push\nrewritten' ]; then
+    test_fail rewrite "the proposal holds: $(<"$t/.github/workflows.new/build.yml")"
+fi
+rm -r -- "$t/.github/workflows.new"
 test_calls rewrite order "${passes[@]}"
 
 # A failing pass is named at the end, and every pass after it still runs.
@@ -180,5 +191,25 @@ test_calls bare order yq ansible-lint
 test_calls bare ansible-lint \
     "$lint --fix --" \
     ANSIBLE_CONFIG=
+
+# A proposal is formatted in place and the live workflow it replaces is left
+# alone, while a live workflow with no proposal gets one.
+t=$(tree proposal)
+echo '# shellcheck shell=bash' >"$t/bin/settings"
+mkdir -- "$t/.github/workflows.new"
+echo 'on: push' >"$t/.github/workflows.new/build.yml"
+echo 'on: pull_request' >"$t/.github/workflows/test.yml"
+test_check proposal 0 '' 'format: formatting 2 sorted YAML file(s)
+format: .github/workflows.new/build.yml: rewritten
+format: .github/workflows/test.yml: rewritten as .github/workflows.new/test.yml' \
+    env -C "$t" FAKE_REWRITE=1 "$script"
+test_calls proposal order yq yq
+for f in workflows/build.yml:'on: push' workflows/test.yml:'on: pull_request' \
+    workflows.new/build.yml:$'on: push\nrewritten' \
+    workflows.new/test.yml:$'on: pull_request\nrewritten'; do
+    if [ "$(<"$t/.github/${f%%:*}")" != "${f#*:}" ]; then
+        test_fail proposal "${f%%:*} holds: $(<"$t/.github/${f%%:*}")"
+    fi
+done
 
 test_finish

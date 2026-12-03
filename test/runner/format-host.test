@@ -176,6 +176,20 @@ test_check dot-in-proposal 0 '' '' env -C "$t" "$script" -- tooling format
 test_calls dot-in-proposal docker \
     "$(call "$t" -- .github/workflows .github/workflows.new/build.yml)"
 
+# Where .github is taken entry by entry, as an ignored file below it makes it, a
+# missing .github/workflows.new is made on the host and bound, so a proposal
+# runner/format writes there reaches the host.
+t=$(repo dots-proposals)
+printf '/.github/*.log\n' >"$t/.gitignore"
+tracked "$t" .gitignore .github/workflows/build.yml
+write "$t" .github/x.log
+test_check proposals-made 0 '' '' env -C "$t" "$script" -- tooling format
+test_calls proposals-made docker \
+    "$(call "$t" -- .github/workflows .github/workflows.new .gitignore)"
+if ! [ -d "$t/.github/workflows.new" ]; then
+    test_fail proposals-made '.github/workflows.new was not made'
+fi
+
 # Only a single leading .github/ is not counted: a second, one further down and
 # an untracked file of that name are.
 t=$(repo dots-9)

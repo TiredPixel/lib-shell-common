@@ -98,4 +98,37 @@ rm -- "$kept"
 echo a >"$f"
 holds restore-fails a "$inode"
 
+unset -f cat
+
+# rewrite_to writes the output to its own target, creating the target's
+# directory, and never touches the file it reads.
+target=$test_tmp/new/f
+test_check to-unchanged 0 '' '' rewrite_to "$f" "$target" cat
+if [ -e "$test_tmp/new" ]; then
+    test_fail to-unchanged 'the target directory was made'
+fi
+holds to-unchanged a "$inode"
+
+test_check to-fails 1 '' 'said' rewrite_to "$f" "$target" \
+    sh -c 'echo said >&2; echo x; exit 3'
+if [ -e "$test_tmp/new" ]; then
+    test_fail to-fails 'the target directory was made'
+fi
+holds to-fails a "$inode"
+
+test_check to-changed 0 '' "format: $f: rewritten as $target" \
+    rewrite_to "$f" "$target" sed s/a/b/
+if [ "$(<"$target")" != b ]; then
+    test_fail to-changed "the target holds: $(<"$target")"
+fi
+holds to-changed a "$inode"
+
+# An existing target is kept, so no earlier output is lost.
+test_check to-exists 1 '' "format: $target: exists" \
+    rewrite_to "$f" "$target" sed s/a/c/
+if [ "$(<"$target")" != b ]; then
+    test_fail to-exists "the target holds: $(<"$target")"
+fi
+holds to-exists a "$inode"
+
 test_finish

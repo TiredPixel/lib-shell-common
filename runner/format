@@ -50,7 +50,8 @@ main() {
         check dockerfmt dockerfmt "${dockerfmt_args[@]}" --write "${docker[@]}"
     fi
 
-    collect workflow workflow_files
+    # Less each live workflow a proposal replaces, as yamllint takes them.
+    collect workflow workflows_unreplaced
     yaml=()
     if defines yaml_files; then
         collect yaml yaml_files
@@ -58,7 +59,15 @@ main() {
     yaml+=("${workflow[@]}")
     echo "$prog: formatting ${#yaml[@]} sorted YAML file(s)" >&2
     for f in "${yaml[@]}"; do
-        check yq rewrite "$f" yq "${yq_args[@]}"
+        # A live workflow is never written, since a credential without the
+        # workflow scope could not push the change: its formatted form is
+        # proposed in .github/workflows.new/ instead.
+        if [[ $f == .github/workflows/* ]]; then
+            check yq rewrite_to "$f" ".github/workflows.new/${f##*/}" \
+                yq "${yq_args[@]}"
+        else
+            check yq rewrite "$f" yq "${yq_args[@]}"
+        fi
     done
     if defines yaml_unsorted_files; then
         collect yaml_unsorted yaml_unsorted_files

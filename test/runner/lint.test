@@ -272,4 +272,22 @@ lint: checking 1 YAML file(s) with yamllint
 lint: checking 1 workflow(s)
 lint: checking 1 Markdown file(s)' env -C "$t" "$script"
 
+# A live workflow that a proposal replaces is left to actionlint alone, since
+# only approving the proposal changes it.
+for tool in yq yamllint actionlint; do
+    : >"$test_tmp/$tool.calls"
+done
+t=$(tree proposal)
+echo '# shellcheck shell=bash' >"$t/bin/settings"
+mkdir -- "$t/.github/workflows.new"
+echo 'on: push' >"$t/.github/workflows.new/build.yml"
+test_check proposal 0 '' 'lint: checking 1 sorted YAML file(s)
+lint/yaml-keys: checked 1 file(s)
+lint: checking 1 YAML file(s) with yamllint
+lint: checking 2 workflow(s)' env -C "$t" "$script"
+test_calls proposal yq "-P sort_keys\\(..\\) .github/workflows.new/build.yml"
+test_calls proposal yamllint '--strict -- .github/workflows.new/build.yml'
+test_calls proposal actionlint \
+    "$actionlint_ignore .github/workflows.new/build.yml .github/workflows/build.yml"
+
 test_finish
