@@ -3,12 +3,6 @@ SHELL := bash
 
 build:
 	docker/build-compose --profile test
-# Built first, since run --build would print its progress into the tar on
-# stdout; -T, so no terminal mangles the stream.
-coverage:
-	docker compose --profile test build tooling_test
-	docker compose --profile test run --rm -T tooling_test coverage $(TESTS) \
-		| runner/coverage --extract
 format:
 	runner/format-host --build -- tooling format
 lint:
@@ -34,5 +28,5 @@ upgrade-discard:
 # pushes.
 workflows-approve:
 	github/workflows-approve
-.PHONY: build coverage format lint test upgrade-pre upgrade upgrade-post \
+.PHONY: build format lint test upgrade-pre upgrade upgrade-post \
 	upgrade-discard workflows-approve

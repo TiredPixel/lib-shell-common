@@ -4,7 +4,7 @@ Shell scripts a repository takes as a submodule to pin and upgrade its Dockerfil
 
 ## Adding the library to a repository
 
-Bash 4.4 or newer. Every executable script here opens `set -Eeuo pipefail` followed by `shopt -s inherit_errexit failglob`, and `inherit_errexit` arrived in 4.4 – so an older shell stops at that line rather than carrying on with the protections quietly absent. The scripts find Bash through `#!/usr/bin/env bash`, so the first `bash` on `PATH` must be 4.4 or newer. `testing/run`, which `runner/test` and `runner/coverage` run, needs Bash 5.1 or newer, for `wait -p`.
+Bash 4.4 or newer. Every executable script here opens `set -Eeuo pipefail` followed by `shopt -s inherit_errexit failglob`, and `inherit_errexit` arrived in 4.4 – so an older shell stops at that line rather than carrying on with the protections quietly absent. The scripts find Bash through `#!/usr/bin/env bash`, so the first `bash` on `PATH` must be 4.4 or newer. `testing/run`, which `runner/test` runs, needs Bash 5.1 or newer, for `wait -p`.
 
 The scripts also run these, which a repository needs wherever it runs them:
 
@@ -13,13 +13,13 @@ The scripts also run these, which a repository needs wherever it runs them:
 - `lint/`: mikefarah's `yq` and `diff` for `lint/yaml-keys`; `jq` and `diff` for `lint/json-keys`; `jq` for `lint/dockerfile-locks` where a `RUN` is in exec form; kubeconform for `lint/kubernetes`; python3 with markdown-it-py, mdit-py-plugins and PyYAML, Debian's `python3-markdown-it`, `python3-mdit-py-plugins` and `python3-yaml`, for `lint/markdown-links`
 - `kubernetes/`: python3
 - `project/`: git and `make`; the docker CLI with Compose v2 for `project/start` and `project/stop`, which `project/build` and `project/upgrade` also run, with a Compose whose `up` takes `--pull`, `--wait` and `--wait-timeout`, and whose `pull` takes `--ignore-buildable`, for `project/start`; `script` for `project/upgrade`; `timeout` for `project/tag-list-origin`, which `project/tag-create` runs
-- `runner/`: for each pass a repository's settings define, its tools: ShellCheck and shfmt, hadolint and dockerfmt, Compose, checkmake, yq and yamllint, actionlint, kubeconform, jq, taplo, mdformat, python3 with markdown-it-py, mdit-py-plugins and PyYAML, dotenv-linter, ruff, semistandard, Prettier and ansible-lint; kcov for `runner/coverage`, with python3's coverage where the settings measure Python; git and the docker CLI with Compose v2 for `runner/format-host`, which runs on the host
+- `runner/`: for each pass a repository's settings define, its tools: ShellCheck and shfmt, hadolint and dockerfmt, Compose, checkmake, yq and yamllint, actionlint, kubeconform, jq, taplo, mdformat, python3 with markdown-it-py, mdit-py-plugins and PyYAML, dotenv-linter, ruff, semistandard, Prettier and ansible-lint; git and the docker CLI with Compose v2 for `runner/format-host`, which runs on the host
 - `testing/` and `shell/`: Bash alone, 5.1 or newer for `testing/run`
 - `ansible/`: ansible-lint, and `jq` for `ansible/inventory-ssh-known-hosts`
 - `helm/`: Helm 4 and kubectl
 - `terraform/`: Terraform
 
-The scripts assume POSIX utilities, and these forms beyond POSIX, some of them GNU's alone: `readlink -f` and `readlink -m`, `realpath`'s `-m`, `-s` and `--relative-to`, `sort -V` and `sort -z`, `ln -n`, `env -S`, `diff --label`, `timeout --foreground`, and `find`'s `-mindepth`, `-maxdepth` and `-quit`; and GNU's `nproc` and `truncate`, and `tar` with `--null`, `-T` and `--no-same-owner`. `docker/upgrade-guard`, `docker/upgrade-record`, `docker/upgrade-discard`, `docker/upgrade-commit` and `project/submodule-upgrade`, and the scripts they run or source, use none of them, so they run on macOS too, as each states at its top.
+The scripts assume POSIX utilities, and these forms beyond POSIX, some of them GNU's alone: `readlink -f` and `readlink -m`, `sort -V` and `sort -z`, `env -S`, `diff --label`, `timeout --foreground`, and `find`'s `-mindepth`, `-maxdepth` and `-quit`; and GNU's `nproc` and `truncate`. `docker/upgrade-guard`, `docker/upgrade-record`, `docker/upgrade-discard`, `docker/upgrade-commit` and `project/submodule-upgrade`, and the scripts they run or source, use none of them, so they run on macOS too, as each states at its top.
 
 The upgrade scripts run on the host rather than in an image: `docker/upgrade` drives the Docker daemon, which a container would reach only through its socket, and `docker/upgrade-guard`, `docker/upgrade-record`, `docker/upgrade-discard`, `docker/upgrade-commit` and `project/submodule-upgrade` read and write the checkout's git state, which a repository's `.dockerignore` keeps out of its images.
 
@@ -34,7 +34,6 @@ It calls the scripts by path from its root, such as `lib/shell-common/docker/bui
 It links its runners to `runner/`, and its `make lint` runs `bin/lint` in its image, with `bin/` on the image's `PATH`, where the Dockerfile pass runs `lint/dockerfile-locks` (*Linting and formatting a repository*):
 
 ```sh
-ln -s ../lib/shell-common/runner/coverage bin/coverage
 ln -s ../lib/shell-common/runner/format bin/format
 ln -s ../lib/shell-common/runner/lint bin/lint
 ln -s ../lib/shell-common/runner/test bin/test
@@ -77,9 +76,6 @@ A hook is a function `bin/settings` may define:
 
 - `format_before`: runs before `bin/format` rewrites anything, so its failure stops the run first
 - `lint_extra` and `format_extra`: run after the passes, for passes of the repository's own
-- `coverage_kcov_args`: prints further kcov arguments, NUL-separated
-- `coverage_python`: runs before the tests to start Python coverage, whose data `runner/coverage` then combines and reports by `coverage.toml`
-- `coverage_extra REPORT [TEST...]`: runs after the tests, to add a report of its own under `REPORT`
 
 The tools' arguments are variables `bin/settings` may set again: `shfmt_args`, `dockerfmt_args`, `jq_args`, `yq_args`, `yamllint_args`, `compose_cmd` and `ansible_env`, each set at the top of `runner/core`. Any function `runner/core` defines, such as `workflow_files`, may be defined again too.
 
@@ -100,14 +96,7 @@ format:
 
 Tracked paths stay bound, dot-named or not. Submodules, ignored paths, untracked nested repositories, a directory holding a `.git` that Git does not report, such as a broken repository or one from `git init` in a tracked directory, apart from its tracked files, and any untracked path with a dot-named component at any depth, such as `.netrc` or `src/.aws/credentials`, are left out, a single leading `.github/` not counting, so a proposal in `.github/workflows.new/` is bound. Where `.github/` is taken entry by entry, as an ignored path or one left out below it makes it, and `.github/workflows/` exists, `.github/workflows.new/` is bound of its own, made on the host first where missing, so a proposal `bin/format` writes there reaches the host, unless it is itself a submodule, ignored or left out. A tracked make file, named `Makefile`, `makefile`, `GNUmakefile` or `*.mk` at any depth, is bound read-only, since the host's next `make` reads it and no format pass writes one; a Dockerfile or Compose file stays writable, since the formatters rewrite them. This governs the binds only: the image's own copy follows the repository's `.dockerignore`, in which `/.*` covers top-level names only and `**/.*` every depth.
 
-`bin/test [test/PATH.test...]` runs `bin/lint`, unless tests are named, then the tests through `testing/run`, as many at a time as there are CPUs, or as `PYTEST_XDIST_AUTO_NUM_WORKERS` gives. A test is an executable `test/PATH.test` that sources `testing/harness`, which gives it the scratch directory `$test_tmp` and the functions `test_check`, `test_usage`, `test_stub`, `test_calls`, `test_fail` and `test_finish`, each described where it is defined. `bin/coverage [test/PATH.test...]` runs the tests under kcov and writes the report to stdout as a tar, since the container mounts nothing, and `runner/coverage --extract`, on the host, unpacks it into `tmp/coverage/`:
-
-```make
-coverage:
-	docker compose --profile test build tooling_test
-	docker compose --profile test run --rm -T tooling_test coverage $(TESTS) \
-		| lib/shell-common/runner/coverage --extract
-```
+`bin/test [test/PATH.test...]` runs `bin/lint`, unless tests are named, then the tests through `testing/run`, as many at a time as there are CPUs, or as `PYTEST_XDIST_AUTO_NUM_WORKERS` gives. A test is an executable `test/PATH.test` that sources `testing/harness`, which gives it the scratch directory `$test_tmp` and the functions `test_check`, `test_usage`, `test_stub`, `test_calls`, `test_fail` and `test_finish`, each described where it is defined.
 
 ## Upgrading the library
 
@@ -188,6 +177,7 @@ An upgrade never edits these files, so a repository brings them into line by han
   - `/.github/**/.*` after any `!/.github`, since letting `.github` in lets in all it holds
   - `/lib/shell-common/**/.*` after the last rule letting in a path from `lib/shell-common`, for the same reason, and not `/lib/**/.*`, which would also cancel a rule naming a file of another submodule, such as `!/lib/design-tools/.shellcheckrc`
   - each tracked nested dot file its image needs, let back in by name after `**/.*`, such as a Terraform repository's `!/*/.envrc.example` and `!/*/.terraform.lock.hcl`
+- `bin/coverage`, a `coverage` make target and any `coverage_*` function in `bin/settings`, where a repository has them, are its own to drop or keep with a coverage tool of its own: the library has no `runner/coverage` and calls no such hook, so a `bin/coverage` linked to it dangles, unnoticed by `bin/lint`, which lists regular files only, and a target extracting through `runner/coverage --extract` fails
 - `.github/workflows/review.yml`, in a repository with the review gate, is copied again from `github/review.yml` whenever the template changes other than in the two pins an upgrade moves, as described above
 
 To confirm that no tracked file left the build context, run this from the root before and after changing `.dockerignore`. It prints each tracked file the context leaves out, and the two lists must match:
@@ -324,7 +314,7 @@ An image built from these patterns supplies each tool at a pinned version with i
 - tflint: `TFLINT_DISABLE_VERSION_CHECK=1`. From 0.61 `tflint --version` otherwise asks GitHub's releases API for a newer release, cached for 48 hours; no other command does (tflint's *Environment Variables* guide, read 2026-11-20).
 - k9s: `skipLatestRevCheck: true` under `k9s:` in its `config.yaml`. k9s otherwise asks GitHub's releases API for a newer release each time its cluster information refreshes (k9s's *Configuration* page, k9scli.io, read 2026-11-20).
 
-Docker's CLI and Compose, git, curl, jq, yq, actionlint, hadolint, dockerfmt, checkmake, ShellCheck, shfmt, yamllint, mdformat, kcov and ansible-core check for no newer release and send nothing of their own; Compose exports traces only where an `OTEL_` variable ending `ENDPOINT` or the Docker context names an endpoint, and Docker's CLI metrics and traces only where `DOCKER_CLI_OTEL_EXPORTER_OTLP_ENDPOINT` or the Docker context does, as Docker Desktop's does.
+Docker's CLI and Compose, git, curl, jq, yq, actionlint, hadolint, dockerfmt, checkmake, ShellCheck, shfmt, yamllint, mdformat and ansible-core check for no newer release and send nothing of their own; Compose exports traces only where an `OTEL_` variable ending `ENDPOINT` or the Docker context names an endpoint, and Docker's CLI metrics and traces only where `DOCKER_CLI_OTEL_EXPORTER_OTLP_ENDPOINT` or the Docker context does, as Docker Desktop's does.
 
 ## Holding a pin back
 
@@ -814,7 +804,6 @@ Working on this repository needs:
 - `git`
 - GNU make 3.82 or newer, whose recipes run under Bash 4.4 or newer
 - for `make upgrade` and `make workflows-approve`, which run on the host, the tools *Adding the library to a repository* lists for `docker/` and `github/`
-- for `make coverage`, `tar`, which unpacks its report on the host
 
 ```sh
 git clone https://github.com/TiredPixel/lib-shell-common.git
@@ -857,14 +846,6 @@ make test TESTS=test/docker/upgrade.test
 CI runs `make test` on each pull request to `latest` and each push to it.
 
 A script's test is `test/PATH.test`, built on `testing/harness`, except that `test/docker/build-dev.test` and `test/docker/build-prd.test` cover `docker/build-dev-*` and `docker/build-prd-*`, and a script with no test of its own is tested through those that run or source it; a test prints nothing unless a case fails, and names each case that does.
-
-### Measuring coverage
-
-`make coverage` runs the tests with coverage measured, taking `TESTS` as `make test` does, and writes the report to `tmp/coverage/index.html`:
-
-```sh
-make coverage
-```
 
 ### Formatting
 

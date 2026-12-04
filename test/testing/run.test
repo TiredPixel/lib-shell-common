@@ -208,9 +208,7 @@ proc_fields() {
 
 # Runs the script in the background in tree $2, with the worker count $3 and its
 # tests held at gates in $test_tmp/gates-$1, and sets pid, and pid_start to its
-# start time, or to nothing where it has already gone. It runs without BASH_ENV,
-# so under runner/coverage kcov does not trace it: a trace line kcov has yet to
-# read would leave it asleep before it waits for a child.
+# start time, or to nothing where it has already gone.
 gated() {
     local gates=$test_tmp/gates-$1 f fields
     mkdir "$gates"
@@ -219,7 +217,7 @@ gated() {
     done
     exec 4<>"$gates/one.test" 5<>"$gates/two.test" 6<>"$gates/three.test"
     : >"$FAKE_LOG"
-    (cd "$2" && unset BASH_ENV &&
+    (cd "$2" &&
         PYTEST_XDIST_AUTO_NUM_WORKERS=$3 FAKE_GATES=$gates \
             exec "$script" gate 4>&- 5>&- 6>&-) </dev/null >"$test_tmp/out" \
         2>"$test_tmp/err" &
