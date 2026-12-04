@@ -95,9 +95,7 @@ elif [ $# -ge 12 ] &&
     # A container of its own, so what one run installs no other sees.
     box=$(mktemp -d "$FAKE_BOXES/box.XXXXXX")
     cp -RP -- "$FAKE_CONTAINER/." "$box"
-    # No BASH_ENV, as a container takes none of the host's environment; kcov's
-    # would trace lock-resolve with a PS4 that its set -u refuses.
-    exec env -u BASH_ENV PATH="$box:$FAKE_TOOLS" sh -c "${10}" "${@:11}" \
+    exec env PATH="$box:$FAKE_TOOLS" sh -c "${10}" "${@:11}" \
         <<<"${script//\/etc\/os-release/$FAKE_OS_RELEASE}"
 else
     echo "fake docker: unexpected arguments: $*" >&2

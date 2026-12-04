@@ -33,7 +33,7 @@ workflow_files() {
 }
 
 toml_files() {
-    printf '%s\0' .mdformat.toml coverage.toml ruff.toml
+    printf '%s\0' .mdformat.toml ruff.toml
 }
 
 md_files() {
@@ -50,15 +50,4 @@ dotenv_files() {
 
 python_files() {
     files_shebang python3 kubernetes lint
-}
-
-# Debian's python3-coverage installs no start-up hook, so a sitecustomize on
-# PYTHONPATH starts coverage.py in each Python the tests run.
-coverage_python() {
-    local site=$COVERAGE_RUN_DIR/site
-
-    mkdir -- "$site"
-    echo 'import coverage; coverage.process_startup()' >"$site/sitecustomize.py"
-    export COVERAGE_PROCESS_START=$PWD/coverage.toml
-    export PYTHONPATH=$site${PYTHONPATH:+:$PYTHONPATH}
 }

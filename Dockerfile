@@ -52,10 +52,8 @@ RUN apt-get update \
         docker-compose \
         git \
         jq \
-        kcov \
         locales \
         make \
-        python3-coverage \
         python3-markdown-it \
         python3-mdit-py-plugins \
         python3-venv \
