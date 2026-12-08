@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 #
-# kubectl and helm are faked; kubectl names the context example.
+# kubectl and helm are faked; kubectl names the context example. helm show
+# prints $test_tmp/chart.yml, or fails where it is missing, and helm upgrade
+# writes upgrading on stderr, so the order of the lines there shows that the
+# chart is named first.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -9,9 +12,20 @@ root=$(readlink -f "$(dirname "$0")/../..")
 source "$root/testing/harness"
 
 script=$root/helm/upgrade
+chart=$test_tmp/chart.yml
 
 test_stub kubectl 'echo example'
-test_stub helm
+test_stub helm "
+case \$1 in
+show)
+    if [ ! -e $(printf %q "$chart") ]; then
+        echo 'Error: no chart version found' >&2
+        exit 1
+    fi
+    cat -- $(printf %q "$chart")
+    ;;
+upgrade) echo upgrading >&2 ;;
+esac"
 
 usage='helm/upgrade REPO URL CHART RELEASE NAMESPACE VERSION [HELM_ARG...]'
 args=(repo https://charts.example.com chart release ns 1.2.3)
@@ -24,19 +38,56 @@ for i in 0 1 2 3 4 5; do
     test_usage "empty-$i" "$usage" "$script" "${empty[@]}" --debug
 done
 
-test_check context 0 '' 'helm/upgrade: context example' \
-    "$script" "${args[@]}" --set a=b --debug
-upgrade=$(grep '^upgrade ' "$test_tmp/helm.calls")
+# A dependency's version is indented, as Helm prints it.
+printf '%s\n' 'apiVersion: v2' 'dependencies:' '- name: dep' \
+    '  version: 9.9.9' 'name: chart' 'version: 1.4.0' >"$chart"
+test_check resolve 0 '' 'helm/upgrade: context example
+helm/upgrade: chart repo/chart 1.4.0
+upgrading' \
+    "$script" "${args[@]:0:5}" '^1' --set a=b --debug
+# A HELM_ARG comes before --version, so it cannot set another version.
+upgrade='upgrade release repo/chart --install --namespace ns --create-namespace'
+upgrade+=' --wait --rollback-on-failure --set a=b --debug --version 1.4.0'
+test_calls resolve-calls helm \
+    'repo add repo https://charts.example.com' \
+    'repo update repo' \
+    'show chart repo/chart --version \^1' \
+    "$upgrade"
 
-for flag in --wait --rollback-on-failure; do
-    if [[ " $upgrade " != *" $flag "* ]]; then
-        test_fail "$flag" "not passed: $upgrade"
+# Helm quotes a version that would otherwise read as a number.
+printf '%s\n' 'name: chart' 'version: "1.10"' >"$chart"
+test_check quoted 0 '' 'helm/upgrade: context example
+helm/upgrade: chart repo/chart 1.10
+upgrading' \
+    "$script" "${args[@]}"
+upgrade=$(grep '^upgrade ' "$test_tmp/helm.calls")
+if [[ $upgrade != *' --version 1.10' ]]; then
+    test_fail quoted "not passed: $upgrade"
+fi
+
+unread='helm/upgrade: cannot read one version of repo/chart for 1.2.3'
+for case in nested twice comment quote; do
+    case $case in
+    nested) printf '%s\n' 'name: chart' '  version: 1.2.3' ;;
+    twice) printf '%s\n' 'version: 1.2.3' 'version: 1.2.4' ;;
+    comment) printf '%s\n' 'version: 1.2.3 # x' ;;
+    quote) printf '%s\n' 'version: "1.2.3' ;;
+    esac >"$chart"
+    : >"$test_tmp/helm.calls"
+    test_check "$case" 1 '' "helm/upgrade: context example"$'\n'"$unread" \
+        "$script" "${args[@]}"
+    if grep -q '^upgrade ' "$test_tmp/helm.calls"; then
+        test_fail "$case" 'helm upgrade ran'
     fi
 done
 
-# So a HELM_ARG cannot set another version.
-if [[ $upgrade != *' --set a=b --debug --version 1.2.3' ]]; then
-    test_fail helm-args "not before --version: $upgrade"
+rm -- "$chart"
+: >"$test_tmp/helm.calls"
+test_check unmatched 1 '' 'helm/upgrade: context example
+Error: no chart version found'$'\n'"$unread" \
+    "$script" "${args[@]}"
+if grep -q '^upgrade ' "$test_tmp/helm.calls"; then
+    test_fail unmatched 'helm upgrade ran'
 fi
 
 test_finish

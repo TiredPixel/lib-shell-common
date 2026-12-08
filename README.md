@@ -748,10 +748,11 @@ lib/shell-common/ansible/inventory-ssh-known-hosts ~/.ssh/known_hosts example.co
 
 ## Installing Helm charts
 
-`helm/upgrade REPO URL CHART RELEASE NAMESPACE VERSION [HELM_ARG...]` adds the chart repository `URL` as `REPO`, updates it, then installs or upgrades `RELEASE` in `NAMESPACE`, creating the namespace where it is missing, at chart `VERSION`, passing each `HELM_ARG`, such as `--values FILE`, to `helm upgrade` before `--version`. It names the kubeconfig's current context on stderr first, so a run shows which cluster it touched. Helm waits for the release's resources to be ready, then rolls a failed upgrade back to the last release that succeeded, or uninstalls a failed first install, so the exit status is the rollout's, where without the wait Helm exits 0 once the manifests are applied. It needs Helm 4, whose `--rollback-on-failure` it passes, and kubectl:
+`helm/upgrade REPO URL CHART RELEASE NAMESPACE VERSION [HELM_ARG...]` adds the chart repository `URL` as `REPO`, updates it, then installs or upgrades `RELEASE` in `NAMESPACE`, creating the namespace where it is missing, at chart `VERSION`, passing each `HELM_ARG`, such as `--values FILE`, to `helm upgrade` before `--version`. `VERSION` is an exact chart version or a Helm semver constraint, such as `'^1'` for the newest stable 1.x or `'*'` for the newest stable version; a range takes pre-releases only where it names one, as `'>=2.0.0-0'` does. It names the kubeconfig's current context on stderr first, so a run shows which cluster it touched. Once the repository is updated, it resolves `VERSION` through `helm show chart`, which picks a version from the index as `helm upgrade` does, names the exact version it resolves to on stderr, after `helm/upgrade: chart REPO/CHART`, and passes that version as `--version`, so a run shows what it installed and the same version can go unchanged to another cluster; it fails, naming the chart, where no single version can be read. Helm waits for the release's resources to be ready, then rolls a failed upgrade back to the last release that succeeded, or uninstalls a failed first install, so the exit status is the rollout's, where without the wait Helm exits 0 once the manifests are applied. It needs Helm 4, whose `--rollback-on-failure` it passes, and kubectl:
 
 ```sh
 lib/shell-common/helm/upgrade example https://charts.example.com app app apps 1.2.3 --values values.yml
+lib/shell-common/helm/upgrade example https://charts.example.com app app apps '^1' --values values.yml
 ```
 
 ## Planning and applying Terraform

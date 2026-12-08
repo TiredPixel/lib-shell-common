@@ -22,6 +22,32 @@ echo "$prog: context $context" >&2
 
 helm repo add "$repo" "$url"
 helm repo update "$repo"
+
+# VERSION may be a semver constraint, such as '*' or '^1'. helm show chart picks
+# a chart from the index as helm upgrade does, so the top-level version it
+# prints is the exact one the upgrade would install; naming it before passing it
+# on shows what a run installed, so the same version can go to another cluster.
+# The archive it fetches goes to Helm's content cache, where helm upgrade finds
+# it if the index gives the archive's digest. The metadata comes as YAML, which
+# quotes a version such as 1.10 that would otherwise read as a number, and
+# indents nested keys, such as a dependency's version.
+if ! shown=$(helm show chart "$repo/$chart" --version "$version"); then
+    shown=
+fi
+found=()
+while IFS= read -r line; do
+    if [[ $line == version:* ]]; then
+        found+=("$line")
+    fi
+done <<<"$shown"
+re='^version: ("([0-9A-Za-z.+-]+)"|([0-9A-Za-z.+-]+))$'
+if [ ${#found[@]} -ne 1 ] || ! [[ ${found[0]} =~ $re ]]; then
+    echo "$prog: cannot read one version of $repo/$chart for $version" >&2
+    exit 1
+fi
+resolved=${BASH_REMATCH[2]}${BASH_REMATCH[3]}
+echo "$prog: chart $repo/$chart $resolved" >&2
+
 helm upgrade "$release" "$repo/$chart" \
     --install \
     --namespace "$namespace" \
@@ -29,4 +55,4 @@ helm upgrade "$release" "$repo/$chart" \
     --wait \
     --rollback-on-failure \
     "$@" \
-    --version "$version"
+    --version "$resolved"
