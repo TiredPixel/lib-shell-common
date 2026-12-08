@@ -1926,8 +1926,9 @@ for entry in "5:$head:o/p:closed" "5:$old" 5::x/p 5::fork/p; do
     check "shared-not-$entry" 0
 done
 
-# A listing of open pull requests that leaves out the one run for, or that
-# cannot be read, fails closed, posting nothing.
+# A listing of open pull requests that leaves out the one run for, while a
+# second read still gives it open, or that cannot be read, fails closed, posting
+# nothing.
 for entries in 5 "7:$old 5" "7::x/p" "7:::closed"; do
     read -r -a list <<<"$entries"
     api open "$(open_pulls "${list[@]}")"
@@ -2061,6 +2062,49 @@ want_err="github/review-gate: pull request #7 is closed; running for #5, which h
 want_err+=" head $short"$'\n'
 want_clean_both
 REVIEW_GATE_BEFORE=$old check closed-rerun-ignores-before 0
+# A pull request read open that closes, as a merge closes it, before the
+# listing, which so leaves it out, is read again and, read closed then, run for
+# as one read closed at the start is, the head's checks left as they are.
+passing=$(page "$(run 11 review/codex/code review-app completed success \
+    "Codex review clean" x)")
+api head-runs "$passing"
+api pull-7.2 "$(pull closed)"
+api open "$(open_pulls "5:$old" 6::x/p)"
+want_log="api repos/o/p/pulls/7
+api --paginate repos/o/p/pulls\\?state=open\\&per_page=100
+api repos/o/p/pulls/7"
+want_err="github/review-gate: pull request #7 is closed, and no open one has its head"
+want_err+=" $short"
+check closes-before-listing-alone 0
+clean_run
+api head-runs "$passing"
+api pull-7.2 "$(pull closed)"
+api pull-5 "$(pull)"
+api open "$(open_pulls 5)"
+want_err="github/review-gate: pull request #7 is closed; running for #5, which has its"
+want_err+=" head $short"$'\n'
+want_clean_both
+check closes-before-listing-reruns 0
+api head-runs "$passing"
+api pull-7.2 "$(pull closed)"
+api pull-5 "$(pull closed)"
+api open "$(open_pulls 5)"
+want_err="github/review-gate: pull request #7 is closed; running for #5, which has its"
+want_err+=" head $short"$'\n'
+want_err+="github/review-gate: pull request #5, listed open beside #7, is closed"
+check closes-before-listing-rerun-fails 1
+# A run again that reads its own pull request open, then closed once the listing
+# leaves it out, fails as one reading it closed at the start does, the head's
+# checks left as they are.
+api head-runs "$passing"
+api pull-5 "$(pull)"
+api pull-5.2 "$(pull closed)"
+api open '[]'
+want_log="api repos/o/p/pulls/5
+api --paginate repos/o/p/pulls\\?state=open\\&per_page=100
+api repos/o/p/pulls/5"
+want_err="github/review-gate: pull request #5, listed open beside #7, is closed"
+_REVIEW_GATE_FROM=7 check rerun-closes-before-listing 1 o/p 5 review-app
 
 # Run with REVIEW_GATE_BEFORE, the head a push moved the pull request from, the
 # gate posts the pull request's checks on its new head, $old here, then runs
@@ -2243,6 +2287,34 @@ want_invalidated 11 review/codex/code \
     "$(gate_failed " with status 3; its job's log says why")"
 FAKE_FAIL="api --paginate repos/o/p/commits/$head/check-runs\\?check_name=review/codex/security" \
     check invalidated-after-posting 3
+# Likewise where the listing leaves out the pull request and a second read of it
+# fails, or gives it open, or neither open nor closed.
+reread_log="api repos/o/p/pulls/7
+api --paginate repos/o/p/pulls\\?state=open\\&per_page=100
+api repos/o/p/pulls/7
+api --paginate repos/o/p/commits/$head/check-runs\\?filter=all\\&per_page=100
+api -X PATCH repos/o/p/check-runs/11 --input -"
+api head-runs "$(page "$passed_code")"
+api pull-7.2 404
+api open "$(open_pulls 5)"
+want_log=$reread_log
+want_err="gh: Not Found (HTTP 404)"$'\n'
+want_invalidated 11 review/codex/code \
+    "$(gate_failed " with status 1; its job's log says why")"
+check invalidated-reread-fails 1
+error="the open pull requests of o/p leave out #7"
+for state in open merged none; do
+    api head-runs "$(page "$passed_code")"
+    api pull-7.2 "$(pull "$state")"
+    if [ "$state" = none ]; then
+        amend pull-7.2 'del(.state)'
+    fi
+    api open "$(open_pulls 5)"
+    want_log=$reread_log
+    want_err="github/review-gate: $error"$'\n'
+    want_invalidated 11 review/codex/code "$(gate_failed ": $error")"
+    check "invalidated-reread-$state" 1
+done
 # Where the head's check runs cannot be listed, or read, or one cannot be
 # failed, the run says so, failing others still, and ends with its status.
 api head-runs "$(page "$passed_code")"
