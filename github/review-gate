@@ -127,6 +127,15 @@
 # it with this one; a REVIEW_GATE_BEFORE that is not a commit SHA fails the run
 # before any call.
 #
+# A close, as a merge makes, can land between the gate's read of an open pull
+# request and its listing of the open ones, so where the listing leaves out the
+# open one run for, the gate reads it again. Read closed then, it is run for as
+# one read closed at the start is, posting nothing and leaving the head's checks
+# as they are: a run again ends with 1, and any other runs again for each other
+# open one on its head, ending with 0 or the first failing one's status. Where
+# that second read fails, or gives the pull request open or neither open nor
+# closed, the run fails as below, failing the head's checks.
+#
 # The gate cannot close four gaps, each lasting until a later run posts the
 # current state. A pull request opened or reopened on a head that already
 # passes carries that pass until the gate's run for it posts the wait, and a
@@ -143,19 +152,22 @@
 # Each check posted is named on stderr with its state. A failing request ends
 # the run with gh's status; a pull request whose head is not a commit SHA, or
 # with no base branch, or neither open nor closed, or whose commits do not list
-# the head, a listing of open pull requests that cannot be read or leaves out
-# the open one run for, or a head commit with no committer date, ends it with 1.
+# the head, a listing of open pull requests that cannot be read, or that leaves
+# out the open one run for while a second read gives it anything but closed, a
+# run again for a pull request read closed, or a head commit with no committer
+# date, ends it with 1.
 # A run again for another pull request that fails ends the run with its status,
 # once each other has run.
 # GitHub lists at most 250 commits of a pull request, so a head beyond them
 # fails closed.
 #
-# A run for an open pull request that ends in failure once it has read the
-# head, before its checks are all posted, fails each review/ check run of the
-# app on the head that is not failing already, its summary naming the error,
-# since a run passing there, posted for another pull request on that head,
-# would otherwise let this one merge unreviewed. Where they cannot all be
-# failed, the run says so, and fails all the same.
+# A run for an open pull request that ends in failure once it has read the head,
+# before its checks are all posted, other than one that reads it closed again as
+# above, fails each review/ check run of the app on the head that is not failing
+# already, its summary naming the error, since a run passing there, posted for
+# another pull request on that head, would otherwise let this one merge
+# unreviewed. Where they cannot all be failed, the run says so, and fails all
+# the same.
 # Needs gh and jq.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
@@ -365,6 +377,21 @@ run_again() {
     return "$status"
 }
 
+# A close, as a merge makes, can land between the pull request's read and the
+# listing, so an open one the listing leaves out is read again: closed by then,
+# it is run for as one read closed at the start is, its head's checks left as
+# they are, while a read that fails, or gives any other state, fails the run.
+if [ "$pr_state" = open ]; then
+    self=$(sharing self "$head")
+    if [ -z "$self" ]; then
+        pull=$(gh api "repos/$repo/pulls/$number")
+        pr_state=$(jq -r '.state | strings' <<<"$pull")
+        if [ "$pr_state" != closed ]; then
+            die "the open pull requests of $repo leave out #$number"
+        fi
+        armed=""
+    fi
+fi
 if [ "$pr_state" = closed ] && [ -n "${_REVIEW_GATE_FROM-}" ]; then
     die "pull request #$number, listed open beside #$_REVIEW_GATE_FROM, is" \
         "closed"
@@ -375,10 +402,6 @@ elif [ "$pr_state" = closed ]; then
     fi
     run_again "is closed" "its head $short" "${others[@]}"
     exit
-fi
-self=$(sharing self "$head")
-if [ -z "$self" ]; then
-    die "the open pull requests of $repo leave out #$number"
 fi
 # The others open on the head this one was pushed from, which shared its checks
 # till then, so each runs again once this one's checks are posted, since no
