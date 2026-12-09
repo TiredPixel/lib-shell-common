@@ -290,4 +290,38 @@ test_calls proposal yamllint '--strict -- .github/workflows.new/build.yml'
 test_calls proposal actionlint \
     "$actionlint_ignore .github/workflows.new/build.yml .github/workflows/build.yml"
 
+# A tree whose only workflows are proposals checks each.
+t=$(tree proposals-only)
+echo '# shellcheck shell=bash' >"$t/bin/settings"
+mv -- "$t/.github/workflows" "$t/.github/workflows.new"
+test_check proposals-only 0 '' 'lint: checking 1 sorted YAML file(s)
+lint/yaml-keys: checked 1 file(s)
+lint: checking 1 YAML file(s) with yamllint
+lint: checking 1 workflow(s)' env -C "$t" "$script"
+test_calls proposals-only actionlint \
+    "$actionlint_ignore .github/workflows.new/build.yml"
+
+# With no workflow directory, no tool is run, and a YAML file at the top of the
+# tree is not taken for a workflow.
+: >"$order"
+t=$(tree no-workflow)
+echo '# shellcheck shell=bash' >"$t/bin/settings"
+rm -r -- "$t/.github"
+: >"$t/docker-compose.yml"
+test_check no-workflow 0 '' 'lint: checking 0 sorted YAML file(s)
+lint: checking 0 YAML file(s) with yamllint
+lint: checking 0 workflow(s)' env -C "$t" "$script"
+test_calls no-workflow order
+
+# yaml_lint_files naming nothing fails the run, though workflows fill yamllint's
+# list.
+t=$(tree lint-empty)
+cat >"$t/bin/settings" <<'EOF'
+# shellcheck shell=bash
+yaml_lint_files() { :; }
+EOF
+test_check lint-empty 1 '' 'lint: checking 1 sorted YAML file(s)
+lint/yaml-keys: checked 1 file(s)
+lint: bin/settings: yaml_lint_files names nothing' env -C "$t" "$script"
+
 test_finish

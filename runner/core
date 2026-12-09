@@ -127,15 +127,16 @@ files_shebang() {
     done
 }
 
-# .github/workflows.new/ exists only while a proposal waits.
+# Either directory may be missing; find given none would search the current one.
 workflow_files_found() {
-    local -a dirs=(.github/workflows)
+    local dir
 
-    if [ -d .github/workflows.new ]; then
-        dirs+=(.github/workflows.new)
-    fi
-    files_sorted "${dirs[@]}" -maxdepth 1 -type f \
-        \( -name '*.yml' -o -name '*.yaml' \)
+    for dir in .github/workflows.new .github/workflows; do
+        if [ -d "$dir" ]; then
+            files_sorted "$dir" -maxdepth 1 -type f \
+                \( -name '*.yml' -o -name '*.yaml' \)
+        fi
+    done
 }
 
 # A project's settings that define workflow_files again call
@@ -151,7 +152,7 @@ workflows_unreplaced() {
     local f
     local -a all=()
 
-    collect all workflow_files
+    collect all --may-be-empty workflow_files
     for f in "${all[@]}"; do
         if [[ $f == .github/workflows/* ]] &&
             [ -e ".github/workflows.new/${f##*/}" ]; then
@@ -159,17 +160,6 @@ workflows_unreplaced() {
         fi
         printf '%s\0' "$f"
     done
-}
-
-yamllint_files() {
-    local set
-
-    for set in yaml_files yaml_unsorted_files yaml_lint_files; do
-        if defines "$set"; then
-            "$set"
-        fi
-    done
-    workflows_unreplaced
 }
 
 # shellcheck source=/dev/null # An override would mark its default unreachable.

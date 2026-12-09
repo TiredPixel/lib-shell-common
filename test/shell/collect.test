@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Sources shell/collect and runs collect in a subshell per case, with listers
-# defined here, printing what it read one element per line.
+# defined here or in a bin/settings, printing what it read one element per line.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -32,11 +32,18 @@ none() {
     :
 }
 
+mkdir -- "$test_tmp/bin"
+echo 'set_none() { :; }' >"$test_tmp/bin/settings"
+# shellcheck source=/dev/null # Written above.
+source "$test_tmp/bin/settings"
+
 test_check two 0 $'a\nb c' '' run two
 test_check arguments 0 $'x\ny z' '' run printf '%s\0' x 'y z'
-test_check none 1 '' 'lint: bin/settings: none names nothing' run none
+test_check none 1 '' 'lint: none names nothing' run none
 test_check may-be-empty 0 '' '' run --may-be-empty none
-test_check fails 1 '' 'lint: bin/settings: sh failed (3)' \
+test_check fails 1 '' 'lint: sh failed (3)' \
     run sh -c 'printf "%s\0" a; exit 3'
+test_check settings 1 '' 'lint: bin/settings: set_none names nothing' \
+    run set_none
 
 test_finish

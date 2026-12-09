@@ -51,7 +51,7 @@ main() {
     fi
 
     # Less each live workflow a proposal replaces, as yamllint takes them.
-    collect workflow workflows_unreplaced
+    collect workflow --may-be-empty workflows_unreplaced
     yaml=()
     if defines yaml_files; then
         collect yaml yaml_files

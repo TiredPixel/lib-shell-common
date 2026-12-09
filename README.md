@@ -58,7 +58,7 @@ Each pass reads a set, a function in `bin/settings` printing NUL-separated paths
 - `yaml_files`: yq with keys sorted, and yamllint
 - `yaml_unsorted_files`: yq with keys in their own order, and yamllint
 - `yaml_lint_files`: yamllint alone
-- `workflow_files`: always on, `.github/workflows/` and `.github/workflows.new/` by default: actionlint, and yq with keys sorted and yamllint on each but a live workflow that a proposal of the same name replaces; `bin/format` never writes a live workflow, writing its sorted form, where that differs, to `.github/workflows.new/` as a proposal of the same name
+- `workflow_files`: always on, `.github/workflows/` and `.github/workflows.new/` by default: actionlint, and yq with keys sorted and yamllint on each but a live workflow that a proposal of the same name replaces; `bin/format` never writes a live workflow, writing its sorted form, where that differs, to `.github/workflows.new/` as a proposal of the same name; it may be empty, and `bin/lint` then runs no actionlint, nor yq or yamllint without another YAML set
 - `kube_files`: `lint/kubernetes`, in `bin/lint` only
 - `json_files` and `json_ordered_files`: jq, with keys sorted or in their own order
 - `toml_files`: taplo

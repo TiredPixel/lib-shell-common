@@ -12,8 +12,8 @@ source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/core"
 
 # Filled by collect, through a nameref ShellCheck cannot follow.
 declare -a shell envrc docker compose make workflow workflow_unreplaced yaml \
-    yaml_unsorted yamllint kube json json_ordered toml md md_links dotenv \
-    python js web ansible
+    yaml_unsorted yaml_lint yamllint kube json json_ordered toml md md_links \
+    dotenv python js web ansible
 
 if defines shell_files; then
     collect shell shell_files
@@ -54,27 +54,38 @@ if defines make_files; then
     check checkmake checkmake "${make[@]}"
 fi
 
-collect workflow workflow_files
+# A tool given no path fails or reads something else, so an empty list skips it.
+collect workflow --may-be-empty workflow_files
 # Less each live workflow a proposal replaces, as format and yamllint take
 # them, while actionlint checks every workflow.
-collect workflow_unreplaced workflows_unreplaced
+collect workflow_unreplaced --may-be-empty workflows_unreplaced
 yaml=()
 if defines yaml_files; then
     collect yaml yaml_files
 fi
+yamllint=("${yaml[@]}")
 yaml+=("${workflow_unreplaced[@]}")
 echo "$prog: checking ${#yaml[@]} sorted YAML file(s)" >&2
-check yaml-keys "$lib/lint/yaml-keys" -- "${yq_args[@]}" \
-    < <(printf '%s\0' "${yaml[@]}")
+if [ ${#yaml[@]} -gt 0 ]; then
+    check yaml-keys "$lib/lint/yaml-keys" -- "${yq_args[@]}" \
+        < <(printf '%s\0' "${yaml[@]}")
+fi
 if defines yaml_unsorted_files; then
     collect yaml_unsorted yaml_unsorted_files
     echo "$prog: checking ${#yaml_unsorted[@]} unsorted YAML file(s)" >&2
     check yaml-layout "$lib/lint/yaml-keys" --keep-order \
         < <(printf '%s\0' "${yaml_unsorted[@]}")
+    yamllint+=("${yaml_unsorted[@]}")
 fi
-collect yamllint yamllint_files
+if defines yaml_lint_files; then
+    collect yaml_lint yaml_lint_files
+    yamllint+=("${yaml_lint[@]}")
+fi
+yamllint+=("${workflow_unreplaced[@]}")
 echo "$prog: checking ${#yamllint[@]} YAML file(s) with yamllint" >&2
-check yamllint yamllint "${yamllint_args[@]}" -- "${yamllint[@]}"
+if [ ${#yamllint[@]} -gt 0 ]; then
+    check yamllint yamllint "${yamllint_args[@]}" -- "${yamllint[@]}"
+fi
 
 echo "$prog: checking ${#workflow[@]} workflow(s)" >&2
 # GitHub documents concurrency's queue key, which github/review.yml sets, but
@@ -86,7 +97,9 @@ if [ -e .github/actionlint.yaml ]; then
     # image's copy of the tree leaves out.
     actionlint_args+=(-config-file .github/actionlint.yaml)
 fi
-check actionlint actionlint "${actionlint_args[@]}" "${workflow[@]}"
+if [ ${#workflow[@]} -gt 0 ]; then
+    check actionlint actionlint "${actionlint_args[@]}" "${workflow[@]}"
+fi
 
 if defines kube_files; then
     collect kube kube_files
