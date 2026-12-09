@@ -43,11 +43,31 @@ branch=$1
 # other non-zero for an error, so the status is read rather than tested. The
 # string is for bash, which runs it in each project with this program's name as
 # $0.
+#
+# First it refuses $1 checked out in a worktree while HEAD here is not $1, since
+# a submodule lists its own worktree by its git dir rather than its path: Git
+# 2.44 and later refuse to move it, part way through the sweep, and earlier
+# versions move it under that checkout.
 # shellcheck disable=SC2016
 check='
     set -Eeuo pipefail
     shopt -s inherit_errexit failglob
     branch=$1
+    want=refs/heads/$branch
+    head=$(git symbolic-ref -q HEAD || [ $? -eq 1 ])
+    list=$(git worktree list --porcelain)
+    while read -r key value; do
+        case $key in
+        worktree) wt=$value ;;
+        branch)
+            if [ "$value" = "$want" ] && [ "$head" != "$want" ]; then
+                echo "$0: $PWD: $branch is checked out in $wt, so a release" \
+                    "cannot move it" >&2
+                exit 1
+            fi
+            ;;
+        esac
+    done <<<"$list"
     origin=refs/remotes/origin/$branch
     git fetch -q --no-recurse-submodules origin "+refs/heads/$branch:$origin"
     for ref in "$origin" "refs/heads/$branch"; do

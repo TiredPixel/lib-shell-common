@@ -245,6 +245,20 @@ expect_out check-remote-exists "project/tag-create: 1.2: already exists on an or
 expect_untagged check-remote-exists 1.2
 expect check-remote-exists "lib's 1.2" "$(tag_of "$w/app/lib" 1.2)" none
 
+# --check refuses a tag not of the MAJOR.MINOR form where a project holds one,
+# and takes any form where none does.
+fixture
+git -C "$w/app/lib" tag 1.9
+git -C "$w/app" tag v2
+run --check 1.10.0
+expect check-form status "$rc" 1
+expect_out check-form "project/tag-create: 1.10.0: not of the MAJOR.MINOR form of the newest tag, 1.9, so project/tag-next would pass it over"
+
+fixture
+git -C "$w/app" tag v1.2.2
+run --check v1.2.3
+expect check-any-form status "$rc" 0
+
 # --no-push signs the tag in every project and pushes it to no origin.
 fixture
 run --no-push 1.2

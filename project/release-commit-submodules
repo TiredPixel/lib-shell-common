@@ -165,9 +165,8 @@ if [ "${#bumped[@]}" -gt 0 ]; then
 fi
 
 # Whatever the tree still holds is outside this release. When a release script
-# calls this one, what remains can only be a submodule carrying its own
-# uncommitted work, which no commit here can record, because
-# project/release-assert refused everything else before the sweep began. The
+# calls this one, project/release-assert has refused all of it, a submodule's
+# own work included, before the sweep began, so anything here arrived since. The
 # heading does not say that, though: this script does not check it, and the
 # claim does not hold when this script runs on its own.
 remaining=$(git status --short --untracked-files=normal)

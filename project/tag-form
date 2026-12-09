@@ -1,0 +1,7 @@
+# shellcheck shell=bash
+#
+# The tag form project/tag-next numbers, MAJOR.MINOR, as an extended regular
+# expression matched against a whole tag. Sourced by tag-next and by
+# project/tag-create, which refuses a release a tag tag-next would pass over.
+# shellcheck disable=SC2034 # Read by the files sourcing this one.
+tag_form='[0-9]+\.[0-9]+'

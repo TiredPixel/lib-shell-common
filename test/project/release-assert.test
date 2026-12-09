@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 #
 # Runs against real repositories in a scratch dir: a parent, app, with
-# submodules lib and ext, each with a bare remote. app's .projects names lib and
-# ext2, so ext is the submodule the release leaves out. Every case builds its
-# fixture afresh and runs project/release-assert in app.
+# submodules lib and ext, each with a bare remote and a file f. app's .projects
+# names lib and ext2, so ext is the submodule the release leaves out. inner,
+# also holding f, is for a case to add to lib. Every case builds its fixture
+# afresh and runs project/release-assert in app.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -32,10 +33,12 @@ fixture() {
     w=$test_tmp/$n
     mkdir "$w"
     local r
-    for r in lib ext; do
+    for r in lib ext inner; do
         git init -q --bare "$w/$r.git"
         git init -q "$w/$r.up"
-        git -C "$w/$r.up" commit -q --allow-empty -m init
+        echo init >"$w/$r.up/f"
+        git -C "$w/$r.up" add f
+        git -C "$w/$r.up" commit -q -m init
         git -C "$w/$r.up" push -q "$w/$r.git" main
     done
     git init -q "$w/app"
@@ -47,6 +50,7 @@ fixture() {
     unlisted="$p: $w/app: not named in .projects, so this release will not tag:"
     dirty="$p: $w/app: refusing to release, the tree carries work outside its \
 submodules:"
+    own="$p: $w/app: refusing to release, submodules carry work of their own:"
 }
 
 # Runs project/release-assert in app, or in its subdirectory $1, keeping its
@@ -95,6 +99,10 @@ outside() {
         "Dockerfile is a tracked change like any other"
 }
 
+# The line following git's own in a refusal of a submodule's own work.
+own_after="$p: a release records each submodule's commit and nothing in it, \
+so commit or discard these first"
+
 # A clean tree passes, reporting the submodule that .projects does not name
 # whole: ext2 is not ext.
 fixture
@@ -136,12 +144,31 @@ echo x >>"$w/app/.projects"
 run
 expect_exact modified 1 "$dirty" " M .projects" "$(outside)"
 
-# A submodule's own work, or a pointer the sweep has moved, is not refused.
+# A listed project's moved pointer passes, and an unlisted one's is refused.
 fixture
-echo x >"$w/app/lib/junk"
+git -C "$w/app/lib" commit -q --allow-empty -m moved
+run
+expect_exact listed-moved 0 "$unlisted" "$p: ext"
+
+fixture
 git -C "$w/app/ext" commit -q --allow-empty -m moved
 run
-expect submodule-work 0 "$unlisted"
+expect_exact unlisted-moved 1 "$p: $w/app: refusing to release, these \
+submodules have moved and are not named in .projects:" "$p: ext" \
+    "$p: commit these first, as an upgrade does"
+
+# A submodule's own work is refused, tracked and untracked, in a nested
+# submodule its parent's .gitmodules sets to ignore = all.
+fixture
+git -C "$w/app/lib" submodule add -q "$w/inner.git" inner
+git -C "$w/app/lib" config -f .gitmodules submodule.inner.ignore all
+git -C "$w/app/lib" add .gitmodules
+git -C "$w/app/lib" commit -q -m inner
+git -C "$w/app" commit -q -am "lib with inner"
+echo x >>"$w/app/lib/inner/f"
+echo x >"$w/app/lib/inner/junk"
+run
+expect_exact own-work 1 "$own" "lib/inner:" " M f" "?? junk" "$own_after"
 
 # An unmerged path is refused, a submodule's pointer included, with no operation
 # in progress to catch it.

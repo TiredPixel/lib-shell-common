@@ -42,14 +42,21 @@ release_push() {
 # one the caller moves to the tag afterwards, checked here so that one not ready
 # stops the release before anything moves, rather than once it is half
 # published.
+#
+# A rerun of a release that failed once its tag was signed finishes it; see
+# project/release-resumable.
 release_onto() {
-    local dir=$1 branch=$2 tag=$3 later
+    local dir=$1 branch=$2 tag=$3 later run
 
     "$dir/release-assert" || return
 
+    run=$("$dir/release-resumable" "$tag") || return
+
     # Before the commit, which names the tag, so a tag refused leaves no
     # "Release TAG" commit behind for a rerun with another tag to build on.
-    "$dir/tag-create" --check "$tag" || return
+    if [ "$run" = new ]; then
+        "$dir/tag-create" --check "$tag" || return
+    fi
 
     for later in "${@:4}"; do
         "$dir/release-branch-ready" --check "$later" || return
@@ -61,7 +68,13 @@ release_onto() {
 
     # Signed everywhere first, so a signing failure publishes nothing, then
     # pushed with the branch.
-    "$dir/tag-create" --no-push "$tag" || return
+    if [ "$run" = new ]; then
+        "$dir/tag-create" --no-push "$tag" || return
+    else
+        # shellcheck disable=SC2016
+        "$dir/each" bash -c 'git rev-parse -q --verify "refs/tags/$1" >/dev/null ||
+            git tag -s "$1" -m "$1"' project/release-onto "$tag" || return
+    fi
 
     release_push "$dir" "$branch" "$tag" || return
 }

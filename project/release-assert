@@ -126,17 +126,57 @@ for module in "${modules[@]}"; do
     fi
 done
 
+# A submodule's own work, nested submodules' included, is refused, since a
+# release records each submodule's commit and nothing in it. foreach visits
+# every submodule whatever submodule.<name>.ignore says, and the command line's
+# --ignore-submodules overrides it, so a pointer moved inside a submodule shows
+# as that submodule's own change.
+# shellcheck disable=SC2016 # Expanded by the shell foreach runs.
+work=$(git submodule foreach -q --recursive 'w=$(git status --porcelain \
+    --ignore-submodules=dirty --untracked-files=normal) &&
+    if [ -n "$w" ]; then printf "%s:\n%s\n" "$displaypath" "$w"; fi')
+
+if [ -n "$work" ]; then
+    echo "$prog: $PWD: refusing to release, submodules carry work of their" \
+        "own:" >&2
+    printf '%s\n' "$work" >&2
+    echo "$prog: a release records each submodule's commit and nothing in it," \
+        "so commit or discard these first" >&2
+
+    exit 1
+fi
+
 if [ -f "$f_projects" ]; then
     listed=$(cat "$f_projects")
 else
     listed=
 fi
 
+# A moved pointer of a submodule .projects does not list is refused, since an
+# upgrade commits it and a release the listed projects' pointers alone. Compared
+# as project/release-commit-submodules compares. -F and -x because a path is a
+# literal, not a pattern, and because lib/a is not lib/ab -- the distinction
+# project/tag-create draws for a tag.
+moved=()
+
+git diff-index -z --name-only --ignore-submodules=dirty HEAD |
+    while IFS= read -r -d '' path; do
+        grep -qFx -- "$path" <<<"$listed" || moved+=("$path")
+    done
+
+if [ "${#moved[@]}" -gt 0 ]; then
+    echo "$prog: $PWD: refusing to release, these submodules have moved and" \
+        "are not named in $f_projects:" >&2
+    printf '%s\n' "${moved[@]/#/$prog: }" >&2
+    echo "$prog: commit these first, as an upgrade does" >&2
+
+    exit 1
+fi
+
 unlisted=()
 
 for module in "${modules[@]}"; do
-    # -F and -x because a path is a literal, not a pattern, and because lib/a is
-    # not lib/ab -- the distinction project/tag-create draws for a tag.
+    # Matched as above.
     grep -qFx -- "$module" <<<"$listed" || unlisted+=("$module")
 done
 

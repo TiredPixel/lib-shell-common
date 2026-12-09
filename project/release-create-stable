@@ -21,7 +21,8 @@ tag=$1
 source "$dir/release-onto"
 
 # stable is checked with testing, before anything moves, so an origin without
-# it or a stable carrying commits of its own stops the release unpublished.
+# it, a stable carrying commits of its own or one held in another worktree stops
+# the release unpublished.
 release_onto "$dir" testing "$tag" stable
 
 # HEAD in every project is now the tag, so stable moves to the release.

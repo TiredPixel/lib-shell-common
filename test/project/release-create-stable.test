@@ -153,20 +153,31 @@ for r in app app/lib; do
         "$(commit_of "$w/${r##*/}.git" stable)" "$(commit_of "$w/$r" 1.2)"
 done
 
-# A tag that already exists stops the release before any project moves, so
-# neither testing nor stable is checked out or pushed.
+# A tag that already exists off HEAD stops the release before any project moves,
+# so neither testing nor stable is checked out or pushed.
 fixture
 upgraded
 git -C "$w/app/lib" tag 1.2 "$one"
 run 1.2
 expect tag-fails status "$rc" 1
 expect tag-fails stderr "$(grep -F -- 1.2 "$w/err")" \
-    "project/tag-create: 1.2: already exists"
+    "project/release-resumable: $w/app/lib: 1.2 is on a commit other than HEAD, so it is no release of HEAD to finish"
 expect_unreleased tag-fails
 expect tag-fails "app's origin's stable" "$(commit_of "$w/app.git" stable)" \
     "$init"
 expect tag-fails "lib's origin's stable" "$(commit_of "$w/lib.git" stable)" \
     "$one"
+
+# A stable checked out in another worktree of app stops the release before any
+# project moves, rather than once testing and the tag are published.
+fixture
+upgraded
+git -C "$w/app" worktree add -q "$w/wt" stable
+run 1.2
+expect stable-held status "$rc" 1
+expect stable-held stderr "$(grep -F -- "$w/wt" "$w/err")" \
+    "project/release-branch-ready: $w/app: stable is checked out in $w/wt, so a release cannot move it"
+expect_unreleased stable-held
 
 # Stable carrying commits of its own cannot move to the tag, so the release
 # stops before any project moves rather than once testing and the tag are
