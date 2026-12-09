@@ -56,8 +56,8 @@ fi
 
 # A tool given no path fails or reads something else, so an empty list skips it.
 collect workflow --may-be-empty workflow_files
-# Less each live workflow a proposal replaces, as format and yamllint take
-# them, while actionlint checks every workflow.
+# Less each live workflow a proposal replaces, as format and yamllint take them,
+# while actionlint checks every workflow.
 collect workflow_unreplaced --may-be-empty workflows_unreplaced
 yaml=()
 if defines yaml_files; then
