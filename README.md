@@ -105,9 +105,13 @@ A repository's `Makefile` moves its submodules and re-pins its own `Dockerfile` 
 ```make
 UPGRADE_SUBMODULES = lib/shell-common
 
+# Guarded before the submodule update where the guard is checked out, since the
+# update would move a submodule an unfinished upgrade advanced back to the
+# commit the tree records; and again after it, for a fresh clone, where the
+# update is what checks the guard out.
 upgrade-pre:
-	git submodule sync $(UPGRADE_SUBMODULES)
-	git submodule update --init --checkout --recursive $(UPGRADE_SUBMODULES)
+	if [ -e lib/shell-common/docker/upgrade-guard ]; then lib/shell-common/docker/upgrade-guard tmp/upgrade.record; fi
+	git submodule sync $(UPGRADE_SUBMODULES) && git submodule update --init --checkout --recursive $(UPGRADE_SUBMODULES)
 	lib/shell-common/docker/upgrade-guard tmp/upgrade.record
 	lib/shell-common/project/submodule-upgrade $(UPGRADE_SUBMODULES)
 	lib/shell-common/docker/upgrade --record tmp/upgrade.record Dockerfile .github/workflows/*.yml
@@ -124,7 +128,7 @@ upgrade-discard:
 	lib/shell-common/docker/upgrade-discard tmp/upgrade.record $(UPGRADE_SUBMODULES)
 ```
 
-The first two lines of `upgrade-pre` make each submodule a repository of its own, at the URL `.gitmodules` names, before anything runs in it: uninitialised, it is an empty directory, and git run there acts on the parent instead.
+The `git submodule` line of `upgrade-pre` makes each submodule a repository of its own, at the URL `.gitmodules` names, before anything runs in it: uninitialised, it is an empty directory, and git run there acts on the parent instead.
 
 `docker/upgrade-guard` refuses to start where the tree has changes, a workflow proposal is pending or an earlier upgrade's record is left, since the commit takes the whole tree. `project/submodule-upgrade` moves each submodule, fast-forward only, to the head of its origin's default branch. `docker/upgrade-record RECORD PATH...` adds a step's own moves, read on stdin, and the paths the step writes to the record, for a step run between `upgrade-pre` and `upgrade-post`. `docker/upgrade-commit` commits the files the record lists and each path given after it, `.` for the whole tree, as `Upgrade pins`, with an item in the body for each move, a submodule's included; it never pushes. It refuses, before anything is staged or removed, a file whose lines after the blank are not moves as `docker/upgrade --record` writes them: `SUBJECT OLD -> NEW`, or `LOCK NAME: ` then `files changed`, `1 dependency moved` or `N dependencies moved`. `docker/upgrade-record` refuses any other line before it writes, so a step that prints one stops there rather than at the commit. Given `.` or `./`, it refuses, listing them, untracked files that are neither exactly a path the record lists or another path given, nor below a directory the record lists with no dot-named component below that directory, since the guard has run by then and one made since, such as a credential, would be committed; tracked edits are committed, and a new file passes once added with `git add`. `--except PATH`, given before the record once for each path, leaves PATH out of the commit: it is neither staged nor checked for untracked files, and a submodule there adds no item. A change already staged there is still refused, as is an excepted path that a path the record lists is at, above or below, since the record goes once used, or that another path given is at or below, since that path would then commit nothing. `docker/upgrade-discard` puts back what an unfinished upgrade moved and removes what it wrote, returning each submodule given to the commit recorded for it.
 
@@ -178,6 +182,7 @@ An upgrade never edits these files, so a repository brings them into line by han
   - `/lib/shell-common/**/.*` after the last rule letting in a path from `lib/shell-common`, for the same reason, and not `/lib/**/.*`, which would also cancel a rule naming a file of another submodule, such as `!/lib/design-tools/.shellcheckrc`
   - each tracked nested dot file its image needs, let back in by name after `**/.*`, such as a Terraform repository's `!/*/.envrc.example` and `!/*/.terraform.lock.hcl`
 - `bin/coverage`, a `coverage` make target and any `coverage_*` function in `bin/settings`, where a repository has them, are its own to drop or keep with a coverage tool of its own: the library has no `runner/coverage` and calls no such hook, so a `bin/coverage` linked to it dangles, unnoticed by `bin/lint`, which lists regular files only, and a target extracting through `runner/coverage --extract` fails
+- `upgrade-pre`, in the `Makefile`, also runs `docker/upgrade-guard` before the submodule update, as the examples in *Upgrading the library* and *Working across projects* do
 - `.github/workflows/review.yml`, in a repository with the review gate, is copied again from `github/review.yml` whenever the template changes other than in the two pins an upgrade moves, as described above
 
 To confirm that no tracked file left the build context, run this from the root before and after changing `.dockerignore`. It prints each tracked file the context leaves out, and the two lists must match:
@@ -683,9 +688,14 @@ A repository that sweeps projects and also pins a `Dockerfile` and workflows of 
 ```make
 UPGRADE_SUBMODULES = lib/shell-common
 
+# Guarded before the submodule update where the guard is checked out, since the
+# update would move a submodule an unfinished upgrade advanced back to the
+# commit the tree records; and again after it, for a fresh clone, where the
+# update is what checks the guard out. Only upgrade-pin writes the record here,
+# so the guard refuses an unfinished upgrade only once upgrade-pin has run.
 upgrade-pre:
-	git submodule sync $(UPGRADE_SUBMODULES)
-	git submodule update --init --checkout --recursive $(UPGRADE_SUBMODULES)
+	if [ -e lib/shell-common/docker/upgrade-guard ]; then lib/shell-common/docker/upgrade-guard tmp/upgrade.record; fi
+	git submodule sync $(UPGRADE_SUBMODULES) && git submodule update --init --checkout --recursive $(UPGRADE_SUBMODULES)
 	lib/shell-common/docker/upgrade-guard tmp/upgrade.record
 	lib/shell-common/project/submodule-upgrade $(UPGRADE_SUBMODULES)
 upgrade-pin:
