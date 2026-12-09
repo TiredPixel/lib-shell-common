@@ -271,16 +271,15 @@ expect stable-ahead "app's origin's stable" "$(commit_of "$w/app.git" stable)" \
 expect stable-ahead "lib's origin's stable" "$(commit_of "$w/lib.git" stable)" \
     "$own"
 
-# A missing, empty or extra argument is refused with the usage before anything
-# runs: lib is not checked out on testing and app commits nothing.
-for args in no-tag empty-tag extra; do
+# An empty or extra argument is refused with the usage before anything runs: lib
+# is not checked out on testing and app commits nothing.
+for args in empty-tag extra; do
     fixture
     case $args in
-    no-tag) tag=() ;;
     empty-tag) tag=("") ;;
     extra) tag=(1.2 1.3) ;;
     esac
-    test_usage "$args" "project/release-create-stable TAG" \
+    test_usage "$args" "project/release-create-stable [TAG]" \
         env -C "$w/app" "$release" "${tag[@]}"
     # Where expect's message looks for the run's output.
     cp -- "$test_tmp/out" "$test_tmp/err" "$w/"

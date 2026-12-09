@@ -359,16 +359,39 @@ for ahead in origin-ahead local-ahead parent-behind; do
     done
 done
 
-# A missing, empty or extra argument is refused with the usage before anything
-# runs: lib is not checked out on latest and app commits nothing.
-for args in no-tag empty-tag extra; do
+# Given no tag, a release takes project/tag-next's, naming it.
+fixture
+upgraded
+git -C "$w/app/lib" tag 1.1 "$one"
+run
+expect_release bare
+expect bare stderr "$(grep -F -- releasing "$w/err")" \
+    "project/release-create-latest: releasing 1.2"
+
+# A HEAD committed as "Release 1.2", as a failed release leaves it, takes 1.2.
+fixture
+upgraded
+caller_commit 1.2
+run
+expect_release bare-release-commit
+
+# With nothing moved since, a HEAD tagged already is refused.
+fixture
+git -C "$w/app" tag 1.1
+run
+expect_refused bare-tagged "already tagged" \
+    "project/release-create-latest: HEAD is already tagged and nothing has moved since; name a tag to release it again: project/release-create-latest TAG" \
+    "$init"
+
+# An empty or extra argument is refused with the usage before anything runs: lib
+# is not checked out on latest and app commits nothing.
+for args in empty-tag extra; do
     fixture
     case $args in
-    no-tag) tag=() ;;
     empty-tag) tag=("") ;;
     extra) tag=(1.2 1.3) ;;
     esac
-    test_usage "$args" "project/release-create-latest TAG" \
+    test_usage "$args" "project/release-create-latest [TAG]" \
         env -C "$w/app" "$release" "${tag[@]}"
     # Where expect's message looks for the run's output.
     cp -- "$test_tmp/out" "$test_tmp/err" "$w/"

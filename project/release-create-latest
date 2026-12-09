@@ -7,16 +7,17 @@ prog=project/release-create-latest
 dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 
 usage() {
-    echo "Usage: $prog TAG" >&2
+    echo "Usage: $prog [TAG]" >&2
     exit 2
 }
 
 # Checked here as well as in project/tag-create, because tag-create runs only
-# after project/release-assert has checked the tree.
-if [ $# -ne 1 ] || [ -z "$1" ]; then
+# after project/release-assert has checked the tree. An empty TAG is refused
+# rather than taken for none.
+if [ $# -gt 1 ] || { [ $# -eq 1 ] && [ -z "$1" ]; }; then
     usage
 fi
-tag=$1
+tag=${1-}
 
 source "$dir/release-onto"
 
