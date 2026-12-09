@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+root=$(readlink -f "$(dirname "$0")/../..")
+# shellcheck source=testing/harness
+source "$root/testing/harness"
+# shellcheck source=test/helpers
+source "$root/test/helpers"
+
+script=$root/github/lfs-pointers
+
+# With no system or global config no LFS filter is defined, so git add stores a
+# routed file raw.
+test_git_config user.name=test user.email=test@example.com
+export HOME=$test_tmp
+
+test_usage none 'github/lfs-pointers BASE' "$script"
+
+# One history: route *.png to LFS, commit a.png raw, remove it, add notes.txt.
+git init -q "$test_tmp/r"
+cd "$test_tmp/r"
+echo '*.png filter=lfs diff=lfs merge=lfs -text' >.gitattributes
+git add .gitattributes
+git commit -qm attributes
+routed=$(git rev-parse HEAD)
+echo image >a.png
+git add a.png
+git commit -qm raw
+raw=$(git rev-parse HEAD)
+git rm -q a.png
+git commit -qm removed
+removed=$(git rev-parse HEAD)
+echo text >notes.txt
+git add notes.txt
+git commit -qm notes
+found="pointer: unexpectedGitObject: \"a.png\" (treeish $raw) should have been \
+a pointer but was not"
+
+# The raw file is before BASE, so it is not checked.
+test_check clean 0 'Git LFS fsck OK' '' "$script" "$removed"
+test_check removed 1 "$found" '' "$script" "$routed"
+test_check zero 1 "$found" '' "$script" 0000000000000000000000000000000000000000
+
+git clone -q --depth 1 "file://$test_tmp/r" "$test_tmp/shallow"
+test_check shallow 1 '' \
+    'github/lfs-pointers: the clone is shallow; check out with fetch-depth: 0' \
+    env -C "$test_tmp/shallow" "$script" "$removed"
+
+test_finish

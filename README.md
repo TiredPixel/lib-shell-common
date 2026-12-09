@@ -9,7 +9,7 @@ Bash 4.4 or newer. Every executable script here opens `set -Eeuo pipefail` follo
 The scripts also run these, which a repository needs wherever it runs them:
 
 - `docker/`: git, and the docker CLI with BuildKit and Compose v2; `docker/upgrade` also runs `curl`, `sha256sum` and `timeout`; for a `# TRACK LOCK` line it also runs `jq`, and a container of the image the lock resolves in, with network
-- `github/`: git; `gh` and `jq` for `github/review-gate`; `base64` and `tr` for `github/tags-fetch`
+- `github/`: git; `gh` and `jq` for `github/review-gate`; `base64` and `tr` for `github/tags-fetch`; git-lfs for `github/lfs-pointers`
 - `lint/`: mikefarah's `yq` and `diff` for `lint/yaml-keys`; `jq` and `diff` for `lint/json-keys`; `jq` for `lint/dockerfile-locks` where a `RUN` is in exec form; kubeconform for `lint/kubernetes`; python3 with markdown-it-py, mdit-py-plugins and PyYAML, Debian's `python3-markdown-it`, `python3-mdit-py-plugins` and `python3-yaml`, for `lint/markdown-links`
 - `kubernetes/`: python3
 - `project/`: git and `make`; the docker CLI with Compose v2 for `project/start` and `project/stop`, which `project/build` and `project/upgrade` also run, with a Compose whose `up` takes `--pull`, `--wait` and `--wait-timeout`, and whose `pull` takes `--ignore-buildable`, for `project/start`; `script` for `project/upgrade`; `timeout` for `project/tag-list-origin`, which `project/tag-create` runs
@@ -443,6 +443,25 @@ git ls-files -z '*.md' | lib/shell-common/lint/markdown-links
 ```sh
 VERSION=1.2.3 lib/shell-common/lint/version-assert --parts 3
 ```
+
+## Checking files stay in Git LFS
+
+`github/lfs-pointers BASE` fails where a commit in `BASE..HEAD` stores a raw file at a path its `.gitattributes` route to Git LFS, as `git lfs fsck --pointers` finds it, naming each such file and commit. It checks every commit, since a file committed raw and removed later stays in the history, and an all-zero `BASE`, which a push event gives for a new branch, checks the whole history. A workflow runs it after a checkout that takes submodules and sets `fetch-depth: 0`, passing a pull request's base commit or, on a push, the branch's commit before it:
+
+```yaml
+- name: Check out
+  uses: actions/checkout@SHA
+  with:
+    fetch-depth: 0
+    persist-credentials: false
+    submodules: recursive
+- name: Check files stay in Git LFS
+  run: lib/shell-common/github/lfs-pointers "$BASE"
+  env:
+    BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+```
+
+On a push, a run checks only the commits that push added, so commits whose run fails or is cancelled are not checked by the next push's run.
 
 ## Approving workflows
 
