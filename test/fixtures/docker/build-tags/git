@@ -2,6 +2,7 @@
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 case $* in
+*status*) printf %s "${FAKE_STATUS:-}" ;;
 "rev-parse --abbrev-ref HEAD") echo "$FAKE_BRANCH" ;;
 "describe --abbrev=0" | describe)
     if [ -z "$FAKE_RELEASE" ]; then

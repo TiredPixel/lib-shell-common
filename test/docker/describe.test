@@ -5,9 +5,9 @@
 # it, and gives its no-tag messages in German unless LC_ALL is C, as a
 # translated git does under LANGUAGE=de, which each case sets with LC_ALL unset.
 # LANGUAGE stands in for a German locale, which bash would warn of where it is
-# not installed. Each case prints what the sourcing shell then holds in describe
-# and describe_err, and must leave its TMPDIR empty. Sourcing must set none of
-# the shell's options.
+# not installed. Its git status prints nothing. Each case prints what the
+# sourcing shell then holds in describe and describe_err, and must leave its
+# TMPDIR empty. Sourcing must set none of the shell's options.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 

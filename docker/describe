@@ -1,16 +1,22 @@
 # shellcheck shell=bash
 #
 # Sourced by the docker/ scripts that stamp an image with GIT_DESCRIBE even
-# where no tag describes HEAD, and by project/version, to set describe to what
-# git describe prints, or git describe --exact-match where the caller sets
-# describe_exact_match=1 first. Sets no shell options, since it runs under its
-# caller's.
+# where no tag describes HEAD, by docker/build-tags and by project/version, to
+# set describe to what git describe prints, or git describe --exact-match where
+# the caller sets describe_exact_match=1 first. Sets no shell options, since it
+# runs under its caller's.
 #
 # Empty is the right stamp for a working copy with no tag to describe HEAD by,
 # so git's no-tag failures leave describe empty. Any other failure, such as no
 # repository, has its message passed on and exits 1, with or without errexit, so
 # a build never goes ahead with an accidental empty stamp. git runs under
 # LC_ALL=C, so its messages are the English ones matched here.
+#
+# A tree with changes ends describe in -dirty, or with --exact-match empties it.
+# git status, not git describe --dirty, finds them, since it sees untracked
+# files and overrides submodule.<name>.ignore, and foreach repeats it, since
+# that override stops at the first level. Without optional locks it never holds
+# the index lock against a commit.
 
 describe_args=()
 if [ "${describe_exact_match:-}" = 1 ]; then
@@ -37,4 +43,22 @@ else
 fi
 
 rm -f -- "$describe_err"
-unset describe_err describe_args
+
+if [ -n "$describe" ]; then
+    describe_status=(git --no-optional-locks status --porcelain
+        --untracked-files=normal --ignore-submodules=none)
+    describe_changes=$("${describe_status[@]}" &&
+        git --no-optional-locks submodule --quiet foreach --recursive \
+            "${describe_status[*]}") || exit 1
+    if [ -n "$describe_changes" ]; then
+        if [ ${#describe_args[@]} -gt 0 ]; then
+            echo "${prog:-${0##*/}}: the tree has changes, so no tag matches" \
+                "HEAD exactly" >&2
+            describe=""
+        else
+            describe+=-dirty
+        fi
+    fi
+fi
+
+unset describe_err describe_args describe_status describe_changes
