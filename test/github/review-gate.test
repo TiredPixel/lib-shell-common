@@ -83,8 +83,7 @@ comment() {
     amend comments '.data.repository.pullRequest.comments.nodes += [{
         id: "C\($n)", databaseId: $n, body: $body, createdAt: $at,
         author: {databaseId: $by},
-        lastEditedAt: (if $editors then $at else null end),
-        editor: $editors[-1]}]' \
+        lastEditedAt: (if $editors then $at else null end)}]' \
         --argjson n "$n" --argjson by "$1" --arg body "$2" --arg at "$3" \
         --argjson editors "${4:-null}"
     if [ -n "${4-}" ]; then
