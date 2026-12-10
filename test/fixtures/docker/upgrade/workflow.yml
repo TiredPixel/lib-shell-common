@@ -1,0 +1,11 @@
+# TRACK USES o/a@v1
+# TRACK USES o/b@main
+jobs:
+  x:
+    uses: o/b/.github/workflows/w.yml@old
+  y:
+    steps:
+      - uses: o/a@v0  # v0
+      - uses: O/A/sub@abc
+      - uses: o/ab@v0
+      - uses: ./local
