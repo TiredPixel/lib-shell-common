@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
 #
-# kubectl and helm are faked; kubectl names the context example. helm search
-# prints $test_tmp/search.yml, or fails where it is missing, and helm upgrade
-# writes upgrading on stderr, so the order of the lines there shows that the
-# chart is named first.
+# kubectl and helm are faked; kubectl names the context example.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -12,148 +9,24 @@ root=$(readlink -f "$(dirname "$0")/../..")
 source "$root/testing/harness"
 
 script=$root/helm/upgrade
-listed=$test_tmp/search.yml
 
 test_stub kubectl 'echo example'
-test_stub helm "
-case \$1 in
-search)
-    if [ ! -e $(printf %q "$listed") ]; then
-        echo 'Error: no repositories configured' >&2
-        exit 1
-    fi
-    cat -- $(printf %q "$listed")
-    ;;
-upgrade) echo upgrading >&2 ;;
-esac"
-
-# Fails case $1 unless helm upgrade ran since the log was last emptied, passing
-# --version $2 last, then empties the log.
-upgraded() {
-    local upgrade
-    upgrade=$(sed -n '/^upgrade /p' "$test_tmp/helm.calls")
-    if [[ $upgrade != *" --version $2" ]]; then
-        test_fail "$1" "not passed: $upgrade"
-    fi
-    : >"$test_tmp/helm.calls"
-}
-
-# Fails case $1 if helm upgrade ran since the log was last emptied.
-not_upgraded() {
-    if grep -q '^upgrade ' "$test_tmp/helm.calls"; then
-        test_fail "$1" 'helm upgrade ran'
-    fi
-}
+test_stub helm
 
 usage='helm/upgrade REPO URL CHART RELEASE NAMESPACE VERSION [HELM_ARG...]'
-args=(repo https://charts.example.com chart release ns 1.2.3)
+args=(repo https://charts.example.com chart release ns)
 
-test_usage none "$usage" "$script"
-test_usage five "$usage" "$script" "${args[@]:0:5}"
-for i in 0 1 2 3 4 5; do
-    empty=("${args[@]}")
-    empty[i]=
-    test_usage "empty-$i" "$usage" "$script" "${empty[@]}" --debug
-done
+test_usage few "$usage" "$script" "${args[@]}"
+test_usage empty "$usage" "$script" "${args[@]:0:4}" '' '^1'
 
-# Helm sorts by name, each chart's newest first, so another repository's chart
-# comes before this one and a chart whose name or description holds it after. A
-# long description wraps, and a literal block may hold an empty line.
-cat >"$listed" <<'YAML'
-- app_version: 9.0.0
-  description: The same chart in another repository
-  name: other-repo/chart
-  version: 1.9.0
-- app_version: 1.4.0
-  description: A chart whose description is long enough that Helm wraps it onto
-    a deeper-indented line
-  name: repo/chart
-  version: 1.4.0
-- app_version: 1.3.0
-  description: |-
-    A literal block
-
-    with an empty line
-  name: repo/chart
-  version: 1.3.0
-- app_version: ""
-  description: An extension of repo/chart
-  name: repo/chart-extra
-  version: 1.8.0
-YAML
-test_check resolve 0 '' 'helm/upgrade: context example
-helm/upgrade: chart repo/chart 1.4.0
-upgrading' \
-    "$script" "${args[@]:0:5}" '^1' --set a=b --debug
-# A HELM_ARG comes before --version, so it cannot set another version.
+test_check upgrade 0 '' 'helm/upgrade: context example' \
+    "$script" "${args[@]}" '^1' --set a=b
 upgrade='upgrade release repo/chart --install --namespace ns --create-namespace'
-upgrade+=' --wait --rollback-on-failure --set a=b --debug --version 1.4.0'
-test_calls resolve-calls helm \
+upgrade+=' --wait --rollback-on-failure --set a=b --version \^1'
+test_calls upgrade helm \
     'repo add repo https://charts.example.com' \
     'repo update repo' \
-    'search repo repo/chart --version \^1 --versions -o yaml' \
-    "$upgrade"
-
-# The version spelt as VERSION wins over one listed first that semver finds
-# equal to it.
-printf '%s\n' '- name: repo/chart' '  version: 1.2.3' \
-    '- name: repo/chart' '  version: v1.2.3' >"$listed"
-test_check exact 0 '' 'helm/upgrade: context example
-helm/upgrade: chart repo/chart v1.2.3
-upgrading' \
-    "$script" "${args[@]:0:5}" v1.2.3
-upgraded exact v1.2.3
-
-# Helm quotes a version that would otherwise read as a number.
-printf '%s\n' "- name: 'repo/chart'" '  version: "1.10"' >"$listed"
-test_check quoted 0 '' 'helm/upgrade: context example
-helm/upgrade: chart repo/chart 1.10
-upgrading' \
-    "$script" "${args[@]}"
-upgraded quoted 1.10
-
-unmatched='helm/upgrade: no version of repo/chart matches 1.2.3'
-for case in none others; do
-    case $case in
-    none) echo '[]' ;;
-    others) printf '%s\n' '- name: other-repo/chart' '  version: 1.2.3' \
-        '- name: repo/chart-extra' '  version: 1.2.3' ;;
-    esac >"$listed"
-    : >"$test_tmp/helm.calls"
-    test_check "$case" 1 '' 'helm/upgrade: context example'$'\n'"$unmatched" \
-        "$script" "${args[@]}"
-    not_upgraded "$case"
-done
-
-unread='helm/upgrade: cannot read the versions of repo/chart for 1.2.3'
-for case in blank flow top unnamed twice escaped spaced spaced-double \
-    spaced-single comment; do
-    case $case in
-    blank) echo ;;
-    flow) echo '[{name: repo/chart, version: 1.2.3}]' ;;
-    top) printf '%s\n' '  name: repo/chart' '  version: 1.2.3' ;;
-    unnamed) printf '%s\n' '- name: repo/chart' '  version: 1.2.3' \
-        '- version: 1.2.4' ;;
-    twice) printf '%s\n' '- name: repo/chart' '  version: 1.2.3' \
-        '  version: 1.2.4' ;;
-    escaped) printf '%s\n' '- name: repo/chart' '  version: "1.2.\x33"' ;;
-    spaced) printf '%s\n' '- name: repo/chart' '  version: 1.2.3 # x' ;;
-    spaced-double) printf '%s\n' '- name: repo/chart' '  version: " 1.2.3"' ;;
-    spaced-single) printf '%s\n' "- name: 'repo/chart '" '  version: 1.2.3' ;;
-    comment) printf '%s\n' '- name: repo/chart' '  version: 1.2.3' '# x' ;;
-    esac >"$listed"
-    : >"$test_tmp/helm.calls"
-    test_check "$case" 1 '' 'helm/upgrade: context example'$'\n'"$unread" \
-        "$script" "${args[@]}"
-    not_upgraded "$case"
-done
-
-rm -- "$listed"
-: >"$test_tmp/helm.calls"
-test_check failed 1 '' 'helm/upgrade: context example
-Error: no repositories configured
-helm/upgrade: cannot search repo/chart for 1.2.3' \
-    "$script" "${args[@]}"
-not_upgraded failed
+    "$upgrade" \
+    'list --namespace ns --filter \^release\$'
 
 test_finish

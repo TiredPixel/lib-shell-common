@@ -1,54 +1,14 @@
 #!/usr/bin/env bash
-#
-# Moves each provider of the configuration here to the newest version its
-# constraints admit, with no backend, so no credentials are needed, and locks
-# it for each PLATFORM, so the lock serves every platform named rather than
-# only the running one. Prints PROVIDER OLD -> NEW on stdout for each provider
-# that moved, OLD none where the lock lacked it and NEW none where it now does;
-# Terraform's own output goes to stderr.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
-prog=terraform/upgrade
-
-usage() {
-    echo "Usage: $prog PLATFORM..." >&2
+if [ $# -eq 0 ]; then
+    echo "Usage: terraform/upgrade PLATFORM..." >&2
     exit 2
-}
-
-[ $# -ge 1 ] || usage
+fi
 export CHECKPOINT_DISABLE=1
 
-# Sets versions[PROVIDER] for each provider block in .terraform.lock.hcl, as
-# Terraform writes it: provider "ADDRESS" { then a version = "VERSION" line.
-read_lock() {
-    local line provider='' block='^provider "([^"]+)" \{'
-    local version='^[[:space:]]+version[[:space:]]+= "([^"]+)"'
-    versions=()
-    [ -e .terraform.lock.hcl ] || return 0
-    while IFS= read -r line; do
-        if [[ $line =~ $block ]]; then
-            provider=${BASH_REMATCH[1]}
-        elif [ -n "$provider" ] && [[ $line =~ $version ]]; then
-            versions[$provider]=${BASH_REMATCH[1]}
-            provider=
-        fi
-    done <.terraform.lock.hcl
-}
-
-declare -A versions old
-read_lock
-for provider in "${!versions[@]}"; do
-    old[$provider]=${versions[$provider]}
-done
-terraform init -upgrade -backend=false -input=false >&2
-terraform providers lock "${@/#/-platform=}" >&2
-read_lock
-
-for provider in "${!old[@]}" "${!versions[@]}"; do
-    printf '%s\n' "$provider"
-done | LC_ALL=C sort -u | while IFS= read -r provider; do
-    was=${old[$provider]:-none}
-    now=${versions[$provider]:-none}
-    [ "$was" = "$now" ] || echo "$provider $was -> $now"
-done
+# No backend, so no credentials are needed; each PLATFORM locked, so the lock
+# serves every platform named rather than only the running one.
+terraform init -upgrade -backend=false -input=false
+terraform providers lock "${@/#/-platform=}"

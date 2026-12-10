@@ -22,89 +22,10 @@ echo "$prog: context $context" >&2
 
 helm repo add "$repo" "$url"
 helm repo update "$repo"
-
-# VERSION may be a semver constraint, such as '*' or '^1'. helm search reads
-# only the cached repository indexes, REPO's just refreshed by helm repo update,
-# and downloads nothing, so it needs none of the download options, such as
-# --ca-file or credentials, that HELM_ARG may carry; the archive is downloaded
-# only by helm upgrade. With --versions, it lists every version VERSION allows,
-# under the constraint rules helm upgrade applies, each chart's newest first.
-# Its term matches as a substring, of descriptions too, across every repository,
-# so only entries named exactly REPO/CHART are kept; of those, the one spelt
-# exactly as VERSION is taken where there is one, else the newest, as helm
-# upgrade picks from the same index. Naming it before passing it on shows what a
-# run installed, so the same version can go to another cluster.
-if ! listed=$(helm search repo "$repo/$chart" --version "$version" --versions \
-    -o yaml); then
-    echo "$prog: cannot search $repo/$chart for $version" >&2
-    exit 1
-fi
-
-unread() {
-    echo "$prog: cannot read the versions of $repo/$chart for $version" >&2
-    exit 1
-}
-
-# The list comes as YAML, [] where it is empty. The keys of an entry start with
-# a dash and a space or with two spaces, a long description wraps onto
-# deeper-indented lines, which a literal block may also leave empty, and a value
-# may be quoted, as a version such as 1.10 is that would otherwise read as a
-# number. A name or version in any other form, such as one with escapes or
-# whitespace, which neither holds, is refused rather than misread.
-key_re='^(- |  )([a-z_]+):( (.*))?$'
-value_re='^"([^"\\[:space:]]+)"$|^'\''([^'\''[:space:]]+)'\''$'
-value_re+='|^([^]["'\''[:space:]|>&*!%@`{},#][^[:space:]]*)$'
-names=() versions=()
-entries=0
-if [ "$listed" != '[]' ]; then
-    while IFS= read -r line; do
-        if [[ $line =~ $key_re ]]; then
-            key=${BASH_REMATCH[2]} value=${BASH_REMATCH[4]}
-            if [[ $line == -* ]]; then
-                entries=$((entries + 1))
-            fi
-            if [ "$entries" -eq 0 ]; then
-                unread
-            fi
-            case $key in
-            name) seen=${names[entries]+set} ;;
-            version) seen=${versions[entries]+set} ;;
-            *) continue ;;
-            esac
-            if [ -n "$seen" ] || ! [[ $value =~ $value_re ]]; then
-                unread
-            fi
-            value=${BASH_REMATCH[1]}${BASH_REMATCH[2]}${BASH_REMATCH[3]}
-            if [ "$key" = name ]; then
-                names[entries]=$value
-            else
-                versions[entries]=$value
-            fi
-        elif [ "$entries" -eq 0 ] || ! [[ -z $line || $line == '   '* ]]; then
-            unread
-        fi
-    done <<<"$listed"
-fi
-first=
-exact=
-for ((i = 1; i <= entries; i++)); do
-    if [ -z "${names[i]+set}" ] || [ -z "${versions[i]+set}" ]; then
-        unread
-    fi
-    if [ "${names[i]}" = "$repo/$chart" ]; then
-        first=${first:-${versions[i]}}
-        if [ "${versions[i]}" = "$version" ]; then
-            exact=$version
-        fi
-    fi
-done
-resolved=${exact:-$first}
-if [ -z "$resolved" ]; then
-    echo "$prog: no version of $repo/$chart matches $version" >&2
-    exit 1
-fi
-echo "$prog: chart $repo/$chart $resolved" >&2
-
+# VERSION may be a constraint, such as '^1', which helm resolves from the index,
+# so the list shows the version installed. HELM_ARGs come before --version so
+# that none can override it. The context line and the list report the
+# kubeconfig's current context alone, since HELM_ARGs reach only helm upgrade.
 helm upgrade "$release" "$repo/$chart" \
     --install \
     --namespace "$namespace" \
@@ -112,4 +33,5 @@ helm upgrade "$release" "$repo/$chart" \
     --wait \
     --rollback-on-failure \
     "$@" \
-    --version "$resolved"
+    --version "$version"
+helm list --namespace "$namespace" --filter "^$release\$"

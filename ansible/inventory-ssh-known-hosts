@@ -9,89 +9,32 @@ shopt -s inherit_errexit failglob
 
 prog=ansible/inventory-ssh-known-hosts
 
-usage() {
+if ! [[ $# -eq 3 && $3 == --list || $# -eq 4 && $3 == --host ]]; then
     echo "Usage: $prog KNOWN_HOSTS DOMAIN --list | --host HOST" >&2
     exit 2
-}
-
-[ $# -ge 3 ] || usage
-f=$1
-domain=$2
-shift 2
-if [ -z "$f" ] || [ -z "$domain" ]; then
-    usage
 fi
 
-# Sets inventory to {hosts, hostvars, conflicts}: each host once, in the order
-# of its first line; ansible_port for a host on a port other than 22; and each
-# host found on more than one port, which fails the run.
-#
-# Each line's first name, after any leading blanks, runs up to its first
-# whitespace or comma, as sshd(8) describes known_hosts. A line whose first
-# non-blank is # is a comment; one opening with a marker (@cert-authority,
-# @revoked) holds a CA or a revoked key, and one with a hashed name (|) hides
-# the host, so neither names a host to list. A name in brackets followed by a
-# port is the host on that port, and a bare name is the host on port 22. A
-# wildcard (* or ?) or negated (!) name is a pattern, not a host. The domain is
-# compared as a string, so nothing in it is a pattern.
-read_inventory() {
-    local conflicts
-    inventory=$(jq -cRn --arg domain "$domain" '
-        [inputs | sub("^\\s+"; "")
-            | select(test("^[#@|]") | not)
-            | capture("^(?<name>[^\\s,]*)").name
-            | capture("^\\[(?<host>[^\\]]*)\\]:(?<port>[0-9]+)$")
-                // {host: ., port: "22"}
-            | select(.host | endswith("." + $domain))
-            | select(.host | test("[*?]|^!") | not)]
-        | reduce .[] as $e ({}; .[$e.host] += [$e.port | tonumber])
-        | map_values(unique)
-        | {
-            hosts: keys_unsorted,
-            hostvars: with_entries(select(.value != [22])
-                | .value = {ansible_port: .value[0]}),
-            conflicts: [to_entries[] | select(.value | length > 1) | .key]
-        }
-    ' "$f")
-
-    conflicts=$(jq -r --arg prog "$prog" --arg f "$f" '
-        .conflicts[] | "\($prog): \(.) has more than one port in \($f)"
-    ' <<<"$inventory")
-    if [ -n "$conflicts" ]; then
-        echo "$conflicts" >&2
-        exit 1
-    fi
-}
-
-cmd_host() {
-    read_inventory
-    jq --arg host "$1" '.hostvars[$host] // {}' <<<"$inventory"
-}
-
-cmd_list() {
-    read_inventory
-
-    if [ "$(jq '.hosts | length' <<<"$inventory")" -eq 0 ]; then
-        echo "$prog: no host in $f ends in .$domain" >&2
-        exit 1
-    fi
-
-    jq '{
-        ungrouped: {hosts: .hosts},
-        _meta: {hostvars: .hostvars}
-    }' <<<"$inventory"
-}
-
-case "$1" in
---host)
-    [ $# -eq 2 ] || usage
-    cmd_host "$2"
-    ;;
---list)
-    [ $# -eq 1 ] || usage
-    cmd_list
-    ;;
-*)
-    usage
-    ;;
-esac
+# A line's host is its first name, as [host]:port or on port 22. Comments,
+# markers (@), hashed names (|) and patterns (*, ? or !) name none.
+jq -Rn --arg prog "$prog" --arg f "$1" --arg domain "$2" --arg mode "$3" \
+    --arg host "${4-}" '
+    [inputs | sub("^\\s+"; "")
+        | select(test("^[#@|]") | not)
+        | capture("^(?<name>[^\\s,]*)").name
+        | capture("^\\[(?<host>[^\\]]*)\\]:(?<port>[0-9]+)$")
+            // {host: ., port: "22"}
+        | select(.host | endswith("." + $domain))
+        | select(.host | test("[*?]|^!") | not)]
+    | reduce .[] as $e ({}; .[$e.host] += [$e.port | tonumber])
+    | map_values(unique)
+    | [to_entries[] | select(.value | length > 1)
+        | "\($prog): \(.key) has more than one port in \($f)\n"] as $conflicts
+    | if $conflicts != [] then $conflicts | add | halt_error(1) else . end
+    | keys_unsorted as $hosts
+    | with_entries(select(.value != [22]) | .value = {ansible_port: .value[0]})
+    | if $mode == "--host" then .[$host] // {}
+    elif $hosts == [] then
+        "\($prog): no host in \($f) ends in .\($domain)\n" | halt_error(1)
+    else {ungrouped: {hosts: $hosts}, _meta: {hostvars: .}}
+    end
+' "$1"

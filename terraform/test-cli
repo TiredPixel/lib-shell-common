@@ -2,32 +2,18 @@
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
-prog=terraform/test-cli
-
-usage() {
-    echo "Usage: $prog" >&2
+if [ $# -ne 0 ]; then
+    echo "Usage: terraform/test-cli" >&2
     exit 2
-}
-
-[ $# -eq 0 ] || usage
-
+fi
 export CHECKPOINT_DISABLE=1
 
-f_plan=.terraform.plan
-
-# This script saves no plan, so one found here came from an earlier run and is
-# removed before terraform/deploy-cli can apply it.
-if [ -e $f_plan ]; then
-    echo "$prog: $f_plan: removing an earlier plan" >&2
-    rm -- $f_plan
-fi
-
-# -diff, so a failure shows what would change rather than only naming the file.
+# This script saves no plan, so one here is an earlier run's, removed before
+# terraform/deploy-cli can apply it.
+rm -f .terraform.plan
 terraform fmt -recursive -check -diff
-
-# No backend, so the checks read no state and need no credentials for it. The
-# lock file read-only, so a check never writes it: init fails where it would
-# change .terraform.lock.hcl, and only terraform/upgrade moves a provider.
+# No backend, so no state or credentials are needed. The lock read-only, so only
+# terraform/upgrade moves a provider.
 terraform init -backend=false -input=false -lockfile=readonly
 terraform validate
 terraform test
