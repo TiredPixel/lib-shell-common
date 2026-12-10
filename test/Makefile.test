@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+#
+# Runs the upgrade targets of a copy of the Makefile in a scratch repository, r,
+# with fakes of docker and of the scripts it runs.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+root=$(readlink -f "$(dirname "$0")/..")
+# shellcheck source=testing/harness
+source "$root/testing/harness"
+# shellcheck source=test/helpers
+source "$root/test/helpers"
+
+# shellcheck disable=SC2119 # No key beyond its defaults.
+test_git_sandbox
+test_stub docker
+
+r=$test_tmp/r
+mkdir -p "$r/docker" "$r/github" "$r/.github/workflows" "$r/Dockerfile.lock/x"
+cp "$root/Makefile" "$r"
+echo /tmp/ >"$r/.gitignore"
+echo 'on: push' >"$r/.github/workflows/build.yml"
+echo x >"$r/Dockerfile.lock/x/requirements.txt"
+for fake in docker/build-compose docker/upgrade github/workflows-pending; do
+    printf '#!/bin/sh\n' >"$r/$fake"
+    chmod +x "$r/$fake"
+done
+git init -q "$r"
+git -C "$r" add -A
+git -C "$r" commit -q -m init
+
+# Runs make TARGET in r, keeping its status in rc and its stdout in out.
+run() {
+    rc=0
+    out=$(make -s -C "$r" "$1" 2>"$test_tmp/err") || rc=$?
+}
+
+# Fails case $1 where make failed.
+ok() {
+    [ "$rc" -eq 0 ] || test_fail "$1" "exit $rc: $(<"$test_tmp/err")"
+}
+
+# upgrade-pre refuses a pending proposal before marking an upgrade begun.
+printf '#!/bin/sh\nexit 1\n' >"$r/github/workflows-pending"
+git -C "$r" commit -q -a -m pending
+run upgrade-pre
+[ "$rc" -ne 0 ] || test_fail pending "upgrade-pre passed"
+[ ! -e "$r/tmp/upgrading" ] || test_fail pending "the mark is left"
+git -C "$r" reset -q --hard HEAD~
+
+# Without upgrade-pre, upgrade-post commits nothing, and upgrade-discard reverts
+# a tracked edit but keeps an untracked proposal.
+head=$(git -C "$r" rev-parse HEAD)
+echo '# edit' >>"$r/.github/workflows/build.yml"
+run upgrade-post
+[ "$rc" -ne 0 ] || test_fail unbegun "upgrade-post passed"
+mkdir "$r/.github/workflows.new"
+echo 'on: push' >"$r/.github/workflows.new/review.yml"
+run upgrade-discard
+ok unbegun
+[ "$(git -C "$r" status --porcelain)" = '?? .github/workflows.new/' ] ||
+    test_fail unbegun "status is $(git -C "$r" status --porcelain)"
+[ "$(git -C "$r" rev-parse HEAD)" = "$head" ] || test_fail unbegun "HEAD moved"
+rm -r "$r/.github/workflows.new"
+
+# upgrade-post refuses, listing it, an untracked file docker/upgrade does not
+# write, then commits once it is gone.
+run upgrade-pre
+ok strays
+mkdir -p "$r/Dockerfile.lock/y" "$r/.github/workflows.new"
+echo y >"$r/Dockerfile.lock/y/requirements.txt"
+echo y >"$r/Dockerfile.lock/y/notes.txt"
+echo 'on: push' >"$r/.github/workflows.new/build.yml"
+echo secret >"$r/.github/workflows.new/.netrc"
+run upgrade-post
+want=$'.github/workflows.new/.netrc\nDockerfile.lock/y/notes.txt'
+test_expect strays stdout "$out" "$want" cat "$test_tmp/err"
+[ "$(git -C "$r" rev-parse HEAD)" = "$head" ] || test_fail strays "HEAD moved"
+rm "$r/Dockerfile.lock/y/notes.txt" "$r/.github/workflows.new/.netrc"
+run upgrade-post
+ok strays
+[ "$(git -C "$r" log -1 --format=%s)" = 'Upgrade pins' ] ||
+    test_fail strays "no commit"
+[ -z "$(git -C "$r" status --porcelain)" ] ||
+    test_fail strays "status is $(git -C "$r" status --porcelain)"
+[ ! -e "$r/tmp/upgrading" ] || test_fail strays "the mark is left"
+
+# In an upgrade, upgrade-discard also removes what the upgrade wrote.
+run upgrade-pre
+ok discard
+mkdir "$r/Dockerfile.lock/z"
+echo z >"$r/Dockerfile.lock/z/requirements.txt"
+echo '# edit' >>"$r/.github/workflows/build.yml"
+run upgrade-discard
+ok discard
+[ -z "$(git -C "$r" status --porcelain)" ] ||
+    test_fail discard "status is $(git -C "$r" status --porcelain)"
+[ ! -e "$r/tmp/upgrading" ] || test_fail discard "the mark is left"
+
+test_finish
