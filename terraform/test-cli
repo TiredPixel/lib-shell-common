@@ -14,8 +14,8 @@ source "$dir/module-sources"
 # terraform/deploy-cli can apply it.
 rm -f .terraform.plan
 terraform fmt -recursive -check -diff
-# No backend, so no state or credentials are needed. The lock read-only, so only
-# terraform/upgrade moves a provider.
+# No backend, so no state is read. The lock read-only, so only terraform/upgrade
+# moves a provider.
 module_init -backend=false -input=false -lockfile=readonly
 terraform validate
 terraform test
