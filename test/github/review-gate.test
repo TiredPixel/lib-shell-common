@@ -14,17 +14,24 @@ source "$root/testing/harness"
 gate=$root/github/review-gate
 fixtures=$root/test/fixtures/github/review-gate
 api=$test_tmp/api
-mkdir -- "$api"
 head=abcdef0123456789abcdef0123456789abcdef01
 old=fedcba9876543210fedcba9876543210fedcba98
 codex=199175422
+bot="{\"login\": \"chatgpt-codex-connector\", \"databaseId\": $codex}"
 
 # shellcheck disable=SC2016 # the fake's own $variables, not the test's
 test_stub --stdin gh "api=$(printf %q "$api")"'
 case $* in
 "api repos/o/p/pulls/7") cat -- "$api/pull" ;;
 "api --paginate repos/o/p/rules/branches/main") cat -- "$api/rules" ;;
-"api --paginate repos/o/p/pulls?state=open&per_page=100") cat -- "$api/open" ;;
+"api --paginate repos/o/p/pulls?state=open&per_page=100")
+    cat -- "$api/open"
+    # A pull request opened while the gate runs shows from the next listing.
+    if [ -e "$api/opened" ]; then
+        mv -- "$api/opened" "$api/open"
+    fi
+    ;;
+"api graphql --paginate -f id="*) cat -- "$api/edits-${5#id=}" ;;
 "api graphql --paginate -f owner=o -f name=p -F number=7 -f query="*COMMENT_DELETED_EVENT*)
     cat -- "$api/deleted"
     ;;
@@ -47,8 +54,10 @@ amend() {
 }
 
 reset() {
-    jq -cn --arg head "$head" '{head: {sha: $head}, base: {ref: "main"}}' \
-        >"$api/pull"
+    rm -rf -- "$api"
+    mkdir -- "$api"
+    jq -cn --arg head "$head" \
+        '{state: "open", head: {sha: $head}, base: {ref: "main"}}' >"$api/pull"
     jq -cn '[{type: "required_status_checks", parameters: {
         required_status_checks: [{context: "review"},
             {context: "review/codex/security"},
@@ -64,16 +73,26 @@ reset() {
 }
 reset
 
-# Appends a comment with body $2 by the Bot of id $1, posted at $3, last edited
-# by the actor $4 where given.
+# Appends a comment with body $2 by the Bot of id $1, posted at $3 and, where
+# given, edited, its versions' editors the actors in the JSON array $4.
 comment() {
+    local n
+    n=$(jq '.data.repository.pullRequest.comments.nodes | length + 1' \
+        "$api/comments")
     # shellcheck disable=SC2016 # jq's own $variables, not the shell's
     amend comments '.data.repository.pullRequest.comments.nodes += [{
-        databaseId: (.data.repository.pullRequest.comments.nodes | length + 1),
-        body: $body, createdAt: $at, author: {databaseId: $by},
-        lastEditedAt: (if $editor then $at else null end), editor: $editor}]' \
-        --argjson by "$1" --arg body "$2" --arg at "$3" \
-        --argjson editor "${4:-null}"
+        id: "C\($n)", databaseId: $n, body: $body, createdAt: $at,
+        author: {databaseId: $by},
+        lastEditedAt: (if $editors then $at else null end),
+        editor: $editors[-1]}]' \
+        --argjson n "$n" --argjson by "$1" --arg body "$2" --arg at "$3" \
+        --argjson editors "${4:-null}"
+    if [ -n "${4-}" ]; then
+        # shellcheck disable=SC2016 # jq's own $variables, not the shell's
+        jq -cn --argjson n "$n" --argjson editors "$4" '{data: {node: {
+            databaseId: $n, userContentEdits: {nodes: [$editors[]
+                | {deletedAt: null, editor: .}]}}}}' >"$api/edits-C$n"
+    fi
 }
 
 # Codex's summary giving the code and security reviews, each as COMMIT STATUS
@@ -138,8 +157,7 @@ expect "only Codex's comments count" 0 \
     "code in_progress waiting for Codex" \
     "security in_progress waiting for Codex"
 
-comment "$codex" "$clean" 2000-01-02T00:00:00Z \
-    "{\"login\": \"codex\", \"databaseId\": $codex}"
+comment "$codex" "$clean" 2000-01-02T00:00:00Z "[$bot, $bot]"
 # shellcheck disable=SC2016 # jq's own $variables, not the shell's
 amend reviews '. += [{user: {id: 5}, commit_id: $head,
     submitted_at: "2000-01-03T00:00:00Z"}]' --arg head "$head"
@@ -159,8 +177,15 @@ expect "a review with findings or failed fails" 0 \
     "code failure Codex review failed" \
     "security failure Codex review failed"
 
-comment "$codex" "$clean" 2000-01-02T00:00:00Z '{"login": "mallory"}'
-expect "a comment someone else edited fails" 0 \
+comment "$codex" "$clean" 2000-01-02T00:00:00Z \
+    "[$bot, {\"login\": \"mallory\"}, $bot]"
+expect "a comment someone else ever edited fails" 0 \
+    "code failure edited by someone else" \
+    "security failure edited by someone else"
+
+comment "$codex" "$clean" 2000-01-02T00:00:00Z "[$bot, $bot]"
+amend edits-C1 '.data.node.userContentEdits.nodes[0].deletedAt = "2000-01-03"'
+expect "a comment with a deleted version fails" 0 \
     "code failure edited by someone else" \
     "security failure edited by someone else"
 
@@ -171,7 +196,7 @@ expect "a deleted comment by someone else passes" 0 \
     "security success Codex review clean"
 
 comment "$codex" "$clean" 2000-01-02T00:00:00Z
-deleted "{\"login\": \"chatgpt-codex-connector\", \"databaseId\": $codex}"
+deleted "$bot"
 expect "a deleted comment by Codex fails" 0 \
     "code failure comment deleted" \
     "security failure comment deleted"
@@ -191,6 +216,14 @@ expect "a change of base fails" 0 \
 comment "$codex" "$clean" 2000-01-02T00:00:00Z
 amend open '. += [{number: 8, head: .[0].head}]'
 expect "another open pull request on the head waits" 0 \
+    "code in_progress shared head" \
+    "security in_progress shared head"
+
+comment "$codex" "$clean" 2000-01-02T00:00:00Z
+jq -c '. += [{number: 8, head: .[0].head}]' "$api/open" >"$api/opened"
+expect "one opened on the head while the gate runs waits after a pass" 0 \
+    "code success Codex review clean" \
+    "security success Codex review clean" \
     "code in_progress shared head" \
     "security in_progress shared head"
 
@@ -221,8 +254,8 @@ expect "a second summary fails" 0 \
 
 review "### 💡 Codex Review" 2000-01-03T00:00:00Z
 comment "$codex" "$clean" 2000-01-04T00:00:00Z
-expect "a code review counts against code alone, till a later summary" 0 \
-    "code success Codex review clean" \
+expect "a code review counts against code alone, summary or not" 0 \
+    "code failure findings" \
     "security success Codex review clean"
 
 review "### 🛡️ Codex Security Review · _Automatically triggered_" \
@@ -272,8 +305,12 @@ expect "only the checks the base requires are posted" 0 \
 echo '[]' >"$api/rules"
 expect "a base requiring none posts nothing" 0
 
-rm -- "$api/reviews"
-expect "a failure once the head is read fails both" 1 \
+amend pull '.state = "closed"'
+comment "$codex" "$clean" 2000-01-02T00:00:00Z
+expect "a pull request not open posts nothing" 0
+
+echo '[1]' >"$api/rules"
+expect "a failure once the head is read fails both" 5 \
     "code failure review gate failed" \
     "security failure review gate failed"
 
