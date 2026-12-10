@@ -10,7 +10,9 @@
 # latest of a name being the one GitHub counts.
 #
 # Only comments and reviews by Codex's GitHub App, chatgpt-codex-connector, of
-# user id 199175422, are read. Each check, in this order:
+# user id 199175422, are read. A clean receipt opens with the receipt marker and
+# has a line opening with the kind's clean text and one naming the head's first
+# 10 hex digits as the reviewed commit. Each check, in this order:
 #
 # - fails where any Codex comment was ever deleted, since that can bring back an
 #   older clean summary, or was last edited by someone else, since an edit can
@@ -20,6 +22,8 @@
 #   the base of its time: a retargeted pull request needs a new one;
 # - waits while another open pull request has the same head, since check runs
 #   belong to a commit, not a pull request;
+# - fails where more than one summary comment opens with its marker, since Codex
+#   keeps one and edits it, so another is forged or of an unknown form;
 # - fails where Codex submitted a review, as it does only with findings, on the
 #   head, headed ### and an emoji, then Codex Review for code or Codex Security
 #   Review for security, or neither for both, unless a clean receipt of the
@@ -163,8 +167,9 @@ runs=$(jq -cn --arg head "$head" --argjson n "$number" --argjson codex 199175422
     | [$open[][] | select(.head.sha == $head and .number != $n)
        | "#\(.number)"] as $shared
     | ($own | map(select(.body
-        | startswith("<!-- codex-pull-request-review-summary -->"))) | last)
-        as $latest
+        | startswith("<!-- codex-pull-request-review-summary -->"))))
+        as $summaries
+    | ($summaries | last) as $latest
     | ($latest.body // "" | split("\n")) as $lines
     | ([try ($lines[1]
         | capture("^<!-- codex-review-state:v1 (?<j>.*) -->$").j | fromjson
@@ -183,12 +188,14 @@ runs=$(jq -cn --arg head "$head" --argjson n "$number" --argjson codex 199175422
         | capture("^\\| \\S+ \\*\\*\($label) Review\\*\\* \\| .* \\| `\($head[0:7])` \\| (?<t>[^|]*) \\|$").t]
         | . == ["PR opened"] or . == ["New commits"]) as $automatic
     | (if $kind == "code"
-       then "\nCodex Review: Didn\u0027t find any major issues."
-       else "\nSecurity review completed. No security issues were found in this pull request."
+       then "Codex Review: Didn\u0027t find any major issues."
+       else "Security review completed. No security issues were found in this pull request."
        end) as $clean
-    | ($own | map(select(.body | contains($clean)
-        and contains("**Reviewed commit:** `\($short)`")) | .createdAt)
-        | max) as $cleared
+    | ($own | map(select(.body
+        | startswith("<!-- codex-review-receipt:v1 -->\n")
+        and (split("\n") | any(startswith($clean))
+            and any(. == "**Reviewed commit:** `\($short)`")))
+        | .createdAt) | max) as $cleared
     | ([$state["\($kind)_review"] | objects] | first) as $e
     | (if $erased then
         ["failure", "comment deleted", "A comment by Codex on this pull request was deleted, so an older result could stand for a newer one. Open a new pull request."]
@@ -198,6 +205,8 @@ runs=$(jq -cn --arg head "$head" --argjson n "$number" --argjson codex 199175422
         ["failure", "base changed", "The base of this pull request has changed, so a review of it may not cover its diff against the current base. Open a new pull request."]
       elif $shared != [] then
         [null, "shared head", "Open pull requests \($shared | join(", ")) share the head \($short), and so its checks. Close all but one, then comment on it to run this check again."]
+      elif ($summaries | length) > 1 then
+        ["failure", "several summaries", "Codex posted more than one review summary on this pull request, so the gate cannot tell which is its own. Open a new pull request."]
       elif $found != null and $found >= $cleared and ($kind == "security"
         or $found >= ($latest.lastEditedAt // $latest.createdAt))
       then

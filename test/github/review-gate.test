@@ -203,6 +203,22 @@ expect "a review on the head fails until a later clean receipt for it" 0 \
     "code success Codex review clean" \
     "security failure findings"
 
+comment "$codex" "$clean" 2000-01-02T00:00:00Z
+review "### 🛡️ Codex Security Review" 2000-01-03T00:00:00Z
+comment "$codex" "$(printf '%s\n\n' 'As asked:' \
+    'Security review completed. No security issues were found in this pull request.' \
+    "**Reviewed commit:** \`${head:0:10}\`")" 2000-01-04T00:00:00Z
+expect "a receipt not opening with its marker counts for nothing" 0 \
+    "code success Codex review clean" \
+    "security failure findings"
+
+comment "$codex" "$(summary "$head" completed true true "$head" completed true \
+    true)" 2000-01-02T00:00:00Z
+comment "$codex" "$clean" 2000-01-03T00:00:00Z
+expect "a second summary fails" 0 \
+    "code failure several summaries" \
+    "security failure several summaries"
+
 review "### 💡 Codex Review" 2000-01-03T00:00:00Z
 comment "$codex" "$clean" 2000-01-04T00:00:00Z
 expect "a code review counts against code alone, till a later summary" 0 \
