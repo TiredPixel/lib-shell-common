@@ -29,9 +29,10 @@ toplevel=$(git rev-parse --show-toplevel)
 cd "$toplevel"
 
 # Refuses work other than submodule pointers, printing it; a merge, cherry-pick,
-# revert or am in progress, which the release commit would complete; and a tag
-# not on the commit to release, HEAD unless a pointer moved, as another
-# release's. Fetch refuses a tag on origin that differs from the one here.
+# revert, rebase or am in progress, which the release would complete or cut
+# short; and a tag not on the commit to release, HEAD unless a pointer moved, as
+# another release's. Fetch refuses a tag on origin that differs from the one
+# here.
 # shellcheck disable=SC2016 # Expanded by the sh each runs.
 "$dir/each" sh -ec 's=$(git status --porcelain -unormal --ignore-submodules=all)
     [ -z "$s" ] || {
@@ -40,7 +41,7 @@ cd "$toplevel"
         exit 1
     } >&2
     g=$(git rev-parse --git-dir)
-    for f in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-apply; do
+    for f in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply; do
         [ ! -e "$g/$f" ] ||
             { echo "$0: $PWD: $f: an operation is in progress" >&2; exit 1; }
     done

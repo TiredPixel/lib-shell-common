@@ -128,6 +128,12 @@ git -C "$w/app" rev-parse HEAD >"$w/app/.git/REVERT_HEAD"
 run latest 1.2
 expect_refused revert 'REVERT_HEAD: an operation is in progress'
 
+# An interactive rebase paused at an edit step leaves a clean tree.
+fixture
+mkdir "$w/app/.git/rebase-merge"
+run latest 1.2
+expect_refused rebase 'rebase-merge: an operation is in progress'
+
 fixture
 upcommit dep two
 git -C "$w/app/dep" fetch -q

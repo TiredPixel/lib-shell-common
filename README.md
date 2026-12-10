@@ -716,7 +716,7 @@ release:
 	lib/shell-common/project/release latest $(TAG)
 ```
 
-Before anything moves, a release refuses a tree carrying anything but the pointers of the projects `.projects` lists, printing it, such as a submodule's own work, nested submodules' included, whatever `submodule.<name>.ignore` says; and, in any of them, a merge, cherry-pick, revert or `git am` in progress, a `TAG`, there or on its origin, that is not on the commit to release, and a `BRANCH` its origin lacks or would not take as a fast-forward, so nothing is pulled in. It names on stderr the submodules `.projects` does not list, which it does not release.
+Before anything moves, a release refuses a tree carrying anything but the pointers of the projects `.projects` lists, printing it, such as a submodule's own work, nested submodules' included, whatever `submodule.<name>.ignore` says; and, in any of them, a merge, cherry-pick, revert, rebase or `git am` in progress, a `TAG`, there or on its origin, that is not on the commit to release, and a `BRANCH` its origin lacks or would not take as a fast-forward, so nothing is pulled in. It names on stderr the submodules `.projects` does not list, which it does not release.
 
 It then commits the pointers the repository's tree has moved as `Release TAG`, signs the tag with `git tag -s` wherever it is not on `HEAD`, so a signing key must be available, and pushes the tag with `HEAD` as `BRANCH` to each origin in one atomic push, so an origin that refuses either takes neither. Projects are pushed one after another, the repository last, so a refusal leaves those pushed before it released. Each step passes over what is done, so running a failed release again with the same `TAG` finishes it.
 
