@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+#
+# Releases HEAD onto BRANCH as TAG, by default project/tag-next's, here and in
+# every project .projects lists: commits moved submodule pointers as "Release
+# TAG", signs TAG where it is not on HEAD, and pushes it with HEAD as BRANCH,
+# atomically per project, once origin says the branch push fast-forwards, so
+# nothing is pulled in. Each step passes over what is done, so running a failed
+# release again finishes it.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+prog=project/release
+dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+
+if [ $# -eq 0 ] || [ $# -gt 2 ] || [[ $1 == "" || $1 == -* ]] ||
+    [[ $# -eq 2 && ($2 == "" || $2 == -*) ]]; then
+    echo "Usage: $prog BRANCH [TAG]" >&2
+    exit 2
+fi
+branch=$1
+if [ $# -eq 1 ]; then
+    tag=$("$dir/tag-next")
+    echo "$prog: releasing $tag" >&2
+else
+    tag=$2
+fi
+
+toplevel=$(git rev-parse --show-toplevel)
+cd "$toplevel"
+
+# Refuses work other than submodule pointers, printing it; a merge, cherry-pick,
+# revert or am in progress, which the release commit would complete; and a tag
+# not on the commit to release, HEAD unless a pointer moved, as another
+# release's. Fetch refuses a tag on origin that differs from the one here.
+# shellcheck disable=SC2016 # Expanded by the sh each runs.
+"$dir/each" sh -ec 's=$(git status --porcelain -unormal --ignore-submodules=all)
+    [ -z "$s" ] || {
+        echo "$0: $PWD: uncommitted work, so commit or discard it first:"
+        printf "%s\n" "$s" | sed "s|^|$0: |"
+        exit 1
+    } >&2
+    g=$(git rev-parse --git-dir)
+    for f in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-apply; do
+        [ ! -e "$g/$f" ] ||
+            { echo "$0: $PWD: $f: an operation is in progress" >&2; exit 1; }
+    done
+    git fetch -q --tags origin
+    t=$(git rev-parse -q --verify "refs/tags/$1^{commit}") || exit 0
+    [ "$t" = "$(git rev-parse HEAD)" ] &&
+        git diff --quiet --ignore-submodules=dirty HEAD && exit
+    echo "$0: $PWD: tag $1 is not on the commit to release" >&2; exit 1' \
+    "$prog" "$tag"
+
+# A release records each submodule's commit and nothing in it, and only the
+# pointers of the projects .projects lists, since an upgrade commits the others.
+# The command line's --ignore-submodules overrides submodule.<name>.ignore.
+# shellcheck disable=SC2016 # Expanded by the sh foreach runs.
+s=$(git submodule foreach -q --recursive 's=$(git status --porcelain \
+    -unormal --ignore-submodules=dirty) &&
+    if [ -n "$s" ]; then printf "%s:\n%s\n" "$displaypath" "$s"; fi')
+if [ -n "$s" ]; then
+    echo "$prog: submodules hold uncommitted work, so commit or discard it" \
+        "first:" >&2
+    printf '%s\n' "$prog: ${s//$'\n'/$'\n'$prog: }" >&2
+    exit 1
+fi
+listed=.projects
+[ -f "$listed" ] || listed=/dev/null
+s=$(git diff-index --name-only --ignore-submodules=dirty HEAD |
+    grep -vxF -f "$listed") || [ $? -eq 1 ]
+if [ -n "$s" ]; then
+    printf '%s\n' "$prog: ${s//$'\n'/$'\n'$prog: }" >&2
+    echo "$prog: changed but not in .projects, so commit these first" >&2
+    exit 1
+fi
+s=$(git ls-files -s | awk -F '\t' '/^160000 / { print $2 }' |
+    grep -vxF -f "$listed") || [ $? -eq 1 ]
+if [ -n "$s" ]; then
+    echo "$prog: not in .projects, so not released:" >&2
+    printf '%s\n' "$prog: ${s//$'\n'/$'\n'$prog: }" >&2
+fi
+
+# Fetch refuses a BRANCH origin lacks.
+"$dir/each" git fetch -q origin "refs/heads/$branch"
+"$dir/each" git push -q --dry-run origin "HEAD:refs/heads/$branch"
+
+# Each path named, unlike -a or ., commits a pointer whatever
+# submodule.<name>.ignore says.
+moved=$(git diff-index --name-only --ignore-submodules=dirty HEAD)
+if [ -n "$moved" ]; then
+    mapfile -t moved <<<"$moved"
+    git commit -qm "Release $tag" --only -- "${moved[@]/#/:(literal)}"
+fi
+# shellcheck disable=SC2016 # Expanded by the sh each runs.
+"$dir/each" sh -ec 't=$(git rev-parse -q --verify "refs/tags/$1^{commit}") &&
+    [ "$t" = "$(git rev-parse HEAD)" ] || git tag -s "$1" -m "$1"' sh "$tag"
+"$dir/each" git push --atomic --no-follow-tags --recurse-submodules=check \
+    origin "refs/tags/$tag" "HEAD:refs/heads/$branch"
