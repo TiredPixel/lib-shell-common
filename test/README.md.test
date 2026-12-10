@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+#
+# Runs the README's make recipes for a repository in scratch repositories, with
+# fakes of the library's scripts and empty build, format and test targets.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+root=$(readlink -f "$(dirname "$0")/..")
+# shellcheck source=testing/harness
+source "$root/testing/harness"
+# shellcheck source=test/helpers
+source "$root/test/helpers"
+# shellcheck source=test/fixtures/project/submodules
+source "$root/test/fixtures/project/submodules"
+
+# shellcheck disable=SC2119 # No key beyond its defaults.
+test_git_sandbox
+
+# Writes to $2/Makefile the README's make block holding line $1, then empty
+# build, format and test targets, and commits it with a .gitignore naming /tmp/.
+makefile() {
+    awk -v line="$1" '
+        /^```make$/ { block = ""; in_block = 1; next }
+        in_block && /^```$/ { if (hit) { printf "%s", block; exit } in_block = 0 }
+        in_block { block = block $0 "\n"; if ($0 == line) hit = 1 }
+    ' "$root/README.md" >"$2/Makefile"
+    echo 'build format test:' >>"$2/Makefile"
+    echo /tmp/ >"$2/.gitignore"
+    git -C "$2" add -A
+    git -C "$2" commit -q -m init
+}
+
+# Runs make $3 in $2, failing case $1 where make fails.
+ok() {
+    make -s -C "$2" "$3" >"$test_tmp/out" 2>&1 ||
+        test_fail "$1" "make $3 failed: $(<"$test_tmp/out")"
+}
+
+# upgrade-pre passes over a submodule a sweep has moved.
+fresh
+mkrepo lib
+for fake in github/workflows-pending project/submodule-upgrade docker/upgrade; do
+    mkdir -p "$w/lib.up/${fake%/*}"
+    printf '#!/bin/sh\n' >"$w/lib.up/$fake"
+    chmod +x "$w/lib.up/$fake"
+done
+git -C "$w/lib.up" add -A
+git -C "$w/lib.up" commit -q -m fakes
+git -C "$w/lib.up" push -q
+git init -q "$w/app"
+git -C "$w/app" submodule add -q "$w/lib.git" lib/shell-common
+makefile upgrade-providers: "$w/app"
+upcommit lib on
+git -C "$w/app/lib/shell-common" pull -q
+ok moved "$w/app" upgrade-pre
+
+# upgrade-discard returns a moved submodule to the commit the tree records.
+recorded=$(git -C "$w/app" rev-parse HEAD:lib/shell-common)
+git -C "$w/app/lib/shell-common" pull -q origin HEAD
+ok discard "$w/app" upgrade-discard
+[ -z "$(git -C "$w/app" status --porcelain)" ] ||
+    test_fail discard "status is $(git -C "$w/app" status --porcelain)"
+[ "$(git -C "$w/app/lib/shell-common" rev-parse HEAD)" = "$recorded" ] ||
+    test_fail discard "lib is not at $recorded"
+
+# A sweep's upgrade-post leaves the listed projects' pointers for a release to
+# commit.
+fresh
+mkrepo api
+git init -q "$w/multi"
+git -C "$w/multi" submodule add -q "$w/api.git" api
+echo api >"$w/multi/.projects"
+echo x >"$w/multi/x"
+mkdir -p "$w/multi/Dockerfile.lock/x"
+echo x >"$w/multi/Dockerfile.lock/x/requirements.txt"
+makefile upgrade-pin: "$w/multi"
+upcommit api on
+git -C "$w/multi/api" pull -q
+echo edit >>"$w/multi/x"
+mkdir "$w/multi/tmp"
+touch "$w/multi/tmp/upgrading"
+ok pointers "$w/multi" upgrade-post
+[ "$(git -C "$w/multi" status --porcelain)" = ' M api' ] ||
+    test_fail pointers "status is $(git -C "$w/multi" status --porcelain)"
+
+test_finish

@@ -4,24 +4,23 @@ Shell scripts a repository takes as a submodule to pin and upgrade its Dockerfil
 
 ## Adding the library to a repository
 
-Bash 4.4 or newer. Every executable script here opens `set -Eeuo pipefail` followed by `shopt -s inherit_errexit failglob`, and `inherit_errexit` arrived in 4.4 – so an older shell stops at that line rather than carrying on with the protections quietly absent. The scripts find Bash through `#!/usr/bin/env bash`, so the first `bash` on `PATH` must be 4.4 or newer. `testing/run`, which `runner/test` runs, needs Bash 5.1 or newer, for `wait -p`.
+Bash 4.4 or newer, for `inherit_errexit`, first on `PATH`; `testing/run`, which `runner/test` runs, needs 5.1 or newer, for `wait -p` (Bash's NEWS, read 2026-12-10).
 
 The scripts also run these, which a repository needs wherever it runs them:
 
-- `docker/`: git, and the docker CLI with BuildKit and Compose v2; `docker/upgrade` also runs `curl`, `sha256sum` and `timeout`; for a `# TRACK LOCK` line it also runs `jq`, and a container of the image the lock resolves in, with network
+- `docker/`: git, and the docker CLI with BuildKit and Compose v2; `docker/upgrade` also runs `curl` and `sha256sum`, and for a `# TRACK LOCK` line `jq` and a container of the image the lock resolves in, with network
 - `github/`: git; `gh` and `jq` for `github/review-gate`; `base64` and `tr` for `github/tags-fetch`; git-lfs for `github/lfs-pointers`
-- `lint/`: mikefarah's `yq` and `diff` for `lint/yaml-keys`; `jq` and `diff` for `lint/json-keys`; `jq` for `lint/dockerfile-locks` where a `RUN` is in exec form; kubeconform for `lint/kubernetes`; python3 with markdown-it-py, mdit-py-plugins and PyYAML, Debian's `python3-markdown-it`, `python3-mdit-py-plugins` and `python3-yaml`, for `lint/markdown-links`
-- `kubernetes/`: python3
-- `project/`: git and `make`; the docker CLI with Compose v2 for `project/start` and `project/stop`, which `project/build` and `project/upgrade` also run, with a Compose whose `up` takes `--pull`, `--wait` and `--wait-timeout`, and whose `pull` takes `--ignore-buildable`, for `project/start`; `script` for `project/upgrade`; `timeout` for `project/tag-list-origin`, which `project/tag-create` runs
-- `runner/`: for each pass a repository's settings define, its tools: ShellCheck and shfmt, hadolint and dockerfmt, Compose, checkmake, yq and yamllint, actionlint, kubeconform, jq, taplo, mdformat, python3 with markdown-it-py, mdit-py-plugins and PyYAML, dotenv-linter, ruff, semistandard, Prettier and ansible-lint; git and the docker CLI with Compose v2 for `runner/format-host`, which runs on the host
+- `lint/`: `diff`, and the tool it is given, for `lint/form-diff`; kubeconform for `lint/kubernetes`
+- `project/`: git and `make`; the docker CLI with Compose v2 for `project/start` and `project/stop`, with a Compose whose `up` takes `--pull`, `--wait` and `--wait-timeout`, and whose `pull` takes `--ignore-buildable`, for `project/start`
+- `runner/`: for each pass a repository's settings define, its tools: ShellCheck and shfmt, hadolint and dockerfmt, Compose, checkmake, yq and yamllint, actionlint, kubeconform, jq, taplo, mdformat, dotenv-linter, ruff, semistandard, Prettier and ansible-lint
 - `testing/` and `shell/`: Bash alone, 5.1 or newer for `testing/run`
 - `ansible/`: ansible-lint, and `jq` for `ansible/inventory-ssh-known-hosts`
 - `helm/`: Helm 4 and kubectl
 - `terraform/`: Terraform
 
-The scripts assume POSIX utilities, and these forms beyond POSIX, some of them GNU's alone: `readlink -f` and `readlink -m`, `sort -V` and `sort -z`, `env -S`, `diff --label`, `timeout --foreground`, and `find`'s `-mindepth`, `-maxdepth` and `-quit`; and GNU's `nproc` and `truncate`. `docker/upgrade-guard`, `docker/upgrade-record`, `docker/upgrade-discard`, `docker/upgrade-commit` and `project/submodule-upgrade`, and the scripts they run or source, use none of them, so they run on macOS too, as each states at its top.
+The scripts assume POSIX utilities, and these forms beyond POSIX, some of them GNU's alone: `readlink -f`, `sort -V` and `sort -z`, `diff --label`, and `find`'s `-mindepth` and `-maxdepth`; and GNU's `nproc` and `truncate`. `docker/upgrade`, `github/workflows-pending`, `project/submodule-upgrade`, which `make upgrade-pre` runs, and `project/submodule-init` use none of them, so they run on macOS too.
 
-The upgrade scripts run on the host rather than in an image: `docker/upgrade` drives the Docker daemon, which a container would reach only through its socket, and `docker/upgrade-guard`, `docker/upgrade-record`, `docker/upgrade-discard`, `docker/upgrade-commit` and `project/submodule-upgrade` read and write the checkout's git state, which a repository's `.dockerignore` keeps out of its images.
+`make upgrade-pre` runs on the host rather than in an image: `docker/upgrade` drives the Docker daemon, which a container would reach only through its socket, and the upgrade reads and writes the checkout's git state, which a repository's `.dockerignore` keeps out of its images.
 
 A repository takes this one as a submodule at `lib/shell-common`:
 
@@ -31,7 +30,7 @@ git submodule add https://github.com/TiredPixel/lib-shell-common.git lib/shell-c
 
 It calls the scripts by path from its root, such as `lib/shell-common/docker/build-compose --profile test` in its `make build`.
 
-It links its runners to `runner/`, and its `make lint` runs `bin/lint` in its image, with `bin/` on the image's `PATH`, where the Dockerfile pass runs `lint/dockerfile-locks` (*Linting and formatting a repository*):
+It links its runners to `runner/`, and its `make lint` runs `bin/lint` in its image, with `bin/` on the image's `PATH` (*Linting and formatting a repository*):
 
 ```sh
 ln -s ../lib/shell-common/runner/format bin/format
@@ -52,18 +51,17 @@ Each pass reads a set, a function in `bin/settings` printing NUL-separated paths
 
 - `shell_files`: ShellCheck and shfmt
 - `envrc_files`: ShellCheck and shfmt on direnv files, read as bash
-- `docker_files`: dockerfmt, hadolint and `lint/dockerfile-locks`
+- `docker_files`: dockerfmt and hadolint
 - `compose_files`: `docker-compose --profile '*' config -q` on each file alone, in `bin/lint` only
 - `make_files`: checkmake, in `bin/lint` only
 - `yaml_files`: yq with keys sorted, and yamllint
 - `yaml_unsorted_files`: yq with keys in their own order, and yamllint
 - `yaml_lint_files`: yamllint alone
-- `workflow_files`: always on, `.github/workflows/` and `.github/workflows.new/` by default: actionlint, and yq with keys sorted and yamllint on each but a live workflow that a proposal of the same name replaces; `bin/format` never writes a live workflow, writing its sorted form, where that differs, to `.github/workflows.new/` as a proposal of the same name; it may be empty, and `bin/lint` then runs no actionlint, nor yq or yamllint without another YAML set
+- `workflow_files`: always on, `.github/workflows.new/` and `.github/workflows/` by default: yq with keys sorted, yamllint and actionlint; it may be empty, which runs none of them
 - `kube_files`: `lint/kubernetes`, in `bin/lint` only
 - `json_files` and `json_ordered_files`: jq, with keys sorted or in their own order
 - `toml_files`: taplo
 - `md_files`: mdformat
-- `md_links_files`: `lint/markdown-links`, in `bin/lint` only
 - `dotenv_files`: dotenv-linter
 - `python_files`: ruff
 - `js_files`: semistandard
@@ -72,12 +70,9 @@ Each pass reads a set, a function in `bin/settings` printing NUL-separated paths
 
 `files_sorted ARG...` prints what `find ARG...` finds, sorted, and `files_shebang LANG [--recursive] DIR...` prints each file in each `DIR` whose first line is a `LANG` shebang, or for bash a `# shellcheck shell=bash` directive, failing where a `DIR` holds none, so a set can name scripts that carry no suffix.
 
-A hook is a function `bin/settings` may define:
+A hook is a function `bin/settings` may define: `lint_extra` and `format_extra` run after the passes, for passes of the repository's own.
 
-- `format_before`: runs before `bin/format` rewrites anything, so its failure stops the run first
-- `lint_extra` and `format_extra`: run after the passes, for passes of the repository's own
-
-The tools' arguments are variables `bin/settings` may set again: `shfmt_args`, `dockerfmt_args`, `jq_args`, `yq_args`, `yamllint_args`, `compose_cmd` and `ansible_env`, each set at the top of `runner/core`. Any function `runner/core` defines, such as `workflow_files`, may be defined again too.
+The tools' arguments are variables `bin/settings` may set again: `shfmt_args`, `dockerfmt_args`, `jq_args`, `yq_args`, `yamllint_args`, `compose_cmd` and `ansible_env`, each set at the top of `runner/core`. Any function `runner/core` defines may be defined again too; a `workflow_files` of the repository's own extends the default by calling `workflow_files_found`.
 
 `check NAME COMMAND...` runs a command as the pass `NAME`: a failure is recorded and the run goes on, so every pass reports, and the run ends by naming each pass that failed and exiting 1. A hook runs its commands through it:
 
@@ -87,103 +82,106 @@ lint_extra() {
 }
 ```
 
-`bin/format` refuses to run unless `FORMAT_MOUNTS` is `1`, since its writes to the image's copy of the tree would be lost. `runner/format-host [RUN_OPTION...] -- SERVICE COMMAND...` runs on the host and sets it: it runs `COMMAND` in the Compose service `SERVICE` with each top-level entry git lists bound over the image's copy of the tree at `/home/x/r`, passing each `RUN_OPTION` to `docker compose run`:
+`bin/format` writes to the tree through the mounts of the Compose service it runs in; what it writes anywhere else stays in the container's copy. The service mounts each directory and top-level file the format passes write, and `user: ${DC_BIND_USER:-}` lets rootless Docker write them as the host user:
+
+```yaml
+services:
+  tooling:
+    user: ${DC_BIND_USER:-}
+    volumes:
+      - ./Dockerfile:/home/x/r/Dockerfile
+      - ./bin:/home/x/r/bin
+      - ./src:/home/x/r/src
+```
 
 ```make
 format:
-	lib/shell-common/runner/format-host --build -- tooling format
+	docker compose run --rm --build -T tooling format
 ```
-
-Tracked paths stay bound, dot-named or not. Submodules, ignored paths, untracked nested repositories, a directory holding a `.git` that Git does not report, such as a broken repository or one from `git init` in a tracked directory, apart from its tracked files, and any untracked path with a dot-named component at any depth, such as `.netrc` or `src/.aws/credentials`, are left out, a single leading `.github/` not counting, so a proposal in `.github/workflows.new/` is bound. Where `.github/` is taken entry by entry, as an ignored path or one left out below it makes it, and `.github/workflows/` exists, `.github/workflows.new/` is bound of its own, made on the host first where missing, so a proposal `bin/format` writes there reaches the host, unless it is itself a submodule, ignored or left out. A tracked make file, named `Makefile`, `makefile`, `GNUmakefile` or `*.mk` at any depth, is bound read-only, since the host's next `make` reads it and no format pass writes one; a Dockerfile or Compose file stays writable, since the formatters rewrite them. This governs the binds only: the image's own copy follows the repository's `.dockerignore`, in which `/.*` covers top-level names only and `**/.*` every depth.
 
 `bin/test [test/PATH.test...]` runs `bin/lint`, unless tests are named, then the tests through `testing/run`, as many at a time as there are CPUs, or as `PYTEST_XDIST_AUTO_NUM_WORKERS` gives. A test is an executable `test/PATH.test` that sources `testing/harness`, which gives it the scratch directory `$test_tmp` and the functions `test_check`, `test_usage`, `test_stub`, `test_calls`, `test_fail` and `test_finish`, each described where it is defined.
 
 ## Upgrading the library
 
-A repository's `Makefile` moves its submodules and re-pins its own `Dockerfile` and workflows in `upgrade-pre`, runs any steps of its own, then builds, formats and tests in `upgrade-post` and commits the result:
+A repository's `Makefile` moves its submodules and re-pins its own `Dockerfile` and workflows in `upgrade-pre`, runs any steps of its own, such as `upgrade-providers`, then builds, formats and tests in `upgrade-post` and commits the result as `Upgrade pins`; it never pushes:
 
 ```make
 UPGRADE_SUBMODULES = lib/shell-common
 
-# Guarded before the submodule update where the guard is checked out, since the
-# update would move a submodule an unfinished upgrade advanced back to the
-# commit the tree records; and again after it, for a fresh clone, where the
-# update is what checks the guard out.
+# A clean tree first, since upgrade-post commits every tracked change. The mark
+# lets upgrade-post commit, and upgrade-discard remove untracked files, only
+# once an upgrade has begun.
 upgrade-pre:
-	if [ -e lib/shell-common/docker/upgrade-guard ]; then lib/shell-common/docker/upgrade-guard tmp/upgrade.record; fi
+	test -z "$$(git status --porcelain --ignore-submodules=all)"
 	git submodule sync $(UPGRADE_SUBMODULES) && git submodule update --init --checkout --recursive $(UPGRADE_SUBMODULES)
-	lib/shell-common/docker/upgrade-guard tmp/upgrade.record
+	lib/shell-common/github/workflows-pending
+	mkdir -p tmp && touch tmp/upgrading
 	lib/shell-common/project/submodule-upgrade $(UPGRADE_SUBMODULES)
-	lib/shell-common/docker/upgrade --record tmp/upgrade.record Dockerfile .github/workflows/*.yml
+	lib/shell-common/docker/upgrade Dockerfile .github/workflows/*.yml
+upgrade-providers:
+	lib/shell-common/terraform/upgrade linux_amd64 darwin_arm64
 # One step at a time even under -j, since each needs the one before it done.
 upgrade:
 	$(MAKE) upgrade-pre
+	$(MAKE) upgrade-providers
 	$(MAKE) upgrade-post
 upgrade-post:
+	$(MAKE) upgrade-check
 	$(MAKE) build
 	$(MAKE) format
 	$(MAKE) test
-	lib/shell-common/docker/upgrade-commit tmp/upgrade.record .
+	$(MAKE) upgrade-commit
+# Refuses, listing it, an untracked file docker/upgrade does not write, such as
+# a credential.
+upgrade-check:
+	test -e tmp/upgrading
+	! git ls-files -o --exclude-standard -- Dockerfile.lock .github/workflows.new \
+		| grep -Ev -e '^Dockerfile\.lock/[^/]+/(package(-lock)?\.json|requirements\.txt)$$' \
+		-e '^\.github/workflows\.new/[^/.][^/]*\.ya?ml$$'
+upgrade-commit:
+	git add -A -- Dockerfile.lock $(wildcard .github/workflows.new)
+	git diff --quiet HEAD || git commit -a -m 'Upgrade pins'
+	rm tmp/upgrading
 upgrade-discard:
-	lib/shell-common/docker/upgrade-discard tmp/upgrade.record $(UPGRADE_SUBMODULES)
+	git reset --hard
+	git submodule update --checkout --recursive $(UPGRADE_SUBMODULES)
+	test ! -e tmp/upgrading || git clean -fd -- Dockerfile.lock .github/workflows.new
+	rm -f tmp/upgrading
 ```
 
-The `git submodule` line of `upgrade-pre` makes each submodule a repository of its own, at the URL `.gitmodules` names, before anything runs in it: uninitialised, it is an empty directory, and git run there acts on the parent instead.
+`upgrade-pre` refuses a tree with changes, untracked files included, and a pending workflow proposal (*Approving workflows*). It passes over submodules, since a sweep from a repository holding this one moves them first (*Working across projects*). It marks the upgrade begun in `tmp/upgrading`, which the repository's `.gitignore` keeps out by naming `/tmp/`. The `git submodule` line checks each submodule out at the URL `.gitmodules` names, so a fresh clone has the library to run. `project/submodule-upgrade` moves each submodule, fast-forward only, to the head of its origin's default branch, and `docker/upgrade` re-pins the files named (*Pinning versions*).
 
-`docker/upgrade-guard` refuses to start where the tree has changes, a workflow proposal is pending or an earlier upgrade's record is left, since the commit takes the whole tree. `project/submodule-upgrade` moves each submodule, fast-forward only, to the head of its origin's default branch. `docker/upgrade-record RECORD PATH...` adds a step's own moves, read on stdin, and the paths the step writes to the record, for a step run between `upgrade-pre` and `upgrade-post`. `docker/upgrade-commit` commits the files the record lists and each path given after it, `.` for the whole tree, as `Upgrade pins`, with an item in the body for each move, a submodule's included; it never pushes. It refuses, before anything is staged or removed, a file whose lines after the blank are not moves as `docker/upgrade --record` writes them: `SUBJECT OLD -> NEW`, or `LOCK NAME: ` then `files changed`, `1 dependency moved` or `N dependencies moved`. `docker/upgrade-record` refuses any other line before it writes, so a step that prints one stops there rather than at the commit. Given `.` or `./`, it refuses, listing them, untracked files that are neither exactly a path the record lists or another path given, nor below a directory the record lists with no dot-named component below that directory, since the guard has run by then and one made since, such as a credential, would be committed; tracked edits are committed, and a new file passes once added with `git add`. `--except PATH`, given before the record once for each path, leaves PATH out of the commit: it is neither staged nor checked for untracked files, and a submodule there adds no item. A change already staged there is still refused, as is an excepted path that a path the record lists is at, above or below, since the record goes once used, or that another path given is at or below, since that path would then commit nothing. `docker/upgrade-discard` puts back what an unfinished upgrade moved and removes what it wrote, returning each submodule given to the commit recorded for it.
+A repository with no lock drops `Dockerfile.lock` from the `git add` line, since `git add` refuses a path matching nothing, and a step of the repository's own that writes a new file adds it in its own recipe.
 
-A step of the repository's own pipes its moves into the record, and `upgrade` runs it between the two:
-
-```make
-upgrade-providers:
-	lib/shell-common/terraform/upgrade linux_amd64 darwin_arm64 \
-		| lib/shell-common/docker/upgrade-record tmp/upgrade.record .terraform.lock.hcl
-```
-
-The repository's `.gitignore` names `/tmp/`, where `upgrade-pre` writes the record, so the record is never committed.
-
-`docker/upgrade` takes the `Dockerfile` to re-pin, `Dockerfile` by default, then the GitHub Actions workflows, and any other file holding `uses:` pins, such as an action of the repository's own, to re-pin with it; only the files named are touched, so a repository with none names only the `Dockerfile`.
-
-An upgrade re-pins the workflows a repository already has and adds none, so it never adds the review gate's workflow or refreshes a copy of it: a repository copies `github/review.yml` when it adopts the gate (*Setting a repository up*), and again whenever the template changes other than in the two pins an upgrade moves, so the copy is the template at the submodule's commit, byte for byte, apart from those pins, which this repository's `make upgrade` moves in the template (*Upgrading*). The gate's own steps sit in the composite action `github/review/action.yml`, which the copy runs pinned by full SHA under `# TRACK USES TiredPixel/lib-shell-common@latest`, so each upgrade proposes the copy re-pinned to the library's latest commit, to be approved as any proposed workflow is; the step minting the review app's token stays in the copy, since it holds the key.
-
-A repository whose `Dockerfile` is not its own to re-pin, such as one linking `Dockerfile` and `Dockerfile.lock` to a submodule's, names its workflows after `--workflows` instead, and no `Dockerfile` is read or checked against git:
-
-```make
-	lib/shell-common/docker/upgrade --record tmp/upgrade.record --workflows .github/workflows/*.yml
-```
-
-A named workflow or other file names the tag or branch each action it uses follows on a comment line at its top, as in `# TRACK USES actions/checkout@v7`, and every `uses:` of that action in the file, whatever it is pinned to, moves to the commit the tag of that name names now, or, where the action's repository has no such tag, the commit its branch of that name holds now; a tag wins where both exist, and a name that is neither fails the run. A `uses:` that no `TRACK USES` line covers is left alone, as is any other line that names no covered action.
-
-`docker/upgrade` never writes a live workflow: each one that moves is proposed as `.github/workflows.new/<name>`, to be approved with `make workflows-approve` once the upgrade is committed (*Approving workflows*). Any other file, outside `.github/workflows/`, is written in place, as the `Dockerfile` is, except that a symbolic link resolving into a `.github/workflows/` directory is refused, since writing through it would change the live workflow.
-
-The `# TRACK FROM`, `# TRACK ARG`, `# TRACK LOCK` and `# TRACK USES` lines `docker/upgrade` reads, including the `sha256:` pins that keep a downloaded tool's checksum in step with its version, and what `--record` refuses, are described at the top of `docker/upgrade`, and how to hold each pin back in *Holding a pin back*.
-
-Where a step of the repository's own stops, fix it, then rerun it and each step after it, then finish. Where the build or tests fail, fix them, then finish. Either way, `git add` any new file the record does not cover, since `docker/upgrade-commit` refuses it. To finish:
+Where a step of the repository's own stops, fix it, then rerun it and each step after it, then finish. Where the build or tests fail, fix them, then finish. To finish:
 
 ```sh
 make upgrade-post
 ```
 
-To abandon the upgrade instead:
+To abandon the upgrade instead, which discards every change to a tracked file, returns each submodule to the commit the tree records and removes what `docker/upgrade` wrote:
 
 ```sh
 make upgrade-discard
 ```
 
-A repository that also sweeps projects with `project/upgrade` orders these steps differently, and finishes a stopped sweep before its own `upgrade-post` (*Working across projects*).
+An upgrade re-pins the workflows a repository already has and adds none, so it never adds or refreshes the review gate's workflow: a repository copies `github/review.yml` when it adopts the gate (*Setting a repository up*), and again whenever the template changes other than in its two `# TRACK USES` pins.
+
+A repository that also sweeps projects orders these steps differently (*Working across projects*).
 
 ### Keeping a repository's own files in step
 
 An upgrade never edits these files, so a repository brings them into line by hand at its next upgrade:
 
+- the `Makefile`'s upgrade targets, as *Upgrading the library* gives them
 - `.dockerignore`, without which an image's `COPY . .` can take an untracked nested dot path such as `src/.netrc`, holds:
   - `**/.*` in place of both `/.*` and `**/.git`, so a dot path is kept out at every depth, a nested repository's `.git` with it
   - `/.github/**/.*` after any `!/.github`, since letting `.github` in lets in all it holds
   - `/lib/shell-common/**/.*` after the last rule letting in a path from `lib/shell-common`, for the same reason, and not `/lib/**/.*`, which would also cancel a rule naming a file of another submodule, such as `!/lib/design-tools/.shellcheckrc`
   - each tracked nested dot file its image needs, let back in by name after `**/.*`, such as a Terraform repository's `!/*/.envrc.example` and `!/*/.terraform.lock.hcl`
-- `bin/coverage`, a `coverage` make target and any `coverage_*` function in `bin/settings`, where a repository has them, are its own to drop or keep with a coverage tool of its own: the library has no `runner/coverage` and calls no such hook, so a `bin/coverage` linked to it dangles, unnoticed by `bin/lint`, which lists regular files only, and a target extracting through `runner/coverage --extract` fails
-- `upgrade-pre`, in the `Makefile`, also runs `docker/upgrade-guard` before the submodule update, as the examples in *Upgrading the library* and *Working across projects* do
-- `.github/workflows/review.yml`, in a repository with the review gate, is copied again from `github/review.yml` whenever the template changes other than in the two pins an upgrade moves, as described above
+- `.hadolint.yaml` ignores neither DL3013 nor DL3016 (*Locking Python and npm tools*)
+- a `# TRACK LOCK` line in a file with more than one `# TRACK FROM` names its image with `from=` (*Locking Python and npm tools*)
+- `.github/workflows/review.yml`, in a repository with the review gate, is the template `github/review.yml` apart from its two pins
 
 To confirm that no tracked file left the build context, run this from the root before and after changing `.dockerignore`. It prints each tracked file the context leaves out, and the two lists must match:
 
@@ -194,11 +192,35 @@ printf 'FROM scratch\nCOPY . /\n' | docker build -q -f - -o - . | tar -t |
 git ls-files | LC_ALL=C sort | LC_ALL=C comm -23 - tmp/context
 ```
 
+## Pinning versions
+
+`docker/upgrade [FILE...]` re-pins each `# TRACK` comment line of each file named, `Dockerfile` by default, and rewrites the file where a pin moved: in place, except a workflow in `.github/workflows/`, which is proposed whole as `.github/workflows.new/NAME` (*Approving workflows*), the run failing where that proposal is already pending. `--workflows` before the files changes nothing. A file named, or its `FILE.lock`, that is a symbolic link fails the run. A `# TRACK` line not of these forms, or a comment such as `# track from` that reads as a mistyped one, fails the run, as does one that finds nothing, matches no line or tracks what another already does:
+
+- `# TRACK FROM IMAGE:TAG`: each `FROM IMAGE`, in any case, with or without options such as `--platform` before it, takes `IMAGE@DIGEST`, the digest `docker pull IMAGE:TAG` gives now; any other `FROM` of `IMAGE`, such as one with no tag, and any `FROM` continued over lines fail the run
+- `# TRACK ARG VAR github:OWNER/REPO`: `ARG VAR=` takes the tag of the repository's latest GitHub release, its leading `v` dropped
+- `# TRACK ARG VAR sha256:URL`: `ARG VAR=` takes the SHA-256 of what `URL` serves
+- `# TRACK ARG VAR sha256:URL SUMS`: `ARG VAR=` takes the hash the checksums file at `SUMS` gives for the file `URL` names, in `sha256sum`'s form or BSD's
+- `# TRACK USES OWNER/REPO@REF`: each `uses:` of that repository's action, or of an action or reusable workflow in it, `OWNER/REPO` in any case, takes the commit the tag `REF` names now or, where there is no such tag, the commit its branch `REF` holds, dropping any comment after it, which would go stale; any other line holding `uses:` that names `OWNER/REPO`, such as a quoted one, fails the run
+- `# TRACK LOCK NAME [from=IMAGE:TAG] KIND:PACKAGE...`: the lock `NAME` (*Locking Python and npm tools*)
+
+A `${VAR}` in a `# TRACK` line takes the value of `ARG VAR` in the file, after its own pin has moved it, so a `sha256:` pin keeps step with its version:
+
+```dockerfile
+# TRACK ARG ACTIONLINT_SHA256_ARM64 sha256:https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_arm64.tar.gz https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_checksums.txt
+# TRACK ARG ACTIONLINT_VERSION github:rhysd/actionlint
+```
+
+A workflow, or an action of the repository's own, names each action it follows the same way:
+
+```yaml
+# TRACK USES actions/checkout@v7
+```
+
 ## Locking Python and npm tools
 
-A tool installed from PyPI or npm brings dependencies of its own, which a pin on the tool alone leaves to resolve afresh at every uncached build. A Dockerfile therefore installs such a tool from a hashed lock committed beside it, so a plain `docker build` installs exactly what the lock holds.
+A tool installed from PyPI or npm brings dependencies of its own, which a pin on the tool alone leaves to resolve afresh at every uncached build. A Dockerfile therefore installs such a tool from a hashed lock committed beside it, so a plain `docker build` installs exactly what the lock holds. hadolint's DL3013 and DL3016 refuse a `pip install` or `npm install` naming a package without its version; the installs below name none.
 
-A `# TRACK LOCK` line names a lock and the packages it holds, each with its registry, one registry to a line:
+A `# TRACK LOCK` line names a lock and the packages it holds, each with its registry, `pypi` or `npm`, one registry to a line, a line mixing them failing the run:
 
 ```dockerfile
 # TRACK FROM docker.io/library/debian:13
@@ -206,24 +228,18 @@ A `# TRACK LOCK` line names a lock and the packages it holds, each with its regi
 # TRACK LOCK mdformat pypi:mdformat pypi:mdformat-frontmatter pypi:mdformat-gfm
 ```
 
-At each upgrade, `docker/upgrade` rebuilds each lock whole from its `# TRACK LOCK` line into `Dockerfile.lock/NAME/`, beside the Dockerfile; `test.Dockerfile` has `test.Dockerfile.lock/`. Neither directory nor a lock file may be a symbolic link, nor either directory in a submodule or another repository nested there, which would carry the write elsewhere. A Python lock is a `requirements.txt` holding every package pip would install from PyPI, wheels only, as `name==version` with the SHA-256 of every wheel PyPI lists for that version, so any architecture's wheel passes. An npm lock is a `package.json` depending on each package and the `package-lock.json` npm writes for it from registry.npmjs.org, with no install script run.
+At each upgrade, `docker/upgrade` rebuilds each lock whole from its `# TRACK LOCK` line into `FILE.lock/NAME/` beside the file, such as `Dockerfile.lock/mdformat/`. A Python lock is a `requirements.txt` holding every package pip would install from PyPI, wheels only, as `name==version` with the SHA-256 of every wheel PyPI lists for that version, so any architecture's wheel passes. An npm lock is a `package.json` depending on each package and the `package-lock.json` npm writes for it from registry.npmjs.org, with no install script run.
 
-A lock resolves in a container of the image that will install it, with that image's own pip or npm, or one its distribution's package manager installs, so it sees the Python or Node the build will. Without `stage=`, that is the image the Dockerfile's one `# TRACK FROM` pins; with `stage=STAGE`, it is the image of the `FROM` naming that stage, so a Dockerfile may lock each tool in a stage of its own image:
+A lock resolves in a container of the image that will install it, with that image's own pip or npm, or one apt-get or dnf installs, an older pip lacking `--dry-run --report` upgraded first, so it sees the Python or Node the build will. Without `from=`, that is the image the file's one `# TRACK FROM` pins; with `from=IMAGE:TAG`, it is the image the line `# TRACK FROM IMAGE:TAG` pins:
 
 ```dockerfile
 # TRACK FROM docker.io/library/node:24-slim
 # TRACK FROM docker.io/library/python:3.13-slim
-# TRACK LOCK js stage=js npm:semistandard npm:snazzy
-# TRACK LOCK mdformat stage=wheels pypi:mdformat pypi:mdformat-gfm
-
-FROM docker.io/library/python@sha256:DIGEST AS wheels
-
-FROM docker.io/library/node@sha256:DIGEST AS js
+# TRACK LOCK js from=docker.io/library/node:24-slim npm:semistandard npm:snazzy
+# TRACK LOCK mdformat from=docker.io/library/python:3.13-slim pypi:mdformat pypi:mdformat-gfm
 ```
 
-An npm lock is refused where a package it holds, optional ones apart, declares `engines` the image's Node or npm do not meet, as `npm ci --engine-strict` would refuse it at the build; the package, or the whole lock, is then held back (*Holding a pin back*), or the image moved to a newer Node or npm.
-
-Which images can resolve a lock, how `stage=` is followed, and which requirement markers fail the run, since the lock would not hold on another architecture or kernel, are described at the top of `docker/upgrade`.
+npm resolves with `--engine-strict`, so a lock is refused where a package it holds declares `engines` the image's Node or npm do not meet, as `npm ci --engine-strict` would refuse it at the build; the package, or the whole lock, is then held back (*Holding a pin back*), or the image moved to a newer Node or npm.
 
 `docker/upgrade` writes the first lock, as it moves every other pin, and the lock is committed with the `Dockerfile`:
 
@@ -270,7 +286,7 @@ RUN --network=none \
     && ln -s /opt/mdformat/bin/mdformat /usr/local/bin/
 ```
 
-`python3 -m venv` makes the venv from the distribution's bundled pip, so nothing is fetched to make it. Under `--no-index`, pip finds nothing but the wheels the first stage checked, so the install needs no `--require-hashes` of its own.
+Under `--no-index`, pip finds nothing but the wheels the first stage checked, so the install needs no `--require-hashes` of its own.
 
 On Fedora, each `apt-get` install above takes the `dnf` form, `python3-pip` being its package name too, `python3` standing in for `python3-venv`, since Fedora's carries `venv`, and `npm` for the npm tool below:
 
@@ -279,8 +295,6 @@ RUN dnf install -y --setopt=install_weak_deps=False --setopt='*.countme=0' \
         python3-pip \
     && dnf clean all
 ```
-
-`install_weak_deps=False` leaves out what Fedora only recommends, as `--no-install-recommends` does, and `countme=0` on every repository keeps dnf from flagging a metadata request to be counted, which Fedora's repository files otherwise ask for (*Turning off update checks and self-upgrades*).
 
 ## Installing a locked npm tool
 
@@ -301,33 +315,33 @@ RUN --mount=type=bind,source=Dockerfile.lock,target=/lock \
 ENV PATH=/opt/js/node_modules/.bin:$PATH
 ```
 
-`--engine-strict` makes npm refuse a package whose `engines` the image's Node or npm do not meet, which it otherwise installs with only a warning, so the build fails on one as `docker/upgrade` does in resolving the lock (*Locking Python and npm tools*). `--no-update-notifier` keeps npm from asking the registry for a newer npm, which it otherwise does whenever its cache does not show it asked in the last week, which a fresh image's never does. `lint/dockerfile-locks` requires both, in a `RUN --network=none` too.
+`--engine-strict` makes npm refuse a package whose `engines` the image's Node or npm do not meet, which it otherwise installs with only a warning, so the build fails on one as `docker/upgrade` does in resolving the lock. `--no-update-notifier` keeps npm from asking the registry for a newer npm (*Turning off update checks and self-upgrades*).
 
 ## Turning off update checks and self-upgrades
 
-An image built from these patterns supplies each tool at a pinned version with its automatic behaviours off: a check for a newer release reaches the network for nothing the build needs and, where the network is absent, fails quietly or with a traceback, and a self-upgrade moves a version no pin names. Where a pattern installs the tool or a script of this library runs it, the switch sits in that pattern or script, or is required by `lint/dockerfile-locks`, so a repository learns of it from `make lint` rather than from this repository's `Dockerfile`; the other entries are for a repository that installs the tool itself, and nothing here enforces them. Each entry ends with the documentation or source it was read from:
+An image built from these patterns supplies each tool at a pinned version with its automatic behaviours off: a check for a newer release reaches the network for nothing the build needs and, where the network is absent, fails quietly or with a traceback, and a self-upgrade moves a version no pin names. Where a pattern installs the tool or a script of this library runs it, the switch sits in that pattern or script; the other entries are for a repository that installs the tool itself, and nothing here enforces them. Each entry ends with the documentation or source it was read from:
 
-- pipx: `PIPX_DISABLE_SHARED_LIBS_AUTO_UPGRADE=1`, exported in the installing `RUN`, which `lint/dockerfile-locks` requires, or `--skip-maintenance` on each call from pipx 1.16; pipx reads `1`, `true`, `yes`, `on`, `t` or `y`, in any case. pipx otherwise upgrades its shared venv's pip from PyPI on `inject`, `upgrade`, `reinstall`, `run` and an install into a venv that exists, wherever that pip was installed more than 30 days before, by its file's modification time, or, from pipx 1.18.7, is below 26.2.2, which Fedora 44's 26.0.1 is. The variable arrived in pipx 1.13; Debian 13's 1.7.1 ignores it and upgrades no pip installed in the last 30 days (pipx's `shared_libs.py` and changelog, read 2026-11-20).
-- npm: `--no-update-notifier` on each command (*Installing a locked npm tool*), which `lint/dockerfile-locks` requires on `npm ci` and `docker/lock-resolve` passes, or `npm_config_update_notifier=false` in the environment or an `.npmrc`. npm otherwise asks the registry for a newer npm whenever its cache does not show it asked in the last week, which a fresh image's never does, and skips the check where `CI` is set, as GitHub Actions sets it (npm's `lib/cli/update-notifier.js` and *config* reference, read 2026-11-20).
-- pip: `--disable-pip-version-check` on each call, as the patterns pass, or `PIP_DISABLE_PIP_VERSION_CHECK=1`; `--no-index` implies it. pip otherwise asks its index for a newer pip on `install`, `download`, `wheel`, `lock` and `index`, once a week by its cache, so on every call under `--no-cache-dir`, but never from a distribution's Python outside a venv, which is externally managed (pip's `self_outdated_check.py`, read 2026-11-20).
-- Terraform: `CHECKPOINT_DISABLE=1`, any value but an empty one, which the `terraform/` scripts export (*Planning and applying Terraform*), or `disable_checkpoint = true` in the CLI configuration file; `disable_checkpoint_signature` stops only the anonymous id. Terraform otherwise asks HashiCorp's Checkpoint service for a newer release and security bulletins in the background on every command, its answer cached for 48 hours under `~/.terraform.d/` (Terraform's *Basic CLI Features*, developer.hashicorp.com, read 2026-11-20).
-- ansible-lint: `--offline`, which `ansible/lint-args` passes (*Checking Ansible*). From 24.9.0 it also skips the check for a newer ansible-lint, which asks GitHub's releases API once a day where pip installed ansible-lint; a distribution's package is never checked (ansible-lint's `config.py`, read 2026-11-20).
-- gh: `GH_TELEMETRY=false` and `GH_NO_UPDATE_NOTIFIER=1`, which `github/review-gate` exports (*Gating merges on reviews*). From 2.91 gh otherwise sends pseudonymous telemetry after each command, under CI and off a terminal too, through a `gh send-telemetry` process it starts; `DO_NOT_TRACK=1` and `gh config set telemetry disabled` also stop it. Its check for a newer gh is built only into Homebrew's gh, and skipped under CI or off a terminal (gh's *environment* manual and `internal/update/update.go`, read 2026-11-20).
-- dotenv-linter: `DOTENV_LINTER_SKIP_UPDATES=true`, `true` alone, since `1` is refused as an invalid value, or `--skip-updates` on `check`; this repository's `Dockerfile` sets the variable. `check` otherwise asks crates.io for a newer release once a day; `fix` and `diff` never do (dotenv-linter's `dotenv-cli/src/cli.rs`, read 2026-11-20).
-- taplo: a configuration file holding `[schema]` with `enabled = false`, named by `TAPLO_CONFIG` or found as `.taplo.toml` in the directory or one above it. `lint`, `check` and `validate` otherwise fetch the schema a `#:schema` directive or a top-level `$schema` key names, which `--no-schema` does not stop, since it turns off only `--schema`, the configuration's associations and the catalogues; a file `TAPLO_CONFIG` names that cannot be read is only warned of, the fetch staying on. taplo checks for no newer taplo (taplo's *Configuration File* page and `crates/taplo-cli/src/lib.rs`, read 2026-11-20).
-- dnf: `--setopt='*.countme=0'` on each `dnf install` (*Installing a locked Python tool*), which `docker/lock-resolve` passes to dnf and microdnf. Fedora's repository files set `countme=1` on `fedora`, `updates` and `updates-testing`, so dnf, run as root, flags one metadata request a week per repository to be counted, chosen at random among the window's first four metadata downloads, a count the image keeps across layers, so a build's single download sends it with one chance in four and its fourth, where it reaches one, always does. The glob covers every repository, where dnf 5 refuses an id matching nothing, and dnf 4 and microdnf take it too; `countme=0` under `[main]` does not override a repository file's. UBI 9's repositories set none, using only `baseurl` (libdnf's `Repo.cpp` and dnf5's `dnf5.conf(5)`, read 2026-11-20).
-- tflint: `TFLINT_DISABLE_VERSION_CHECK=1`. From 0.61 `tflint --version` otherwise asks GitHub's releases API for a newer release, cached for 48 hours; no other command does (tflint's *Environment Variables* guide, read 2026-11-20).
-- k9s: `skipLatestRevCheck: true` under `k9s:` in its `config.yaml`. k9s otherwise asks GitHub's releases API for a newer release each time its cluster information refreshes (k9s's *Configuration* page, k9scli.io, read 2026-11-20).
+- pipx: `PIPX_DISABLE_SHARED_LIBS_AUTO_UPGRADE=1` in the installing `RUN`, from pipx 1.13, or `--skip-maintenance` on each call, from 1.16, stops pipx upgrading its shared venv's pip from PyPI; Debian 13's 1.7.1 ignores the variable (pipx's `shared_libs.py` and changelog, read 2026-11-20).
+- npm: `--no-update-notifier` on each command (*Installing a locked npm tool*), as `docker/upgrade` passes, or `npm_config_update_notifier=false` stops npm asking the registry for a newer npm (npm's `lib/cli/update-notifier.js` and *config* reference, read 2026-11-20).
+- pip: `--disable-pip-version-check` on each call, as the patterns and `docker/upgrade` pass, or `PIP_DISABLE_PIP_VERSION_CHECK=1` stops pip asking its index for a newer pip; `--no-index` implies it (pip's `self_outdated_check.py`, read 2026-11-20).
+- Terraform: `CHECKPOINT_DISABLE=1`, which the `terraform/` scripts export (*Planning and applying Terraform*), or `disable_checkpoint = true` in the CLI configuration file stops Terraform asking HashiCorp's Checkpoint service for a newer release (Terraform's *Basic CLI Features*, developer.hashicorp.com, read 2026-11-20).
+- ansible-lint: `--offline`, which `ansible/test` and `ansible/format` pass (*Checking Ansible*), from 24.9.0 also stops its check for a newer ansible-lint (ansible-lint's `config.py`, read 2026-11-20).
+- gh: `GH_TELEMETRY=false` and `GH_NO_UPDATE_NOTIFIER=1`, which `github/review-gate` exports (*Gating merges on reviews*), stop the telemetry gh sends from 2.91 and its check for a newer gh (gh's *environment* manual and `internal/update/update.go`, read 2026-11-20).
+- dotenv-linter: `DOTENV_LINTER_SKIP_UPDATES=true`, which this repository's `Dockerfile` sets, stops its check for a newer release; it refuses `1` (dotenv-linter's `dotenv-cli/src/cli.rs`, read 2026-11-20).
+- taplo: `[schema]` with `enabled = false` in `.taplo.toml` or the file `TAPLO_CONFIG` names stops taplo fetching the schema a file names, which `--no-schema` does not (taplo's *Configuration File* page and `crates/taplo-cli/src/lib.rs`, read 2026-11-20).
+- dnf: `--setopt='*.countme=0'` on each `dnf install` (*Installing a locked Python tool*), which `docker/upgrade` passes, stops dnf flagging metadata requests to be counted. Fedora's repository files set `countme=1`, which `countme=0` under `[main]` does not override; the glob covers every repository, since dnf 5 refuses an id matching nothing (libdnf's `Repo.cpp` and dnf5's `dnf5.conf(5)`, read 2026-11-20).
+- tflint: `TFLINT_DISABLE_VERSION_CHECK=1` stops `tflint --version` asking GitHub for a newer release (tflint's *Environment Variables* guide, read 2026-11-20).
+- k9s: `skipLatestRevCheck: true` under `k9s:` in its `config.yaml` stops k9s asking GitHub for a newer release (k9s's *Configuration* page, k9scli.io, read 2026-11-20).
 
 Docker's CLI and Compose, git, curl, jq, yq, actionlint, hadolint, dockerfmt, checkmake, ShellCheck, shfmt, yamllint, mdformat and ansible-core check for no newer release and send nothing of their own; Compose exports traces only where an `OTEL_` variable ending `ENDPOINT` or the Docker context names an endpoint, and Docker's CLI metrics and traces only where `DOCKER_CLI_OTEL_EXPORTER_OTLP_ENDPOINT` or the Docker context does, as Docker Desktop's does.
 
 ## Holding a pin back
 
-A `FROM` is held back by removing its `# TRACK FROM` line, which frees every `FROM` of that image, and writing a comment beside it saying why; a `# TRACK LOCK` line resolving in that image then names its stage with `stage=`, since one without needs the Dockerfile's one `# TRACK FROM`.
+A `FROM` is held back by removing its `# TRACK FROM` line, which frees every `FROM` of that image, and writing a comment beside it saying why. A lock resolving in that image then stops the upgrade, so it is held back too, by removing its `# TRACK LOCK` line (below).
 
 A version is held back by removing its `# TRACK ARG` line and writing a comment beside its `ARG` saying why; each `sha256:` pin naming it as `${VAR}` then keeps to it.
 
-An action is held back by removing its `# TRACK USES` line, which frees every `uses:` of it in that workflow, and writing a comment above saying why.
+An action is held back by removing its `# TRACK USES` line, which frees every `uses:` of it in that file, and writing a comment above saying why.
 
 A package is held back by `==VERSION` for PyPI or `@VERSION` for npm on its `# TRACK LOCK` line, with a comment above saying why:
 
@@ -340,7 +354,7 @@ A whole lock is held back by removing its `# TRACK LOCK` line and writing a comm
 
 ## Updating a pin by hand
 
-Every pin is plain text in the `Dockerfile`, its lock, a workflow or an action, so any one may be moved by hand or with another tool, without an upgrade across everything, and a plain `docker build` installs exactly what it names. A value written by hand stays until the next upgrade moves it to what its `TRACK` line names then, unless it is held back. A hand edit is committed before an upgrade that records, such as `make upgrade-pre`, since `--record` refuses a `Dockerfile` or `Dockerfile.lock/` that differs from what git has committed.
+Every pin is plain text in the `Dockerfile`, its lock, a workflow or an action, so any one may be moved by hand or with another tool, without an upgrade across everything, and a plain `docker build` installs exactly what it names. A value written by hand stays until the next upgrade moves it to what its `TRACK` line names then, unless it is held back. `make upgrade-pre` refuses a tree with changes, so a hand edit is committed first.
 
 A `FROM` takes the digest its tag names now, which the registry gives:
 
@@ -360,7 +374,7 @@ Otherwise it is the hash of the asset itself:
 curl -fsSL https://github.com/rhysd/actionlint/releases/download/vVERSION/actionlint_VERSION_linux_arm64.tar.gz | sha256sum
 ```
 
-A `# TRACK USES` action takes the commit its tag names now, or, where there is no tag of that name, the commit its branch of that name holds. `git ls-remote` lists an annotated tag twice, the line ending `^{}` peeled to its commit, which is the one to take, a lightweight tag once, on the commit itself, and a branch once, on its head:
+A `# TRACK USES` action takes the commit its tag names now, or, where there is no tag of that name, the commit its branch of that name holds. Take the peeled `^{}` line where `git ls-remote` gives one:
 
 ```sh
 git ls-remote --heads --tags https://github.com/actions/checkout refs/tags/v7 'refs/tags/v7^{}' refs/heads/v7
@@ -380,65 +394,32 @@ npm install --prefix Dockerfile.lock/js --package-lock-only --engine-strict --ig
 
 `--engine-strict` refuses a package whose `engines` the Node or npm running it do not meet, so it answers for the build only when run in the image that installs the lock.
 
-## Checking Dockerfiles for unlocked installs
+## Checking a file's form
 
-`lint/dockerfile-locks` refuses each `RUN`, and each `ONBUILD RUN`, that runs a PyPI or npm installer in a way that can fetch what no hashed lock pins, or resolves a lock during the build, naming it as `FILE:LINE:` and why, `LINE` the `RUN`'s first line:
-
-```text
-Dockerfile:12: npm install resolves versions itself, where npm ci installs a lock as given
-```
-
-It catches the unlocked installs written by mistake, not those written to evade it, which a suppression comment would pass anyway; the full list of what it checks and what it cannot see, such as Bun installing with no lock where none is committed, is at the top of `lint/dockerfile-locks`.
-
-`bin/lint` runs it on each file `docker_files` names (*Linting and formatting a repository*), and fails on each finding.
-
-A `RUN` the lint would refuse is let through by a comment line among those directly above its first line, giving the reason:
-
-```dockerfile
-# dockerfile-locks ignore: a scratch stage, never shipped, that checks the latest releases still install
-RUN npm install --no-save semistandard@latest snazzy@latest
-```
-
-Other comment lines may sit between, so a `# hadolint ignore=` for the same `RUN`, which hadolint reads only on the line directly above, goes below the suppression. The nearest suppression is the one read, and one with no reason is itself refused.
-
-## Checking YAML and JSON key order
-
-`lint/yaml-keys` reads NUL-separated paths on stdin and, for each file whose keys are not in the order `yq -P 'sort_keys(..)'` writes, prints a unified diff from the file to its sorted form; it never writes, and fails where any file is unsorted or yq cannot read it. `lint/json-keys` does the same for JSON against `jq --sort-keys .`. With `--keep-order`, each checks a file whose key order is its own against the layout alone, `yq -P .` or `jq .`. After `--`, each checks against what its tool writes with the arguments given, which is how `runner/lint` passes `yq_args` and `jq_args`, so an override binds the check and the formatter alike. A repository gives each the same paths as its formatter, or one rewrites a file the other never checks.
+`lint/form-diff TOOL ARG...` reads NUL-separated paths on stdin and, for each file that differs from what `TOOL ARG... FILE` writes of it, prints a unified diff from the file to that form; it never writes, and fails where any file differs or the tool cannot read it. `runner/lint` runs it with `yq "${yq_args[@]}"` or `yq -P .` for YAML, and `jq "${jq_args[@]}"` or `jq .` for JSON, so an override binds the check and the formatter alike. Sorting YAML keys needs mikefarah's yq, since the Python yq has no `sort_keys`.
 
 ```sh
-git ls-files -z '*.yml' '*.yaml' | lib/shell-common/lint/yaml-keys
-git ls-files -z '*.json' | lib/shell-common/lint/json-keys
+git ls-files -z '*.yml' '*.yaml' | lib/shell-common/lint/form-diff yq -P 'sort_keys(..)'
+git ls-files -z '*.json' | lib/shell-common/lint/form-diff jq --sort-keys .
 ```
 
 ## Checking Kubernetes manifests
 
 `lint/kubernetes` reads NUL-separated manifest paths on stdin and gives each to kubeconform on its stdin, so a file with no `.yml`, `.yaml` or `.json` suffix, such as a secrets example, is checked too, under `-strict`, which refuses a duplicated key. It names each manifest kubeconform fails, and fails where any does.
 
-kubeconform reads its schemas from `/opt/kube-schemas/` in the image, one JSON file per kind, API group and version, named as kubeconform's `openapi2jsonschema.py` names them with `FILENAME_FORMAT='{kind}-{fullgroup}-{version}'`, such as `deployment-apps-v1.json`. A repository's Dockerfile writes them in a stage of their own, from the Kubernetes OpenAPI spec and the custom resource definitions its manifests use, each download checked against its hash, and copies `/opt/kube-schemas/` into the image that lints, so the lint needs no network.
-
 ```sh
 git ls-files -z '*.yaml' | lib/shell-common/lint/kubernetes
 ```
 
-`kubernetes/schemas SWAGGER DIR` writes those schemas into `DIR` from the OpenAPI spec a Kubernetes release publishes as `api/openapi-spec/swagger.json`: one file per kind, group and version, holding every definition the kind reaches, so each stands alone, and as strict as the API server, so an object with properties takes no others. It fails where two definitions would write the same file. A repository's schemas stage runs it beside kubeconform's `openapi2jsonschema.py`, which writes the custom resource definitions' schemas:
+kubeconform reads its schemas from `/opt/kube-schemas/` in the image, one JSON file per kind, API group and version, as `KIND-GROUP-VERSION.json`, `GROUP` the first part of the group's name and absent for the core group, such as `deployment-apps-v1.json` and `service-v1.json`. A repository's Dockerfile writes them in a stage of its own, each download checked against its hash, and copies `/opt/kube-schemas/` into the image that lints, so the lint needs no network: the schemas of its Kubernetes release from the `vVERSION-standalone-strict/` directory of [yannh/kubernetes-json-schema](https://github.com/yannh/kubernetes-json-schema), pinned to a commit, and those of the custom resource definitions its manifests use from kubeconform's `openapi2jsonschema.py`, with `FILENAME_FORMAT='{kind}-{fullgroup}-{version}'`, a name `lint/kubernetes` looks up first, so two whose groups share a first part never share a file:
 
 ```sh
-lib/shell-common/kubernetes/schemas swagger.json /opt/kube-schemas
-```
-
-## Checking Markdown links
-
-`lint/markdown-links` reads NUL-separated Markdown paths on stdin and reads each as `pandoc --from=gfm` does. It fails where an inline or reference link or image names a local file that does not exist, one the lint image's copy of the tree leaves out included, or that it cannot check, giving the reason, such as a name too long, where its anchor into one of the documents given names no heading in it, or where a document repeats a heading slug, each of which pandoc renders wrong in silence, where a local target is rooted at `/` or climbs with `..` out of the working directory, which is the repository's root as `bin/lint` runs it, and where a document cannot be read, is not UTF-8 or is nested too deeply to read. It names each finding as `lint/markdown-links: PATH:LINE:` or, for a repeated slug or a document it cannot read, `lint/markdown-links: PATH:`, then says how many documents, headings, file links and anchors it checked, and never writes. How it reads a document, such as which targets it checks and how it slugs and numbers headings, is stated in the docstrings of `lint/markdown-links`.
-
-Where it reads a document differently from pandoc 3.1.11.1, and where pandoc departs from CommonMark and GitHub, is listed at the top of `lint/markdown-links`.
-
-```sh
-git ls-files -z '*.md' | lib/shell-common/lint/markdown-links
+curl -fsSL https://raw.githubusercontent.com/yannh/kubernetes-json-schema/COMMIT/vVERSION-standalone-strict/deployment-apps-v1.json -o /opt/kube-schemas/deployment-apps-v1.json
 ```
 
 ## Checking a release version
 
-`lint/version-assert` fails unless `VERSION` names a release a mobile client can publish to both app stores: plain integers as major.minor, or major.minor.patch with `--parts 3`, never the `0.0` or `0.0.0` placeholder, and small enough for the build number derived from it. The default shape is at the top of `lint/version-assert`, and the build-number formula and its bounds in the comments above its checks.
+`lint/version-assert [--parts 2 | 3]` fails unless `VERSION` names a release a mobile client can publish to both app stores: plain integers as major.minor, or major.minor.patch with `--parts 3`, never the `0.0` or `0.0.0` placeholder, and small enough for the build number derived from it, as the head of `lint/version-assert` gives.
 
 ```sh
 VERSION=1.2.3 lib/shell-common/lint/version-assert --parts 3
@@ -446,7 +427,7 @@ VERSION=1.2.3 lib/shell-common/lint/version-assert --parts 3
 
 ## Checking files stay in Git LFS
 
-`github/lfs-pointers BASE` fails where a commit in `BASE..HEAD` stores a raw file at a path its `.gitattributes` route to Git LFS, as `git lfs fsck --pointers` finds it, naming each such file and commit. It checks every commit, since a file committed raw and removed later stays in the history, and an all-zero `BASE`, which a push event gives for a new branch, checks the whole history. A workflow runs it after a checkout that takes submodules and sets `fetch-depth: 0`, passing a pull request's base commit or, on a push, the branch's commit before it:
+`github/lfs-pointers BASE` fails where a commit in `BASE..HEAD` stores a raw file at a path its `.gitattributes` route to Git LFS, as `git lfs fsck --pointers` finds it. It checks every commit, since a file committed raw and removed later stays in the history, and an all-zero `BASE`, which a push event gives for a new branch, checks the whole history. It refuses a shallow clone. A workflow runs it after a checkout that takes submodules and sets `fetch-depth: 0`, passing a pull request's base commit or, on a push, the branch's commit before it:
 
 ```yaml
 - name: Check out
@@ -479,7 +460,7 @@ An agent's GitHub credential may be set up without the `workflow` scope or the W
   run: lib/shell-common/github/workflows-pending
 ```
 
-`github/workflows-approve` shows each proposal as a diff against its live workflow, asks on the terminal whether to approve it, moves each approved file into place, commits that move and pushes; what it refuses is at the top of `github/workflows-approve`. It needs only bash and git, so it runs from a fresh clone of the pushed branch. A repository's `Makefile` runs it on the host rather than in an image, since it asks on the terminal and pushes:
+`github/workflows-approve` shows each proposal as a diff against its live workflow, asks on the terminal whether to approve it, moves each approved file into place, commits that move as `Approve workflows` and pushes; what it refuses is at the top of `github/workflows-approve`. It needs only bash and git, so it runs from a fresh clone of the pushed branch. A repository's `Makefile` runs it on the host rather than in an image, since it asks on the terminal and pushes:
 
 ```make
 workflows-approve:
@@ -492,11 +473,11 @@ make workflows-approve
 
 ## Gating merges on reviews
 
-`github/review-gate` posts a pull request's review checks, each a check run named `review/REVIEWER/KIND` on its head commit, from what the reviewer has posted on the pull request, so a ruleset requiring them blocks a merge until each review is clean on the latest commit. Codex is the reviewer it knows, with the checks `review/codex/code` and `review/codex/security`. Each check waits while Codex has made no review of the head commit, or one is running, passes once a review of its kind, however it was started, came back clean on the head commit, and fails on anything else, any form of Codex's output it does not recognise included; the details are at the top of `github/review-gate`.
+`github/review-gate OWNER/REPO NUMBER` posts the check runs `review/codex/code` and `review/codex/security` on the head commit of a pull request, from what Codex has posted on it, so a ruleset requiring them blocks a merge until each review is clean on the latest commit. Each run reads the pull request afresh and posts those the base branch's rules require, and none where they require neither. Each check waits while Codex has made no review of the head or one is running, or while another open pull request shares the head, passes once Codex's review of its kind came back clean on the head, and fails otherwise, including after someone else edits a Codex comment, until it is deleted, or once the pull request's base has changed; the details are at the top of `github/review-gate`.
 
 The gate starts no review: a person comments `@codex review` on the pull request, or `@codex security review` for the security review alone, as the check's summary says.
 
-A check run counts towards a required check only when it comes from the GitHub App the rule names, which a workflow's own token is not, so the checks are posted with a token of a review app allowed to write checks and read pull requests and metadata, and nothing else. The gate makes only the calls GitHub lists for those permissions, so it reads the head commit through the pull request's commits, never the commit itself or the issue, which need Contents and Issues, and the workflow runs it only for a pull request. GitHub lists at most 250 commits of a pull request, so for a pull request with more the head is not among them and the run fails without posting any check; squashing or splitting the branch clears it.
+A check run counts towards a required check only when it comes from the GitHub App the rule names, which a workflow's own token is not, so the checks are posted with a token of a review app allowed to write checks and read pull requests and metadata, and nothing else.
 
 ### Setting a repository up
 
@@ -528,21 +509,15 @@ Once that is committed and pushed, approve it:
 make workflows-approve
 ```
 
-GitHub runs a `pull_request_target` or `issue_comment` workflow only from the default branch, so the gate starts once the approval reaches it. The workflow runs on each pull request event, a change of base and a closing included, and each comment on a pull request, always from the default branch's code, never the pull request's.
+GitHub runs a `pull_request_target` or `issue_comment` workflow only from the default branch, so the gate starts once the approval reaches it. The workflow runs, always from the default branch's code, never the pull request's, when a pull request is opened, reopened, edited, marked ready for review or pushed to, and when a comment on it is created, edited or deleted.
 
 That is why the gate takes `pull_request_target` rather than `pull_request`: under `pull_request`, GitHub runs the pull request's own copy of the workflow, which its author could change to take the review app's key, and gives a pull request from a fork no secrets at all.
 
-A public repository therefore needs an Actions event policy that explicitly allows `pull_request_target`. GitHub adds a default policy blocking that event on each public repository with no applicable event policy of its own, enforced from 2 December 2026 according to GitHub's [*Securely using `pull_request_target`*](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target) (read 2026-11-20); until then the policy runs in evaluate mode, so runs go on. While it blocks the event, each run of the gate fails to start, as `startup_failure`, so neither its `review` check nor the review checks arrive, and a ruleset requiring them blocks every merge. A private or internal repository is unaffected.
+A public repository therefore needs an Actions event policy that explicitly allows `pull_request_target`. GitHub adds a default policy blocking that event on each public repository with no applicable event policy of its own, enforced from 2 December 2026 according to GitHub's [*Securely using `pull_request_target`*](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target) (read 2026-11-20). While it blocks the event, each run of the gate fails to start, as `startup_failure`, so neither its `review` check nor the review checks arrive, and a ruleset requiring them blocks every merge. A private or internal repository is unaffected.
 
 Add the policy under the repository's Settings, Actions, Policies, or an organisation's for the repositories it owns, or through the REST endpoints `/repos/OWNER/REPO/actions/policies` or `/orgs/ORG/actions/policies`, as a rule of type `restrict_action_events`. Such a rule lets workflows run only on the events it allows, so its `allowed_events` lists every event any of the repository's workflows uses, not `pull_request_target` alone: the gate's `pull_request_target` and `issue_comment`, and each other workflow's, such as `push`, `pull_request`, `schedule` or `workflow_dispatch`. The fields are in GitHub's [*REST API endpoints for GitHub Actions policies*](https://docs.github.com/en/rest/actions/policies). GitHub's documentation does not say whether a repository a personal account owns has the Policies page or its endpoint; where neither is there, the policy comes from an organisation owning the repository, so transferring it to one, or asking GitHub Support, is what remains.
 
-The checks posted are those the base branch's rules require. To post others as well, such as to try the gate before any rule requires its checks, set the Actions variable `REVIEW_GATE_CHECKS` to name them, separated by spaces, tabs or newlines:
-
-```sh
-gh variable set REVIEW_GATE_CHECKS --body 'review/codex/code review/codex/security'
-```
-
-The workflow is copied rather than shared because GitHub reads workflows only from the repository's own tree, where a submodule is only a commit id, so neither a symbolic link into `lib/shell-common` nor a workflow inside it can serve. The copy holds only what must be there and changes rarely: the triggers, concurrency, permissions, the step minting the review app's token and the step running the gate. The copy is a workflow, which only a person may change, while the submodule's pin and `.gitmodules` change with an ordinary commit, so neither step runs code from the submodule. The token step mints the token by an action pinned by full SHA, so the private key never leaves the workflow. The last step runs the composite action `github/review/action.yml`, which runs the gate, from this library pinned by full SHA, never from the submodule: it holds the token, valid for an hour, for this repository and the gate's two permissions, enough to post passing review checks on any open pull request, so a change to the gate's code reaches a repository only through a workflow approval. The cost is that each move of the gate's pin needs one: the copy's `# TRACK USES` lines let `docker/upgrade` re-pin its token action and the gate with the repository's other workflows (*Upgrading the library*), proposing the copy for approval, while any other change to the template, to its triggers, job settings or either step's inputs, reaches a repository only when it copies the template again.
+The workflow is copied rather than shared because GitHub reads workflows only from the repository's own tree, where a submodule is only a commit id. The copy is a workflow, which only a person may change, while the submodule's pin changes with an ordinary commit, so neither of its steps runs code from the submodule. The token step mints the token by an action pinned by full SHA, so the private key never leaves the workflow. The last step runs the gate as the composite action `github/review/action.yml` from this library pinned by full SHA: it holds the token, enough to post passing review checks on any open pull request, so a change to the gate's code reaches a repository only through a workflow approval. The copy's `# TRACK USES` lines let `docker/upgrade` propose both pins moved with the repository's other workflows (*Upgrading the library*), while any other change to the template reaches a repository only when it copies the template again.
 
 ## Checking out private submodules in CI
 
@@ -579,13 +554,13 @@ In each workflow that checks out the submodules, a step mints the token before t
     token: ${{ steps.submodules-token.outputs.token }}
 ```
 
-The checkout fetches a submodule whose URL in `.gitmodules` begins `git@github.com:` over HTTPS, so the token serves whichever form the URL takes. The token is valid for an hour and revoked when the job ends.
+The checkout fetches a submodule whose URL in `.gitmodules` begins `git@github.com:` over HTTPS, so the token serves whichever form the URL takes. The token is revoked when the job ends.
 
 The job then runs the branch's own code, such as its build and tests, with the private submodules' files already in the workspace, where that code can print or upload them; removing the credential does not remove the files. So the recipe gives everyone who can push a branch to the repository, people and apps alike, read access to every repository the token lists, and suits a repository where all of them may read those repositories. Where some may not, the private submodules are fetched only in a job that runs no code a pull request controls, such as one on a push to the default branch. A pull request from a fork gets no secret, so its author gains nothing, unless a private repository's Actions settings turn on "Send secrets to workflows from pull requests" among its fork pull request workflow options, which hands the key to the fork's author; this recipe needs that option off.
 
 The step stays in each workflow, by an action pinned by full SHA, and never moves into an action in a submodule, for the reason the review app's token step stays in the gate's copy (*Setting a repository up*): a pull request's workflow runs the pull request's own submodule pin, which an ordinary commit can move to any commit, so code there would receive the key, while the workflow itself only a person may change.
 
-The workflow names the tag each action follows on comment lines at its top, so `docker/upgrade` re-pins the token step and the checkout with the repository's other workflows (*Upgrading the library*):
+The workflow names the tag each action follows, so `docker/upgrade` re-pins the token step and the checkout with the repository's other workflows (*Pinning versions*):
 
 ```yaml
 # TRACK USES actions/checkout@v7
@@ -594,11 +569,11 @@ The workflow names the tag each action follows on comment lines at its top, so `
 
 ## Building and pushing images
 
-The `docker/` scripts that build or push tagged images, or log in, such as `docker/build-dev-latest` and `docker/login`, read the image repository, such as `ghcr.io/OWNER/NAME`, from a `.dockerrepo` file at the calling repository's root.
+The `docker/` scripts that build or push tagged images, `docker/build` and `docker/build-tags`, read the image repository, such as `ghcr.io/OWNER/NAME`, from a `.dockerrepo` file at the calling repository's root.
 
-They run from that root, building the `Dockerfile` there, and tag each image from the branch checked out. On a detached HEAD, as in a pull request or a tag push, the tag is the first of CircleCI's `CIRCLE_BRANCH` and `CIRCLE_TAG`, then GitHub Actions' `GITHUB_HEAD_REF` and `GITHUB_REF_NAME`, that is set and not empty. With none, a script that pushes fails before building, so a registry collects no image for every commit built, while `docker/build-dev-latest-nopush`, `docker/build-dev-stable-nopush` and `docker/build-tags-nopush`, which push nothing, tag the image by the short commit id, so a project's tests still build during a bisect or a rebase.
+They run from that root, building the `Dockerfile` there, and tag each image from the branch checked out. On a detached HEAD, as in a pull request or a tag push, the tag is the first of CircleCI's `CIRCLE_BRANCH` and `CIRCLE_TAG`, then GitHub Actions' `GITHUB_HEAD_REF` and `GITHUB_REF_NAME`, that is set and not empty. With none, a run with `--push` fails before building, so a registry collects no image for every commit built, while one without tags the image by the short commit id, so a project's tests still build during a bisect or a rebase.
 
-The name is fitted to Docker's tag grammar: each character other than an ASCII letter, a digit, `_`, `.` or `-` is written as `-`, so `feature/a+b` tags as `feature-a-b`; any leading `.` or `-` is dropped; and the tag is cut to 124 characters, leaving room for a `.dev` or `.prd` suffix.
+The name, like a pull request's base branch, is fitted to Docker's tag grammar: each character other than an ASCII letter, a digit, `_`, `.` or `-` is written as `-`, so `feature/a+b` tags as `feature-a-b`; any leading `.` or `-` is dropped; and the tag is cut to the length Docker allows, with room left for any `.STAGE` suffix.
 
 Each build passes the `GIT_DESCRIBE` build argument, which a `Dockerfile` reads with `ARG GIT_DESCRIBE` to stamp the image with the commit it was built from. Every script takes it from `docker/describe`: what `git describe` prints, with `-dirty` added for a tree with changes, untracked files and submodules included, or empty where no tag describes HEAD, any other git failure stopping the build. A `Dockerfile` that needs a version refuses an empty `GIT_DESCRIBE` where it stamps the image.
 
@@ -629,27 +604,21 @@ Each build also passes the `IMAGE_SOURCE` build argument, the building checkout'
 lib/shell-common/docker/build-compose --profile test
 ```
 
-`docker/build-dev-latest-nopush` builds the `Dockerfile`'s `dev` stage as `REPO:TAG.dev`, and `docker/build-dev-latest` builds it the same way, then pushes it. `docker/build-prd-latest` builds the `prd` stage as `REPO:TAG.prd` and pushes it. `docker/build-tags-nopush` builds the last stage, the one `docker/build-tags` pushes, as `REPO:TAG` and pushes nothing, taking its build cache from the branch's own and the `latest` images, their `.dev` and `.prd` ones included; it prints the image's name on stdout, with the build's output on stderr, so a workflow can run the image it built. The `-stable` forms, `docker/build-dev-stable-nopush`, `docker/build-dev-stable` and `docker/build-prd-stable`, build the same tags as their `-latest` counterparts and push where those do, taking their build cache from the `testing` and `stable` images as well as the branch's own and the `latest` ones (*Releasing*). Each image carries its cache inline, so a later build reads it from the registry.
+`docker/build STAGE` builds the `Dockerfile`'s stage `STAGE` as `REPO:TAG.STAGE`, taking its build cache from the branch's own `.dev` and `.STAGE` images and, in a GitHub pull request, from those of its base branch, which GitHub Actions names in `GITHUB_BASE_REF`; `--push` then pushes it. Each image carries its cache inline, so a later build reads it from the registry.
 
 ```sh
-lib/shell-common/docker/build-prd-latest
+lib/shell-common/docker/build prd --push
 ```
 
-`docker/build-tags` builds the `Dockerfile`'s last stage, tags it `REPO:TAG` and, where HEAD is exactly on an annotated tag and the tree has no changes, also with that release, then pushes each tag, naming it on stderr. A release of digits and dots with an optional leading `v` adds each shorter prefix of it too, so `v1.2.3` adds `v1.2.3`, `v1.2` and `v1`; any other, such as the prerelease `v1.2.3-rc.1`, is added under its full tag alone. With no annotated tag reachable from HEAD it fails before building.
+`docker/build-tags` builds the `Dockerfile`'s last stage, tags it `REPO:TAG` and, where HEAD is exactly on an annotated tag and the tree has no changes, also with that release, taking its build cache from those tags, the branch's own `.dev` and `.prd` images and, in a GitHub pull request, its base branch's `.dev`, `.prd` and plain images. A release of digits and dots with an optional leading `v` adds each shorter prefix of it too, so `v1.2.3` adds `v1.2.3`, `v1.2` and `v1`; any other, such as the prerelease `v1.2.3-rc.1`, is added under its full tag alone. `--push` then pushes each tag, and fails before building where no annotated tag is reachable from HEAD. It prints `REPO:TAG` on stdout, with the build's and pushes' output on stderr, so a workflow can run the image it built.
 
 ```sh
-lib/shell-common/docker/build-tags
-```
-
-`docker/login` logs in to the registry `.dockerrepo` names, or to Docker Hub where it names none, as `DOCKER_USERNAME`, passing `DOCKER_PASSWORD` on standard input; it fails before calling Docker where either is unset or empty. It reads only `.dockerrepo` and needs no tag, so it runs on a detached HEAD with no CI variable set.
-
-```sh
-lib/shell-common/docker/login
+lib/shell-common/docker/build-tags --push
 ```
 
 ## Working across projects
 
-The `project/` scripts work on a repository that holds several projects as submodules, released together under one version. The repository lists the projects they sweep in a `.projects` file at its root, one submodule path per line. A submodule that is third-party, or versioned on its own, is left out of the list, so it is neither built nor tagged.
+The `project/` scripts work on a repository that holds several projects as submodules, released together under one version. Its `.projects` file, at the root, lists the projects they sweep, one submodule path per line. A submodule that is third-party, or versioned on its own, is left out, so it is neither built nor tagged.
 
 `.projects`:
 
@@ -658,7 +627,7 @@ api
 web
 ```
 
-`project/each` runs a command in every listed project, then in the repository itself, and `project/each-without-project` runs it in the listed projects alone. Both run from the repository's top level whichever directory they are called from, and fail outside a git repository. Every entry is checked before any command runs: one that is not a submodule, or a submodule that is not checked out, stops the sweep with nothing run. Without `.projects`, `project/each` runs the command in the repository alone. Both name each project, and `project/each` the repository too, on stderr before the command runs there, so stdout carries only the command's output.
+`project/each` runs a command in every listed project, then in the repository itself, and `project/each-without-project` in the listed projects alone. Both run from the top level wherever they are called, and check every entry they sweep before running anything: one that is not a submodule, or not checked out, stops the sweep. Each names the project on stderr before running the command there, so stdout carries only the command's output. Without `.projects`, `project/each` runs the command in the repository alone, and `project/each-without-project` fails rather than sweep nothing. `--from PROJECT`, given to `project/each-without-project` first, starts the sweep at `PROJECT`, named as `.projects` lists it.
 
 ```sh
 lib/shell-common/project/each git status --short
@@ -666,99 +635,98 @@ lib/shell-common/project/each git status --short
 
 `project/submodule-init` checks out each submodule not yet checked out, at the commit the repository records, and brings the URL of each initialised submodule in line with `.gitmodules`.
 
-```sh
-lib/shell-common/project/submodule-init
+`project/pull` fast-forwards the repository, then checks out every submodule, recursively, at the commit its parent records, initialising any added upstream. A diverged branch, or uncommitted work in a submodule that the checkout would overwrite, stops it.
+
+`project/upgrade-pull` fast-forwards the repository, then every submodule, listed or not and recursively, to the default branch its origin names at the time, initialising any added upstream. A branch with no upstream, or whose upstream is gone, as a merged pull request's, follows origin's default branch instead. A diverged branch or a detached HEAD stops it. Run from a branch other than the repository's default, it checks out a branch of the same name in each listed project, ready for a pull request: a local one as it stands, else a new one from origin's default branch, with no upstream. Any submodule already on a branch of that name stays there. A branch of that name only on a project's origin stops it before any submodule moves, since the sweep would run that branch's `Makefile`; check it out by hand once reviewed. Nothing is pushed.
+
+`project/start` brings up the Compose services of the repository and of each listed project that has any, waiting for each to run or turn healthy, then lists its containers; `project/stop` stops them. It starts the images present, so it runs what `make build` has just built; `--pull` first pulls each image Compose does not build. A Compose file Compose cannot read stops the sweep. `DC_WAIT_TIMEOUT` sets, in seconds, how long it waits on each project.
+
+The repository builds and upgrades its projects from its own `Makefile`. Each listed project declares every target swept, empty where it has nothing to do, so a missing one fails in make. `projects-build` builds the commits the repository records; `projects-upgrade` first moves every submodule on, and pulls the images Compose does not build:
+
+```make
+SWEEP = lib/shell-common/project/each-without-project
+
+projects-build:
+	$(SWEEP) $(MAKE) build
+	lib/shell-common/project/start
+	lib/shell-common/project/stop
+projects-upgrade:
+	lib/shell-common/project/upgrade-pull
+	$(SWEEP) $(MAKE) upgrade
+	$(MAKE) projects-upgrade-post
+projects-upgrade-post:
+	$(SWEEP) $(MAKE) build
+	lib/shell-common/project/start --pull
+	lib/shell-common/project/stop
 ```
 
-`project/pull` brings the repository in line with its origin and moves no submodule to a commit the repository does not record: it fast-forwards the repository, then checks out every submodule, recursively, at the commit its parent records, initialising any added upstream. A branch that has diverged, or uncommitted work in a submodule that the checkout would overwrite, stops it.
+Where one project's upgrade stops the sweep, finish that project with its own `make upgrade-post` once fixed, then resume from the next listed project, or, where it was the last, run only the second line:
 
 ```sh
-lib/shell-common/project/pull
+lib/shell-common/project/each-without-project --from web make upgrade
+make projects-upgrade-post
 ```
 
-`project/upgrade-pull`, which `project/upgrade` runs, does the upgrade's moving instead: it fast-forwards the repository, then every submodule, listed or not and recursively, to the default branch its origin names at the time, and checks out any submodule added upstream. A branch with no upstream, such as one made for the sweep, or whose upstream its remote no longer holds, as once a merged pull request's branch is deleted, is fast-forwarded to origin's default branch instead, so one merged by a merge commit follows it. A branch that has diverged, such as one merged by squash or rebase whose own commits origin's default branch lacks, or a detached HEAD, stops it. Run from a branch other than the repository's default, it checks out a branch of the same name in each listed project instead, so that every project's upgrade lands on a branch ready for a pull request, as a default branch protected for pull requests needs: a local one is taken as it stands, and a new one starts from origin's default branch, with no upstream. A branch of that name only on a project's origin stops it before any submodule moves, since the upgrade would run that branch's `Makefile`; it is checked out by hand once reviewed. Nothing is pushed.
-
-`project/start` brings up the Compose services of the repository and of each listed project that has a Compose file and a service to start, waiting for each to run or turn healthy, then lists that project's containers, and `project/stop` stops them. It starts the images already present, so it runs what `make build` has just built rather than a registry's image under the same tag; with `--pull`, it first pulls each image Compose does not build. A Compose file Compose cannot read stops the sweep. `DC_WAIT_TIMEOUT` sets, in seconds, how long `project/start` waits on each project; its default is set in `project/start`.
-
-```sh
-DC_WAIT_TIMEOUT=600 lib/shell-common/project/start
-```
-
-`project/build` builds the commits the repository records, moving no submodule: it runs `make build` in each listed project that declares a `build` target, then starts and stops the services. A listed project not checked out stops it. `project/upgrade` first runs `project/upgrade-pull`, then `make upgrade` before `make build`, running make under `script` so the tools it drives see a terminal, and starts the services with `project/start --pull` and stops them; only it moves submodules and pulled images to new versions. A project whose `Makefile` lacks the target is passed over; any other make failure, or a project with no `Makefile`, stops the sweep. Both must be called from the top level, where they read `.projects`, and refuse to run without it.
-
-```sh
-lib/shell-common/project/upgrade
-```
-
-Where one project's upgrade stops the sweep, that project is finished with its own `make upgrade-post` once fixed, and the sweep resumed from the next listed project, named as `.projects` lists it. The pull runs again, the upgrade stage passes over the projects listed before the one named, and the rebuild, start and stop cover every project. A name not listed stops it after the pull, before any upgrade runs.
-
-```sh
-lib/shell-common/project/upgrade --from app-c
-```
-
-Where the project that stopped the sweep is the last one listed, there is no next project to name, so once it is finished the sweep is resumed with `--skip-upgrade` instead: the pull runs again, no project's upgrade runs, and the rebuild, start and stop cover every project.
-
-```sh
-lib/shell-common/project/upgrade --skip-upgrade
-```
-
-A repository that sweeps projects and also pins a `Dockerfile` and workflows of its own (*Upgrading the library*) re-pins them after the sweep, in a target of its own, rather than in `upgrade-pre`. `project/upgrade` pulls the repository first, and a proposed workflow is the whole file, built from the live one as checked out, so one built before the pull would lack origin's newer edits to it and undo them once approved; the pull would also be refused where it brings a change to a file the re-pinning has just written.
+A repository that also pins a `Dockerfile` and workflows of its own (*Upgrading the library*) re-pins them after the sweep, in a target of its own, rather than in `upgrade-pre`: `project/upgrade-pull` pulls the repository, and a proposed workflow is the whole file, built from the live one, so one built before the pull would undo origin's newer edits once approved, and the pull would refuse a change to a file the re-pinning has just written.
 
 ```make
 UPGRADE_SUBMODULES = lib/shell-common
 
-# Guarded before the submodule update where the guard is checked out, since the
-# update would move a submodule an unfinished upgrade advanced back to the
-# commit the tree records; and again after it, for a fresh clone, where the
-# update is what checks the guard out. Only upgrade-pin writes the record here,
-# so the guard refuses an unfinished upgrade only once upgrade-pin has run.
 upgrade-pre:
-	if [ -e lib/shell-common/docker/upgrade-guard ]; then lib/shell-common/docker/upgrade-guard tmp/upgrade.record; fi
+	test -z "$$(git status --porcelain)"
+	mkdir -p tmp && touch tmp/upgrading
 	git submodule sync $(UPGRADE_SUBMODULES) && git submodule update --init --checkout --recursive $(UPGRADE_SUBMODULES)
-	lib/shell-common/docker/upgrade-guard tmp/upgrade.record
 	lib/shell-common/project/submodule-upgrade $(UPGRADE_SUBMODULES)
 upgrade-pin:
 	lib/shell-common/github/workflows-pending
-	lib/shell-common/docker/upgrade --record tmp/upgrade.record Dockerfile .github/workflows/*.yml
+	lib/shell-common/docker/upgrade Dockerfile .github/workflows/*.yml
 upgrade:
 	$(MAKE) upgrade-pre
-	lib/shell-common/project/upgrade
+	$(MAKE) projects-upgrade
 	$(MAKE) upgrade-pin
 	$(MAKE) upgrade-post
-```
-
-The sweep's start and stop then run the repository's own services on the old pins; `upgrade-post` builds, formats and tests the new ones as in *Upgrading the library*, but commits `.` with an `--except` for each listed project, whose pointers a release commits, so an untracked file left in the tree is still refused:
-
-```make
 upgrade-post:
+	$(MAKE) upgrade-check
 	$(MAKE) build
 	$(MAKE) format
 	$(MAKE) test
-	lib/shell-common/docker/upgrade-commit $(foreach p,$(shell cat .projects),--except $(p)) tmp/upgrade.record .
+	$(MAKE) upgrade-commit
+# Refuses, listing it, an untracked file docker/upgrade does not write, such as
+# a credential.
+upgrade-check:
+	test -e tmp/upgrading
+	! git ls-files -o --exclude-standard -- Dockerfile.lock .github/workflows.new \
+		| grep -Ev -e '^Dockerfile\.lock/[^/]+/(package(-lock)?\.json|requirements\.txt)$$' \
+		-e '^\.github/workflows\.new/[^/.][^/]*\.ya?ml$$'
+upgrade-commit:
+	git add -u -- . $(addprefix :!,$(shell cat .projects))
+	git add -A -- Dockerfile.lock $(wildcard .github/workflows.new)
+	git diff --cached --quiet || git commit -m 'Upgrade pins'
+	rm tmp/upgrading
 ```
 
-Where a listed project's upgrade stops the sweep, the repository's own `make upgrade-pin` and `make upgrade-post` run last, after the resumed sweep completes: the resumed sweep's pull can move the library's submodule again, and `docker/upgrade-commit` removes the record once it has used it, so an `upgrade-post` run before the resume would leave any such move with no record to commit it by.
+The sweep's start and stop then run the repository's own services on the old pins; `upgrade-post`, as in *Upgrading the library*, builds, formats and tests the new ones, and commits all but the listed projects' moved pointers, which point at their unpushed sweep commits until a release pushes the projects and commits the pointers as `Release TAG` (*Releasing*). Where a listed project's upgrade stops the sweep, `make upgrade-pin` and `make upgrade-post`, the rest of `upgrade`, run once the resumed sweep completes.
 
 ## Releasing
 
-`project/release-create-latest [TAG]` releases onto `latest`, and `project/release-create-stable [TAG]` releases onto `testing` before fast-forwarding `stable` to the tag. Given no `TAG`, either takes one and names it on stderr. Where nothing has moved since `HEAD`, a `HEAD` committed as `Release TAG` gives that `TAG`, so running a failed release again finishes it, and any other tagged `HEAD` is refused. Otherwise the tag is the one `project/tag-next` prints, which fails where no project holds a `MAJOR.MINOR` tag yet, so the first release names its tag. An empty `TAG` is refused with the usage.
+`project/release BRANCH [TAG]`, run on `BRANCH`, such as `latest`, `main` or `master`, releases `HEAD` there as `TAG` in every project `.projects` lists and in the repository itself, and given no `TAG` takes the one `project/tag-next` prints, naming it on stderr. A repository names its branch in its own `Makefile`, so `make release` or `make release TAG=1.2` releases it:
 
-Both refuse a tree carrying anything but the pointers of the projects `.projects` lists, such as a submodule's own work, nested submodules' included whatever `submodule.<name>.ignore` says. Neither pulls: each moves the release branch in every listed project and in the repository itself to the commit checked out there, so a release run from another branch releases that branch's commits, and a branch there or on origin holding a commit the release lacks stops it before anything moves, since only `project/upgrade` brings new commits in. So does a release branch checked out in another worktree. `project/release-create-stable` checks `stable` the same way before anything moves, so an origin without it, a `stable` with commits of its own or one held in another worktree stops the release before `testing` or the tag is pushed.
-
-Each commits the pointers the tree has moved as `Release TAG`, with a line for each pointer move as the body, as `PATH OLD..NEW (direction)`, then signs the tag with `git tag -s` in every project, so a signing key must be available before either runs. Only then is anything pushed: each project's release branch goes to its origin with the tag in one atomic push, so an origin that refuses either takes neither. Projects are pushed one after another, so a refusal leaves those pushed before it released. `project/release-create-stable` then pushes `stable` on its own. A release that failed once its tag was signed in any project is finished by running it again with the same tag, which signs the tag where it is missing and pushes what an origin lacks; it is refused where a project's tag is not on its `HEAD`.
-
-```sh
-lib/shell-common/project/release-create-latest 1.2
-lib/shell-common/project/release-create-latest
+```make
+release:
+	lib/shell-common/project/release latest $(TAG)
 ```
 
-A new release's tag that already exists in any project, locally or on its origin, is refused before any project moves or anything is committed, so every origin must be reachable; one that does not answer within the limit `project/tag-list-origin` sets, which `project/tag-create` runs in every project, stops the release. So does a tag not of the `MAJOR.MINOR` form where any project holds one, since `project/tag-next` would pass it over. Once `HEAD` is `Release TAG`, made by its caller or a failed run, or the tag is signed in any project, a pointer moved since is refused rather than committed as a second `Release TAG`; while `HEAD` is the `Release TAG` commit of a tag the repository's origin lacks, a release under another tag is refused. `project/tag-list` lists the latest tags across every project.
+Before anything moves, a release refuses a tree carrying anything but the pointers of the projects `.projects` lists, printing it, such as a submodule's own work, nested submodules' included, whatever `submodule.<name>.ignore` says; and, in any of them, a merge, cherry-pick, revert or `git am` in progress, a `TAG`, there or on its origin, that is not on the commit to release, and a `BRANCH` its origin lacks or would not take as a fast-forward, so nothing is pulled in. It names on stderr the submodules `.projects` does not list, which it does not release.
+
+It then commits the pointers the repository's tree has moved as `Release TAG`, signs the tag with `git tag -s` wherever it is not on `HEAD`, so a signing key must be available, and pushes the tag with `HEAD` as `BRANCH` to each origin in one atomic push, so an origin that refuses either takes neither. Projects are pushed one after another, the repository last, so a refusal leaves those pushed before it released. Each step passes over what is done, so running a failed release again with the same `TAG` finishes it.
+
+`project/tag-list` lists the latest tags across every project.
 
 ```sh
 lib/shell-common/project/tag-list
 ```
 
-`project/tag-next` prints the tag after the newest `MAJOR.MINOR` tag across every project, its minor raised by one, so `1.9` is followed by `1.10`, and fails where there is none:
+`project/tag-next` prints the tag after the newest `MAJOR.MINOR` tag across every project, its minor raised by one, so `1.9` is followed by `1.10`, and fails where there is none, so the first release names its tag:
 
 ```sh
 lib/shell-common/project/tag-next
@@ -766,7 +734,7 @@ lib/shell-common/project/tag-next
 
 ## Checking Ansible
 
-`ansible/test` runs ansible-lint, which also syntax-checks each playbook, and `ansible/format` applies its fixes, both from the repository's root with the same options, set in `ansible/lint-args`: offline, which from ansible-lint 24.9.0 also skips its check for a newer ansible-lint (*Turning off update checks and self-upgrades*), warnings failing, the current directory as the project root, and `lib/` and vault files left out. Each takes the paths to lint after its options, the whole tree when given none, and an Ansible setting the run needs, such as `ANSIBLE_CONFIG` where `ansible.cfg` is not at the root, comes from the environment; `ansible/format` passes when ansible-lint exits 8, having fixed every finding.
+`ansible/test` runs ansible-lint, which also syntax-checks each playbook, and `ansible/format` applies its fixes, both from the repository's root with the same options: offline (*Turning off update checks and self-upgrades*), warnings failing, the current directory as the project root, and `lib/` and vault files left out. Each takes the paths to lint, the whole tree when given none, and an Ansible setting the run needs, such as `ANSIBLE_CONFIG` where `ansible.cfg` is not at the root, comes from the environment; `ansible/format` passes when ansible-lint exits 8, having fixed every finding.
 
 ```sh
 lib/shell-common/ansible/test
@@ -774,7 +742,7 @@ lib/shell-common/ansible/test
 
 ansible-lint caches in `./.ansible/` where it can write there, and no option moves it. In a container that mounts the source by path, the cache stays in the container; a repository that runs the scripts on the host lists `/.ansible/` in its `.gitignore`.
 
-`ansible/inventory-ssh-known-hosts` is a dynamic inventory listing every host in a `known_hosts` file whose first name ends in `.DOMAIN`. Ansible passes an inventory only `--list` or `--host`, so a wrapper script of the repository's own gives the file and domain before them. Each host is listed once, and one ssh records on another port, as `[host.example.com]:2222`, gets that port as `ansible_port`; a host on two ports, a bare name counting as port 22, fails the run, as does a file with no host matched. A wildcard or negated name, a hashed name and a `@cert-authority` or `@revoked` line name no single host, so none is listed:
+`ansible/inventory-ssh-known-hosts` is a dynamic inventory listing every host in a `known_hosts` file whose first name ends in `.DOMAIN`. Ansible passes an inventory only `--list` or `--host`, so a wrapper script of the repository's own gives the file and domain before them. Each host is listed once, and one ssh records on another port, as `[host.example.com]:2222`, gets that port as `ansible_port`; a host on two ports, a bare name counting as port 22, fails the run, as does `--list` with no host matched. A wildcard or negated name, a hashed name and a `@cert-authority` or `@revoked` line name no single host, so none is listed:
 
 ```sh
 lib/shell-common/ansible/inventory-ssh-known-hosts ~/.ssh/known_hosts example.com --list
@@ -782,7 +750,7 @@ lib/shell-common/ansible/inventory-ssh-known-hosts ~/.ssh/known_hosts example.co
 
 ## Installing Helm charts
 
-`helm/upgrade REPO URL CHART RELEASE NAMESPACE VERSION [HELM_ARG...]` adds the chart repository `URL` as `REPO`, updates it, then installs or upgrades `RELEASE` in `NAMESPACE`, creating the namespace where it is missing, at chart `VERSION`, passing each `HELM_ARG`, such as `--values FILE`, to `helm upgrade` before `--version`. `VERSION` is an exact chart version or a Helm semver constraint, such as `'^1'` for the newest stable 1.x or `'*'` for the newest stable version; a range takes pre-releases only where it names one, as `'>=2.0.0-0'` does. It names the kubeconfig's current context on stderr first, so a run shows which cluster it touched. Once the repository is updated, it resolves `VERSION` through `helm search repo`, which reads only the cached repository indexes, `REPO`'s just refreshed, and downloads nothing, so it needs none of the download options a `HELM_ARG` may carry, such as `--ca-file`, and picks the version `helm upgrade` would: of the chart's versions `VERSION` allows, the one spelt exactly as `VERSION`, else the newest. It names that version on stderr, after `helm/upgrade: chart REPO/CHART`, and passes it as `--version`, so a run shows what it installed and the same version can go unchanged to another cluster; it fails, naming the chart, where no version matches, the search fails or its output cannot be read. Helm waits for the release's resources to be ready, then rolls a failed upgrade back to the last release that succeeded, or uninstalls a failed first install, so the exit status is the rollout's, where without the wait Helm exits 0 once the manifests are applied. It needs Helm 4, whose `--rollback-on-failure` it passes, and kubectl:
+`helm/upgrade REPO URL CHART RELEASE NAMESPACE VERSION [HELM_ARG...]` adds the chart repository `URL` as `REPO`, updates it, then installs or upgrades `RELEASE` in `NAMESPACE`, creating the namespace where it is missing, at chart `VERSION`, passing each `HELM_ARG`, such as `--values FILE`, to `helm upgrade` before `--version`. `VERSION` is an exact chart version or a Helm semver constraint, such as `'^1'` for the newest stable 1.x. It names the kubeconfig's current context on stderr first and lists the release with `helm list` last, so a run shows which cluster it touched and the chart version it installed; a `HELM_ARG` such as `--kube-context` that aims `helm upgrade` at another cluster is not reflected in either. It passes `--wait` and `--rollback-on-failure`:
 
 ```sh
 lib/shell-common/helm/upgrade example https://charts.example.com app app apps 1.2.3 --values values.yml
@@ -791,7 +759,7 @@ lib/shell-common/helm/upgrade example https://charts.example.com app app apps '^
 
 ## Planning and applying Terraform
 
-Each `terraform/` script exports `CHECKPOINT_DISABLE=1` before running Terraform, which otherwise asks HashiCorp's Checkpoint service for a newer release and security bulletins from a background request on any command whose cached answer is over 48 hours old, which a short command may not finish (*Turning off update checks and self-upgrades*).
+Each `terraform/` script exports `CHECKPOINT_DISABLE=1` before running Terraform (*Turning off update checks and self-upgrades*).
 
 `terraform/format` formats every Terraform file under the directory it is called from.
 
@@ -799,25 +767,25 @@ Each `terraform/` script exports `CHECKPOINT_DISABLE=1` before running Terraform
 lib/shell-common/terraform/format
 ```
 
-`terraform/upgrade PLATFORM...` moves each provider of the configuration there to the newest version its constraints admit, initialising with no backend, so it needs no credentials, locks each for every platform given, and prints each move on stdout as `PROVIDER OLD -> NEW`, for `docker/upgrade-record`:
+`terraform/upgrade PLATFORM...` moves each provider of the configuration there to the newest version its constraints admit, initialising with no backend, so it needs no credentials, and locks each for every platform given; `git diff .terraform.lock.hcl` shows what moved:
 
 ```sh
 lib/shell-common/terraform/upgrade linux_amd64 darwin_arm64
 ```
 
-`terraform/test-cli` checks the configuration without reading any state: it fails on any unformatted file, showing the diff, then initialises with no backend and the dependency lock file, `.terraform.lock.hcl`, read-only, validates and runs `terraform test`. Initialising fails where the committed lock would change, such as where a version constraint no longer admits the provider version locked, or no lock is committed for a provider the configuration needs, since only `terraform/upgrade` moves a provider; a plain `terraform init`, run by hand and its lock file committed, adds an entry that is missing and moves none. It saves no plan, and first removes any `.terraform.plan` it finds in the directory it runs from, saying so, so that `terraform/deploy-cli` cannot apply a plan left by an earlier run. `terraform test` runs what the repository's test files declare, which can create real infrastructure where a `run` block applies without mocked providers.
+`terraform/test-cli` checks the configuration without reading any state: it fails on any unformatted file, showing the diff, then initialises with no backend and the dependency lock file, `.terraform.lock.hcl`, read-only, validates and runs `terraform test`. Initialising fails where the committed lock would change, such as where a version constraint no longer admits the provider version locked, or no lock is committed for a provider the configuration needs, since only `terraform/upgrade` moves a provider. It saves no plan, and first removes any `.terraform.plan` in the directory it runs from, so that `terraform/deploy-cli` cannot apply a plan left by an earlier run. `terraform test` runs what the repository's test files declare, which can create real infrastructure where a `run` block applies without mocked providers.
 
 ```sh
 lib/shell-common/terraform/test-cli
 ```
 
-`terraform/plan-cli` removes any earlier `.terraform.plan`, initialises with the lock file read-only, failing as `terraform/test-cli` does where the committed lock would change, so that `terraform/deploy-cli` applies no provider version that was never committed, and plans, saving the plan as `.terraform.plan` in the directory it runs from, the repository's root as called. A failed run leaves no earlier plan behind. The repository's `.gitignore` names `/.terraform.plan`, so the plan is never committed.
+`terraform/plan-cli` removes any earlier `.terraform.plan`, initialises with the lock file read-only, failing as `terraform/test-cli` does where the committed lock would change, so that `terraform/deploy-cli` applies no provider version that was never committed, and plans, saving the plan as `.terraform.plan` in the directory it runs from. A failed run leaves no earlier plan behind. The repository's `.gitignore` names `/.terraform.plan`, so the plan is never committed.
 
 ```sh
 lib/shell-common/terraform/plan-cli
 ```
 
-`terraform/deploy-cli`, run later in the same directory, applies that saved plan and nothing else; Terraform refuses it once the state has moved on since the plan was made.
+`terraform/deploy-cli`, run later in the same directory, applies that saved plan and nothing else.
 
 ```sh
 lib/shell-common/terraform/deploy-cli
@@ -880,11 +848,11 @@ make test TESTS=test/docker/upgrade.test
 
 CI runs `make test` on each pull request to `latest` and each push to it.
 
-A script's test is `test/PATH.test`, built on `testing/harness`, except that `test/docker/build-dev.test` and `test/docker/build-prd.test` cover `docker/build-dev-*` and `docker/build-prd-*`, and a script with no test of its own is tested through those that run or source it; a test prints nothing unless a case fails, and names each case that does.
+A script's test is `test/PATH.test`, built on `testing/harness`, and a script with no test of its own is tested through those that run or source it; a test prints nothing unless a case fails, and names each case that does.
 
 ### Formatting
 
-`make format` rewrites the tree in place with each tool's safe fixes, except that a live workflow's fixes are proposed in `.github/workflows.new/`:
+`make format` rewrites the tree in place with each tool's safe fixes:
 
 ```sh
 make format
@@ -906,7 +874,7 @@ make build
 
 ### Upgrading
 
-`make upgrade` re-pins each `# TRACK` line in the `Dockerfile` and `github/review.yml`, proposes each workflow whose actions move in `.github/workflows.new/`, then builds, formats and tests and commits the result as `Upgrade pins`; it never pushes, and refuses to start while a workflow proposal is pending:
+`make upgrade` refuses a tree with changes or a pending workflow proposal, re-pins each `# TRACK` line in the `Dockerfile`, the workflows and `github/review.yml`, proposing each workflow that moves in `.github/workflows.new/`, then builds, formats and tests and commits the result as `Upgrade pins`, refusing an untracked file in `Dockerfile.lock/` or `.github/workflows.new/` that the upgrade did not write; it never pushes:
 
 ```sh
 make upgrade
@@ -918,7 +886,7 @@ Where the build or tests fail, fix them, then finish the upgrade:
 make upgrade-post
 ```
 
-To abandon the upgrade instead, `make upgrade-discard` puts back what it moved and removes what it wrote:
+To abandon the upgrade instead, `make upgrade-discard` discards every change to a tracked file and removes what the upgrade wrote:
 
 ```sh
 make upgrade-discard
