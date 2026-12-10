@@ -7,39 +7,50 @@ root=$(readlink -f "$(dirname "$0")/../..")
 source "$root/testing/harness"
 
 script=$root/github/tags-fetch
+fetch='fetch --tags --force --no-recurse-submodules'
 
-# describe prints FAKE_DESCRIBE.
+# describe prints FAKE_DESCRIBE, remote origin's URL, and fetch logs the
+# configuration it is given in the environment to $test_tmp/git.env.
 # shellcheck disable=SC2016 # The fake expands it.
-test_stub git 'if [ "$1" = describe ]; then
-    echo "$FAKE_DESCRIBE"
-fi'
+test_stub git 'case $1 in
+describe) echo "$FAKE_DESCRIBE" ;;
+remote) echo https://github.com/o/r ;;
+fetch) env | grep -E "^GIT_CONFIG_(COUNT|KEY_|VALUE_)" | sort >>'"$(printf %q "$test_tmp/git.env")"' ;;
+esac'
 
-# The fetch git is given for the token $1.
-fetch() {
-    local auth line
-    auth=$(printf 'x-access-token:%s' "$1" | base64 -w 0)
-    printf -v line ' %q' -c \
-        "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
-        fetch --tags --force --no-recurse-submodules
-    echo "${line# }"
+# Fails case $1 unless the fetch was given, after the configuration $2...,
+# origin's header for the token $1.
+given() {
+    local auth n=$((($# - 2) / 2)) want
+    auth=$(printf 'x-access-token:%s' "$2" | base64 -w 0)
+    want=$(printf '%s\n' "${@:3}" "GIT_CONFIG_COUNT=$((n + 1))" \
+        "GIT_CONFIG_KEY_$n=http.https://github.com/o/r.extraheader" \
+        "GIT_CONFIG_VALUE_$n=AUTHORIZATION: basic $auth" | sort)
+    [ "$(<"$test_tmp/git.env")" = "$want" ] ||
+        test_fail "$1" "the fetch was given: $(<"$test_tmp/git.env")"
+    : >"$test_tmp/git.env"
 }
 
 test_usage argument github/tags-fetch "$script" x
 
 # Off a tag ref, only the fetch runs, with a token long enough that base64 would
-# wrap it.
+# wrap it, and the header for origin alone, outside its arguments.
 long=$(printf 't%.0s' {1..80})
 GH_TOKEN=$long GITHUB_REF_TYPE=branch GITHUB_REF_NAME=main \
     test_check branch 0 '' '' "$script"
-test_calls branch git "$(fetch "$long")"
+test_calls branch git 'remote get-url origin' "$fetch"
+given branch "$long"
 
+# The caller's own configuration in the environment is kept.
 GH_TOKEN=token GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v1.2 FAKE_DESCRIBE=v1.2 \
+    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=a.b GIT_CONFIG_VALUE_0=c \
     test_check tag 0 '' '' "$script"
-test_calls tag git "$(fetch token)" describe
+test_calls tag git 'remote get-url origin' "$fetch" describe
+given tag token GIT_CONFIG_KEY_0=a.b GIT_CONFIG_VALUE_0=c
 
 GH_TOKEN=token GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v1.2 \
     FAKE_DESCRIBE=v1.1-2-gabcdef0 test_check tag-other 1 '' \
     "github/tags-fetch: describe says 'v1.1-2-gabcdef0' on tag 'v1.2'" "$script"
-test_calls tag-other git "$(fetch token)" describe
+test_calls tag-other git 'remote get-url origin' "$fetch" describe
 
 test_finish
