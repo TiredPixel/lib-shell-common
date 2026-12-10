@@ -402,15 +402,12 @@ An agent's GitHub credential may be set up without the `workflow` scope or the W
   run: lib/shell-common/github/workflows-pending
 ```
 
-`github/workflows-approve` shows each proposal as a diff against its live workflow, asks on the terminal whether to approve it, moves each approved file into place, commits that move as `Approve workflows` and pushes; what it refuses is at the top of `github/workflows-approve`. It needs only bash and git, so it runs from a fresh clone of the pushed branch. A repository's `Makefile` runs it on the host rather than in an image, since it asks on the terminal and pushes:
-
-```make
-workflows-approve:
-	lib/shell-common/github/workflows-approve
-```
+`github/workflows-approve` shows each proposal as a diff against its live workflow, asks on the terminal whether to approve it, moves each approved file into place, commits that move as `Approve workflows` and pushes; what it refuses is at the top of `github/workflows-approve`. It needs only bash and git, and runs on the host, since it asks on the terminal and pushes with the user's credential. Run it from the user's own trusted checkout of this library, `TRUSTED` below, in a fresh clone of the pushed branch taken without `--recurse-submodules`, never through the branch's `Makefile` or its `lib/shell-common`: the branch chooses both, so either would run code it chose on the host with that credential.
 
 ```sh
-make workflows-approve
+git clone --branch BRANCH https://github.com/OWNER/REPO.git
+cd REPO
+TRUSTED/github/workflows-approve
 ```
 
 ## Gating merges on reviews
@@ -423,7 +420,7 @@ A check run counts towards a required check only when it comes from the GitHub A
 
 ### Setting a repository up
 
-A repository adopting the gate needs a review app to post the checks, Codex reviewing its pull requests, a ruleset requiring the checks, and a copy of the workflow. It already takes this library as a submodule at `lib/shell-common` (*Adding the library to a repository*) and approves workflows with `make workflows-approve` (*Approving workflows*).
+A repository adopting the gate needs a review app to post the checks, Codex reviewing its pull requests, a ruleset requiring the checks, and a copy of the workflow. It already takes this library as a submodule at `lib/shell-common` (*Adding the library to a repository*) and approves workflows with `github/workflows-approve` (*Approving workflows*).
 
 Create a GitHub App, owned by the account or organisation owning the repository, with only the repository permissions Checks: Read & write, Pull requests: Read-only and Metadata: Read-only, and no webhook, its Active box cleared. Install it on the repository.
 
@@ -445,11 +442,7 @@ mkdir -p .github/workflows.new
 cp lib/shell-common/github/review.yml .github/workflows.new/review.yml
 ```
 
-Once that is committed and pushed, approve it:
-
-```sh
-make workflows-approve
-```
+Once that is committed and pushed, approve it (*Approving workflows*).
 
 GitHub runs a `pull_request_target` or `issue_comment` workflow only from the default branch, so the gate starts once the approval reaches it. The workflow runs, always from the default branch's code, never the pull request's, when a pull request is opened, reopened, edited, marked ready for review or pushed to, and when a comment on it is created, edited or deleted.
 
