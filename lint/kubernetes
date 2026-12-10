@@ -15,20 +15,20 @@ usage() {
 
 [ $# -eq 0 ] || usage
 
-schemas='/opt/kube-schemas/{{.ResourceKind}}-{{.Group}}-{{.ResourceAPIVersion}}.json'
+# A custom resource by its full group first, so two whose groups share a first
+# label never share a file, then a built-in by the yannh schemas' name.
+custom='/opt/kube-schemas/{{.ResourceKind}}-{{.Group}}-{{.ResourceAPIVersion}}.json'
+builtin='/opt/kube-schemas/{{.ResourceKind}}{{.KindSuffix}}.json'
 invalid=0
-checked=0
 
-# The path list is read from fd 3 and stdin is /dev/null, so nothing run inside
-# the loop can consume the paths still to come. A last path with no NUL after
-# it is still checked, rather than dropped in silence.
-while IFS= read -r -d '' f <&3 || [ -n "$f" ]; do
-    checked=$((checked + 1))
-    if ! kubeconform -strict -schema-location "$schemas" - <"$f"; then
+mapfile -d '' paths
+for f in "${paths[@]}"; do
+    if ! kubeconform -strict -schema-location "$custom" \
+        -schema-location "$builtin" - <"$f"; then
         echo "$prog: $f: not valid" >&2
         invalid=1
     fi
-done 3<&0 </dev/null
+done
 
-echo "$prog: checked $checked file(s)" >&2
+echo "$prog: checked ${#paths[@]} file(s)" >&2
 exit "$invalid"

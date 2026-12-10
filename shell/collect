@@ -1,18 +1,12 @@
 # shellcheck shell=bash
-#
-# The lister runs as a background job, its status taken through wait, since bash
-# can lose a process substitution's status.
 
-# Reads into the array named by $1 what the command after it prints,
-# NUL-separated, and ends the run where the command fails or, unless
-# --may-be-empty comes first, prints nothing: a set that names nothing is a
-# mistake, never a clean pass. A message names bin/settings only for a function
-# defined there. The scratch file is removed once open for both writing and
-# reading, so no later exit leaves it behind.
+# Reads into the array named by $1 the NUL-separated output of the command after
+# it, run in a subshell. A command that fails ends the run, as does, unless
+# --may-be-empty comes first, empty output: a set that names nothing is a
+# mistake.
 collect() {
     local -n collect_into=$1
-    local collect_empty='' collect_out collect_write collect_read
-    local collect_status=0 collect_by=''
+    local collect_empty='' collect_out collect_by=''
 
     shift
     if [ "$1" = --may-be-empty ]; then
@@ -26,20 +20,17 @@ collect() {
         collect_by='bin/settings: '
     fi
     collect_out=$(mktemp)
-    exec {collect_write}>"$collect_out"
-    exec {collect_read}<"$collect_out"
-    rm -- "$collect_out"
-    "$@" >&"$collect_write" &
-    wait $! || collect_status=$?
-    exec {collect_write}>&-
-    if [ "$collect_status" -ne 0 ]; then
-        echo "${prog:-${0##*/}}: $collect_by$1 failed ($collect_status)" >&2
+    # A background job, since errexit is off in a command left of ||.
+    "$@" >"$collect_out" &
+    # shellcheck disable=SC2154 # Set by runner/core.
+    wait $! || {
+        echo "$prog: $collect_by$1 failed ($?)" >&2
         exit 1
-    fi
-    mapfile -t -d '' collect_into <&"$collect_read"
-    exec {collect_read}<&-
+    }
+    mapfile -t -d '' collect_into <"$collect_out"
+    rm -- "$collect_out"
     if [ ${#collect_into[@]} -eq 0 ] && [ -z "$collect_empty" ]; then
-        echo "${prog:-${0##*/}}: $collect_by$1 names nothing" >&2
+        echo "$prog: $collect_by$1 names nothing" >&2
         exit 1
     fi
 }

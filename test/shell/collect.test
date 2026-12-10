@@ -1,49 +1,49 @@
 #!/usr/bin/env bash
 #
-# Sources shell/collect and runs collect in a subshell per case, with listers
-# defined here or in a bin/settings, printing what it read one element per line.
+# Runs a driver named lint that sources shell/collect and a bin/settings
+# defining set_none and set_fails, defines its own listers and collects its
+# arguments in a function run under ||, where errexit is off as in a hook run
+# through check, printing what it read one element per line.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
 root=$(readlink -f "$(dirname "$0")/../..")
 # shellcheck source=testing/harness
 source "$root/testing/harness"
-# shellcheck source=shell/collect
-source "$root/shell/collect"
-
-prog=lint
-
-# shellcheck disable=SC2317 # Called through test_check.
-run() (
-    local -a got=()
-    collect got "$@"
-    if [ ${#got[@]} -gt 0 ]; then
-        printf '%s\n' "${got[@]}"
-    fi
-)
-
-# shellcheck disable=SC2317 # Called through collect.
-two() {
-    printf '%s\0' a 'b c'
-}
-
-# shellcheck disable=SC2317 # Called through collect.
-none() {
-    :
-}
 
 mkdir -- "$test_tmp/bin"
-echo 'set_none() { :; }' >"$test_tmp/bin/settings"
-# shellcheck source=/dev/null # Written above.
-source "$test_tmp/bin/settings"
+printf '%s\n' 'set_none() { :; }' 'set_fails() { false; }' \
+    >"$test_tmp/bin/settings"
+driver=$test_tmp/lint
+cat >"$driver" <<EOF
+#!/usr/bin/env bash
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+prog=lint
+source $(printf %q "$root/shell/collect")
+source $(printf %q "$test_tmp/bin/settings")
+two() { printf '%s\0' a 'b c'; }
+none() { :; }
+leaky() { prog=leaked; }
+read_set() {
+    collect got "\$@"
+    printf '%s\n' "\${got[@]}"
+}
+read_set "\$@" || exit 5
+EOF
+chmod +x -- "$driver"
 
-test_check two 0 $'a\nb c' '' run two
-test_check arguments 0 $'x\ny z' '' run printf '%s\0' x 'y z'
-test_check none 1 '' 'lint: none names nothing' run none
-test_check may-be-empty 0 '' '' run --may-be-empty none
+test_check two 0 $'a\nb c' '' "$driver" two
+test_check arguments 0 $'x\ny z' '' "$driver" printf '%s\0' x 'y z'
+test_check none 1 '' 'lint: none names nothing' "$driver" none
+test_check may-be-empty 0 '' '' "$driver" --may-be-empty none
 test_check fails 1 '' 'lint: sh failed (3)' \
-    run sh -c 'printf "%s\0" a; exit 3'
+    "$driver" sh -c 'printf "%s\0" a; exit 3'
 test_check settings 1 '' 'lint: bin/settings: set_none names nothing' \
-    run set_none
+    "$driver" set_none
+test_check settings-fails 1 '' 'lint: bin/settings: set_fails failed (1)' \
+    "$driver" set_fails
+# The lister runs in a subshell, so what it sets stays there.
+test_check isolated 1 '' 'lint: leaky names nothing' "$driver" leaky
 
 test_finish

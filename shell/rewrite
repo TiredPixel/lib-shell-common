@@ -1,13 +1,8 @@
 # shellcheck shell=bash
-#
-# The file is written back through cat > rather than replaced, so its inode is
-# kept and a bind of the file alone sees the write. That truncates the file
-# first, so a scratch copy of the original is held until the write succeeds.
 
-# Runs the command after $1 with file $1 as stdin and writes its output back to
-# the file only where it differs. A write that fails puts the original back, or,
-# where that fails too, leaves its copy and names it. Each step's failure is
-# returned, since check calls this under ||, where errexit is off.
+# Runs the command after $1 on file $1 and writes the output back where it
+# differs, through cat >, which keeps the inode for a bind of the file alone.
+# Since that truncates first, a failed write restores the original or names it.
 rewrite() {
     local rewrite_file=$1 rewrite_out rewrite_copy='' rewrite_status=0
 
@@ -19,49 +14,17 @@ rewrite() {
         if ! rewrite_copy=$(mktemp) ||
             ! cat -- "$rewrite_file" >"$rewrite_copy"; then
             rewrite_status=1
-        elif cat -- "$rewrite_out" >"$rewrite_file"; then
-            echo "${prog:-${0##*/}}: $rewrite_file: rewritten" >&2
-        else
+        elif ! cat -- "$rewrite_out" >"$rewrite_file"; then
             rewrite_status=1
             # A write refused at the open has left the file as it was.
             if ! cmp -s -- "$rewrite_copy" "$rewrite_file" &&
                 ! cat -- "$rewrite_copy" >"$rewrite_file"; then
-                echo "${prog:-${0##*/}}: $rewrite_file: original kept in" \
-                    "$rewrite_copy" >&2
+                # shellcheck disable=SC2154 # Set by runner/core.
+                echo "$prog: $rewrite_file: original kept in $rewrite_copy" >&2
                 rewrite_copy=
             fi
         fi
     fi
     rm -- "$rewrite_out" ${rewrite_copy:+"$rewrite_copy"} || return
-    return "$rewrite_status"
-}
-
-# Runs the command after $2 with file $1 as stdin and, only where its output
-# differs from the file, writes it to the new file $2, creating $2's directory;
-# $1 is never written. An existing $2 is refused rather than replaced, so no
-# earlier output is lost, and a write that fails removes what it left. Each
-# step's failure is returned, as rewrite's is.
-rewrite_to() {
-    local rewrite_file=$1 rewrite_target=$2 rewrite_out rewrite_status=0
-
-    shift 2
-    rewrite_out=$(mktemp) || return
-    if ! "$@" <"$rewrite_file" >"$rewrite_out"; then
-        rewrite_status=1
-    elif cmp -s -- "$rewrite_file" "$rewrite_out"; then
-        :
-    elif [ -e "$rewrite_target" ] || [ -L "$rewrite_target" ]; then
-        echo "${prog:-${0##*/}}: $rewrite_target: exists" >&2
-        rewrite_status=1
-    elif ! mkdir -p -- "$(dirname -- "$rewrite_target")"; then
-        rewrite_status=1
-    elif cat -- "$rewrite_out" >"$rewrite_target"; then
-        echo "${prog:-${0##*/}}: $rewrite_file: rewritten as" \
-            "$rewrite_target" >&2
-    else
-        rewrite_status=1
-        rm -f -- "$rewrite_target" || return
-    fi
-    rm -- "$rewrite_out" || return
     return "$rewrite_status"
 }

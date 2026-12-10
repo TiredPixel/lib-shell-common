@@ -1,7 +1,9 @@
 # shellcheck shell=bash
-# Left untooled: INI and its dialects, ignore and plain-text files, files a
-# tool writes whole, and the Markdown in test/fixtures/github/review-gate/,
-# which keeps the form of Codex's comments.
+# Left untooled: INI and its dialects, ignore and plain-text files, files a tool
+# writes whole, the Markdown in test/fixtures/github/review-gate/, which keeps
+# the form of Codex's comments, and the Dockerfile and workflow in
+# test/fixtures/docker/upgrade/, which keep the forms docker/upgrade's tests
+# rewrite.
 
 shell_files() {
     files_shebang bash ansible bin docker github helm lint project runner \
@@ -33,21 +35,13 @@ workflow_files() {
 }
 
 toml_files() {
-    printf '%s\0' .mdformat.toml ruff.toml
+    printf '%s\0' .mdformat.toml
 }
 
 md_files() {
     printf '%s\0' README.md
 }
 
-md_links_files() {
-    printf '%s\0' README.md
-}
-
 dotenv_files() {
     printf '%s\0' .env.example
-}
-
-python_files() {
-    files_shebang python3 kubernetes lint
 }

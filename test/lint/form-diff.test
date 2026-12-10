@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+#
+# yq and jq run behind fakes that drain their stdin first, so no case passes if
+# a tool can eat the paths still to come.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+root=$(readlink -f "$(dirname "$0")/../..")
+# shellcheck source=testing/harness
+source "$root/testing/harness"
+
+script=$root/lint/form-diff
+sorted=(yq -P 'sort_keys(..)')
+
+mkdir -- "$test_tmp/f"
+cd -- "$test_tmp/f"
+printf 'a: 1\nb:\n  c: 2\n  d: 3\n' >sorted.yml
+printf 'b: 1\na: 2\n' >top.yml
+printf 'a:\n  d: 1\n  c: 2\n' >'with space.yml'
+printf '{\n  "b": 1,\n  "a": 2\n}\n' >top.json
+printf '{\n' >invalid.json
+
+jq_err=$(jq . invalid.json 2>&1) || [ $? -eq 5 ]
+for tool in yq jq; do
+    test_stub --stdin "$tool" \
+        "exec $(printf %q "$(command -v "$tool")") \"\$@\""
+done
+
+# Gives form-diff the arguments after the last -- NUL-separated on stdin, and
+# those before it as its own.
+# shellcheck disable=SC2317 # Called through test_check.
+paths() {
+    local i=$#
+    while [ "${!i}" != -- ]; do
+        i=$((i - 1))
+    done
+    printf '%s\0' "${@:i+1}" | "$script" "${@:1:i-1}"
+}
+
+top_diff="--- top.yml
++++ top.yml (formatted)
+@@ -1,2 +1,2 @@
+-b: 1
+ a: 2
++b: 1"
+space_diff="--- with space.yml
++++ with space.yml (formatted)
+@@ -1,3 +1,3 @@
+ a:
+-  d: 1
+   c: 2
++  d: 1"
+
+test_check sorted 0 '' '' paths "${sorted[@]}" -- sorted.yml
+
+# Every offender is named, nested keys included, and a sorted one is not.
+test_check every-offender 1 "$top_diff"$'\n'"$space_diff" \
+    "lint/form-diff: top.yml: not as formatted
+lint/form-diff: with space.yml: not as formatted" \
+    paths "${sorted[@]}" -- top.yml sorted.yml 'with space.yml'
+
+# A file the tool cannot read is named, since jq's error does not name it, and
+# the others are still checked.
+test_check invalid 1 '--- top.json
++++ top.json (formatted)
+@@ -1,4 +1,4 @@
+ {
+-  "b": 1,
+-  "a": 2
++  "a": 2,
++  "b": 1
+ }' "$jq_err
+lint/form-diff: invalid.json: jq could not read it
+lint/form-diff: top.json: not as formatted" \
+    paths jq --sort-keys . -- invalid.json top.json
+
+# A last path with no NUL after it is checked, not dropped.
+test_check no-trailing-nul 1 "$top_diff" \
+    "lint/form-diff: top.yml: not as formatted" bash -c \
+    "printf 'sorted.yml\0top.yml' | $(printf '%q ' "$script" "${sorted[@]}")"
+
+test_check none 0 '' '' "$script" "${sorted[@]}"
+
+# diff failing other than on a difference stops the run with its status.
+test_stub diff 'echo "fake diff: read error" >&2; exit 2'
+test_check diff-fails 2 '' 'fake diff: read error' \
+    paths "${sorted[@]}" -- sorted.yml top.yml
+
+test_usage no-tool 'lint/form-diff TOOL ARG... < PATHS' "$script"
+
+test_finish

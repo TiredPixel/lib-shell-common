@@ -15,9 +15,6 @@
 # TRACK ARG HADOLINT_SHA256_AMD64 sha256:https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-linux-x86_64 https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/checksums.sha256
 # TRACK ARG HADOLINT_SHA256_ARM64 sha256:https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-linux-arm64 https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/checksums.sha256
 # TRACK ARG HADOLINT_VERSION github:hadolint/hadolint
-# TRACK ARG RUFF_SHA256_AMD64 sha256:https://github.com/astral-sh/ruff/releases/download/${RUFF_VERSION}/ruff-x86_64-unknown-linux-gnu.tar.gz https://github.com/astral-sh/ruff/releases/download/${RUFF_VERSION}/ruff-x86_64-unknown-linux-gnu.tar.gz.sha256
-# TRACK ARG RUFF_SHA256_ARM64 sha256:https://github.com/astral-sh/ruff/releases/download/${RUFF_VERSION}/ruff-aarch64-unknown-linux-gnu.tar.gz https://github.com/astral-sh/ruff/releases/download/${RUFF_VERSION}/ruff-aarch64-unknown-linux-gnu.tar.gz.sha256
-# TRACK ARG RUFF_VERSION github:astral-sh/ruff
 # TRACK ARG TAPLO_SHA256_AMD64 sha256:https://github.com/tamasfe/taplo/releases/download/${TAPLO_VERSION}/taplo-linux-x86_64.gz
 # TRACK ARG TAPLO_SHA256_ARM64 sha256:https://github.com/tamasfe/taplo/releases/download/${TAPLO_VERSION}/taplo-linux-aarch64.gz
 # TRACK ARG TAPLO_VERSION github:tamasfe/taplo
@@ -55,10 +52,7 @@ RUN apt-get update \
         jq \
         locales \
         make \
-        python3-markdown-it \
-        python3-mdit-py-plugins \
         python3-venv \
-        python3-yaml \
         shellcheck \
         shfmt \
         yamllint \
@@ -69,9 +63,7 @@ RUN apt-get update \
 RUN localedef -i en_US -f UTF-8 en_US.UTF-8
 
 ENV LANG=C.UTF-8 \
-    LC_ALL=C.UTF-8 \
-    PYTHONDONTWRITEBYTECODE=1 \
-    RUFF_CACHE_DIR=/tmp/ruff-cache
+    LC_ALL=C.UTF-8
 
 ARG ACTIONLINT_SHA256_AMD64=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
 ARG ACTIONLINT_SHA256_ARM64=325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6
@@ -140,18 +132,6 @@ RUN case $(uname -m) in \
         && echo "${sha256}  /tmp/hadolint" | sha256sum -c - \
         && install -m 755 /tmp/hadolint /usr/local/bin/hadolint \
         && rm /tmp/hadolint
-
-ARG RUFF_SHA256_AMD64=94b33791f48cd54ab35ad673a443a5c001d3e6d87effeaba9899070b700d45f3
-ARG RUFF_SHA256_ARM64=d4eea36ee6228f6c6bbcf0aea4ebf66fe0e595eedc6cffe628d7b8ba3623390f
-ARG RUFF_VERSION=0.17.6
-RUN case $(uname -m) in \
-        aarch64) arch=aarch64 sha256=${RUFF_SHA256_ARM64} ;; \
-        x86_64) arch=x86_64 sha256=${RUFF_SHA256_AMD64} ;; \
-    esac \
-        && curl -fsSL "https://github.com/astral-sh/ruff/releases/download/${RUFF_VERSION}/ruff-${arch}-unknown-linux-gnu.tar.gz" -o /tmp/ruff.tar.gz \
-        && echo "${sha256}  /tmp/ruff.tar.gz" | sha256sum -c - \
-        && tar -xzf /tmp/ruff.tar.gz -C /usr/local/bin --strip-components=1 --wildcards '*/ruff' \
-        && rm /tmp/ruff.tar.gz
 
 # taplo publishes no SHA-256 (github.com/tamasfe/taplo/releases, read
 # 2026-11-20), so the hashes are of the downloads.
