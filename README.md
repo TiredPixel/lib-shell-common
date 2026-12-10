@@ -173,23 +173,10 @@ A repository that also sweeps projects orders these steps differently (*Working 
 An upgrade never edits these files, so a repository brings them into line by hand at its next upgrade:
 
 - the `Makefile`'s upgrade targets, as *Upgrading the library* gives them
-- `.dockerignore`, without which an image's `COPY . .` can take an untracked nested dot path such as `src/.netrc`, holds:
-  - `**/.*` in place of both `/.*` and `**/.git`, so a dot path is kept out at every depth, a nested repository's `.git` with it
-  - `/.github/**/.*` after any `!/.github`, since letting `.github` in lets in all it holds
-  - `/lib/shell-common/**/.*` after the last rule letting in a path from `lib/shell-common`, for the same reason, and not `/lib/**/.*`, which would also cancel a rule naming a file of another submodule, such as `!/lib/design-tools/.shellcheckrc`
-  - each tracked nested dot file its image needs, let back in by name after `**/.*`, such as a Terraform repository's `!/*/.envrc.example` and `!/*/.terraform.lock.hcl`
+- `.dockerignore` lets `lib/shell-common` and `.github` into the image, since `make lint` and `make test` run in it
 - `.hadolint.yaml` ignores neither DL3013 nor DL3016 (*Locking Python and npm tools*)
 - a `# TRACK LOCK` line in a file with more than one `# TRACK FROM` names its image with `from=` (*Locking Python and npm tools*)
 - `.github/workflows/review.yml`, in a repository with the review gate, is the template `github/review.yml` apart from its two pins
-
-To confirm that no tracked file left the build context, run this from the root before and after changing `.dockerignore`. It prints each tracked file the context leaves out, and the two lists must match:
-
-```sh
-mkdir -p tmp
-printf 'FROM scratch\nCOPY . /\n' | docker build -q -f - -o - . | tar -t |
-    sed 's|/$||' | LC_ALL=C sort -u >tmp/context
-git ls-files | LC_ALL=C sort | LC_ALL=C comm -23 - tmp/context
-```
 
 ## Pinning versions
 
@@ -217,7 +204,7 @@ A workflow, or an action of the repository's own, names each action it follows t
 
 ## Locking Python and npm tools
 
-A tool installed from PyPI or npm brings dependencies of its own, which a pin on the tool alone leaves to resolve afresh at every uncached build. A Dockerfile therefore installs such a tool from a hashed lock committed beside it, so a plain `docker build` installs exactly what the lock holds. hadolint's DL3013 and DL3016 refuse a `pip install` or `npm install` naming a package without its version; the installs below name none.
+A Dockerfile installs a PyPI or npm tool from a hashed lock committed beside it, so a plain `docker build` installs exactly what the lock holds. hadolint's DL3013 and DL3016 refuse a `pip install` or `npm install` naming a package without its version; the installs below name none.
 
 A `# TRACK LOCK` line names a lock and the packages it holds, each with its registry, `pypi` or `npm`, one registry to a line, a line mixing them failing the run:
 
@@ -287,7 +274,7 @@ RUN --network=none \
 
 Under `--no-index`, pip finds nothing but the wheels the first stage checked, so the install needs no `--require-hashes` of its own.
 
-On Fedora, each `apt-get` install above takes the `dnf` form, `python3-pip` being its package name too, `python3` standing in for `python3-venv`, since Fedora's carries `venv`, and `npm` for the npm tool below:
+On Fedora, each `apt-get` install takes the `dnf` form:
 
 ```dockerfile
 RUN dnf install -y --setopt=install_weak_deps=False --setopt='*.countme=0' \
@@ -297,7 +284,7 @@ RUN dnf install -y --setopt=install_weak_deps=False --setopt='*.countme=0' \
 
 ## Installing a locked npm tool
 
-An npm tool installs with `npm ci`, the one npm command that installs a lock as given. The mount is read-only, so the lock files are linked into a directory of their own:
+An npm tool installs with `npm ci`. The mount is read-only, so the lock files are linked into a directory of their own:
 
 ```dockerfile
 RUN apt-get update \
@@ -314,22 +301,23 @@ RUN --mount=type=bind,source=Dockerfile.lock,target=/lock \
 ENV PATH=/opt/js/node_modules/.bin:$PATH
 ```
 
-`--engine-strict` makes npm refuse a package whose `engines` the image's Node or npm do not meet, which it otherwise installs with only a warning, so the build fails on one as `docker/upgrade` does in resolving the lock. `--no-update-notifier` keeps npm from asking the registry for a newer npm (*Turning off update checks and self-upgrades*).
+`--engine-strict` makes npm refuse a package whose `engines` the image's Node or npm do not meet, so the build fails on one as `docker/upgrade` does in resolving the lock. `--no-update-notifier` keeps npm from asking the registry for a newer npm (*Turning off update checks and self-upgrades*).
 
 ## Turning off update checks and self-upgrades
 
-An image built from these patterns supplies each tool at a pinned version with its automatic behaviours off: a check for a newer release reaches the network for nothing the build needs and, where the network is absent, fails quietly or with a traceback, and a self-upgrade moves a version no pin names. Where a pattern installs the tool or a script of this library runs it, the switch sits in that pattern or script; the other entries are for a repository that installs the tool itself, and nothing here enforces them. Each entry ends with the documentation or source it was read from:
+Each entry gives the switch that turns off an automatic behaviour of a tool the library's scripts and patterns run, and ends with the documentation or source it was read from:
 
-- npm: `--no-update-notifier` on each command (*Installing a locked npm tool*), as `docker/upgrade` passes, or `npm_config_update_notifier=false` stops npm asking the registry for a newer npm (npm's `lib/cli/update-notifier.js` and *config* reference, read 2026-11-20).
-- pip: `--disable-pip-version-check` on each call, as the patterns and `docker/upgrade` pass, or `PIP_DISABLE_PIP_VERSION_CHECK=1` stops pip asking its index for a newer pip; `--no-index` implies it (pip's `self_outdated_check.py`, read 2026-11-20).
-- Terraform: `CHECKPOINT_DISABLE=1`, which the `terraform/` scripts export (*Planning and applying Terraform*), or `disable_checkpoint = true` in the CLI configuration file stops Terraform asking HashiCorp's Checkpoint service for a newer release (Terraform's *Basic CLI Features*, developer.hashicorp.com, read 2026-11-20).
+- npm: `--no-update-notifier` on each command (*Installing a locked npm tool*), as `docker/upgrade` passes, stops npm asking the registry for a newer npm (npm's `lib/cli/update-notifier.js` and *config* reference, read 2026-11-20).
+- pip: `--disable-pip-version-check` on each call, as the patterns and `docker/upgrade` pass, stops pip asking its index for a newer pip (pip's `self_outdated_check.py`, read 2026-11-20).
+- Terraform: `CHECKPOINT_DISABLE=1`, which the `terraform/` scripts export (*Planning and applying Terraform*), stops Terraform asking HashiCorp's Checkpoint service for a newer release (Terraform's *Basic CLI Features*, developer.hashicorp.com, read 2026-11-20).
 - ansible-lint: `--offline`, which `ansible/test` and `ansible/format` pass (*Checking Ansible*), from 24.9.0 also stops its check for a newer ansible-lint (ansible-lint's `config.py`, read 2026-11-20).
 - gh: `GH_TELEMETRY=false` and `GH_NO_UPDATE_NOTIFIER=1`, which `github/review-gate` exports (*Gating merges on reviews*), stop the telemetry gh sends from 2.91 and its check for a newer gh (gh's *environment* manual and `internal/update/update.go`, read 2026-11-20).
-- dotenv-linter: `DOTENV_LINTER_SKIP_UPDATES=true`, which this repository's `Dockerfile` sets, stops its check for a newer release; it refuses `1` (dotenv-linter's `dotenv-cli/src/cli.rs`, read 2026-11-20).
 - taplo: `[schema]` with `enabled = false` in `.taplo.toml` or the file `TAPLO_CONFIG` names stops taplo fetching the schema a file names, which `--no-schema` does not (taplo's *Configuration File* page and `crates/taplo-cli/src/lib.rs`, read 2026-11-20).
 - dnf: `--setopt='*.countme=0'` on each `dnf install` (*Installing a locked Python tool*), which `docker/upgrade` passes, stops dnf flagging metadata requests to be counted. Fedora's repository files set `countme=1`, which `countme=0` under `[main]` does not override; the glob covers every repository, since dnf 5 refuses an id matching nothing (libdnf's `Repo.cpp` and dnf5's `dnf5.conf(5)`, read 2026-11-20).
 
 ## Holding a pin back
+
+A value written by hand stays until the next upgrade moves it to what its `TRACK` line names then, unless it is held back; `make upgrade-pre` refuses a tree with changes, so a hand edit is committed first.
 
 A `FROM` is held back by removing its `# TRACK FROM` line, which frees every `FROM` of that image, and writing a comment beside it saying why. A lock resolving in that image then stops the upgrade, so it is held back too, by removing its `# TRACK LOCK` line (below).
 
@@ -345,48 +333,6 @@ A package is held back by `==VERSION` for PyPI or `@VERSION` for npm on its `# T
 ```
 
 A whole lock is held back by removing its `# TRACK LOCK` line and writing a comment beside its install saying why; `docker/upgrade` then neither reads nor writes its directory. That is also how a project keeps settings of its own in a lock, such as an npm `overrides` entry or a pip `--extra-index-url` line, since an upgrade rebuilds a tracked lock whole and keeps nothing else of it.
-
-## Updating a pin by hand
-
-Every pin is plain text in the `Dockerfile`, its lock, a workflow or an action, so any one may be moved by hand or with another tool, without an upgrade across everything, and a plain `docker build` installs exactly what it names. A value written by hand stays until the next upgrade moves it to what its `TRACK` line names then, unless it is held back. `make upgrade-pre` refuses a tree with changes, so a hand edit is committed first.
-
-A `FROM` takes the digest its tag names now, which the registry gives:
-
-```sh
-docker buildx imagetools inspect docker.io/library/debian:13 --format '{{json .Manifest}}' | jq -r .digest
-```
-
-A `# TRACK ARG` version is the release's version, its leading `v` dropped, and each `sha256:` pin beside it moves with it, since the build refuses an asset whose hash differs. The hash for each architecture is on the asset's line in the release's checksums file, where the `TRACK ARG` line names one:
-
-```sh
-curl -fsSL https://github.com/rhysd/actionlint/releases/download/vVERSION/actionlint_VERSION_checksums.txt | grep -F linux_arm64.tar.gz
-```
-
-Otherwise it is the hash of the asset itself:
-
-```sh
-curl -fsSL https://github.com/rhysd/actionlint/releases/download/vVERSION/actionlint_VERSION_linux_arm64.tar.gz | sha256sum
-```
-
-A `# TRACK USES` action takes the commit its tag names now, or, where there is no tag of that name, the commit its branch of that name holds. Take the peeled `^{}` line where `git ls-remote` gives one:
-
-```sh
-git ls-remote --heads --tags https://github.com/actions/checkout refs/tags/v7 'refs/tags/v7^{}' refs/heads/v7
-```
-
-A hand edit to a tracked lock lasts until the next upgrade, which rebuilds the lock whole from its `# TRACK LOCK` line (*Holding a pin back*). A package in a Python lock is its line in `requirements.txt`, as `name==version` with `--hash=sha256:` for every wheel PyPI lists for that version, which PyPI's JSON gives:
-
-```sh
-curl -fsSL https://pypi.org/pypi/mdformat/1.0.0/json | jq -r '"mdformat==1.0.0 " + ([.urls[] | select(.packagetype == "bdist_wheel") | "--hash=sha256:" + .digests.sha256] | sort | join(" "))'
-```
-
-A package in an npm lock is moved by editing its version in `package.json`, then rewriting `package-lock.json` in the lock's own directory, since npm names the lock after it:
-
-```sh
-npm install --prefix Dockerfile.lock/js --package-lock-only --engine-strict --ignore-scripts --no-audit --no-fund --no-update-notifier
-```
-
-`--engine-strict` refuses a package whose `engines` the Node or npm running it do not meet, so it answers for the build only when run in the image that installs the lock.
 
 ## Checking a file's form
 
@@ -405,7 +351,7 @@ git ls-files -z '*.json' | lib/shell-common/lint/form-diff jq --sort-keys .
 git ls-files -z '*.yaml' | lib/shell-common/lint/kubernetes
 ```
 
-kubeconform reads its schemas from `/opt/kube-schemas/` in the image, one JSON file per kind, API group and version, as `KIND-GROUP-VERSION.json`, `GROUP` the first part of the group's name and absent for the core group, such as `deployment-apps-v1.json` and `service-v1.json`. A repository's Dockerfile writes them in a stage of its own, each download checked against its hash, and copies `/opt/kube-schemas/` into the image that lints, so the lint needs no network: the schemas of its Kubernetes release from the `vVERSION-standalone-strict/` directory of [yannh/kubernetes-json-schema](https://github.com/yannh/kubernetes-json-schema), pinned to a commit, and those of the custom resource definitions its manifests use from kubeconform's `openapi2jsonschema.py`, with `FILENAME_FORMAT='{kind}-{fullgroup}-{version}'`, a name `lint/kubernetes` looks up first, so two whose groups share a first part never share a file:
+kubeconform reads its schemas from `/opt/kube-schemas/` in the image, one JSON file per kind, API group and version, as `KIND-GROUP-VERSION.json`, `GROUP` the first part of the group's name and absent for the core group, such as `deployment-apps-v1.json` and `service-v1.json`. A repository's Dockerfile writes them into the image that lints, so the lint needs no network: the schemas of its Kubernetes release from the `vVERSION-standalone-strict/` directory of [yannh/kubernetes-json-schema](https://github.com/yannh/kubernetes-json-schema), pinned to a commit, and those of the custom resource definitions its manifests use from kubeconform's `openapi2jsonschema.py`, with `FILENAME_FORMAT='{kind}-{fullgroup}-{version}'`, a name `lint/kubernetes` looks up first, so two whose groups share a first part never share a file:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/yannh/kubernetes-json-schema/COMMIT/vVERSION-standalone-strict/deployment-apps-v1.json -o /opt/kube-schemas/deployment-apps-v1.json
@@ -509,7 +455,7 @@ That is why the gate takes `pull_request_target` rather than `pull_request`: und
 
 A public repository therefore needs an Actions event policy that explicitly allows `pull_request_target`. GitHub adds a default policy blocking that event on each public repository with no applicable event policy of its own, enforced from 2 December 2026 according to GitHub's [*Securely using `pull_request_target`*](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target) (read 2026-11-20). While it blocks the event, each run of the gate fails to start, as `startup_failure`, so neither its `review` check nor the review checks arrive, and a ruleset requiring them blocks every merge. A private or internal repository is unaffected.
 
-Add the policy under the repository's Settings, Actions, Policies, or an organisation's for the repositories it owns, or through the REST endpoints `/repos/OWNER/REPO/actions/policies` or `/orgs/ORG/actions/policies`, as a rule of type `restrict_action_events`. Such a rule lets workflows run only on the events it allows, so its `allowed_events` lists every event any of the repository's workflows uses, not `pull_request_target` alone: the gate's `pull_request_target` and `issue_comment`, and each other workflow's, such as `push`, `pull_request`, `schedule` or `workflow_dispatch`. The fields are in GitHub's [*REST API endpoints for GitHub Actions policies*](https://docs.github.com/en/rest/actions/policies). GitHub's documentation does not say whether a repository a personal account owns has the Policies page or its endpoint; where neither is there, the policy comes from an organisation owning the repository, so transferring it to one, or asking GitHub Support, is what remains.
+The policy allows the gate's `pull_request_target` and `issue_comment`, and every event the repository's other workflows use, since it lets workflows run on no other.
 
 The workflow is copied rather than shared because GitHub reads workflows only from the repository's own tree, where a submodule is only a commit id. The copy is a workflow, which only a person may change, while the submodule's pin changes with an ordinary commit, so neither of its steps runs code from the submodule. The token step mints the token by an action pinned by full SHA, so the private key never leaves the workflow. The last step runs the gate as the composite action `github/review/action.yml` from this library pinned by full SHA: it holds the token, enough to post passing review checks on any open pull request, so a change to the gate's code reaches a repository only through a workflow approval. The copy's `# TRACK USES` lines let `docker/upgrade` propose both pins moved with the repository's other workflows (*Upgrading the library*), while any other change to the template reaches a repository only when it copies the template again.
 
