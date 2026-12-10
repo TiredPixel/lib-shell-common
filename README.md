@@ -433,7 +433,7 @@ gh variable set REVIEW_APP_CLIENT_ID --body CLIENT_ID
 
 Connect the repository to Codex, whose GitHub app, `chatgpt-codex-connector`, then posts its reviews, and turn on code review for the repository in Codex's code review settings, at `https://chatgpt.com/settings/code-review`; without either, an `@codex review` comment starts no review.
 
-Add a ruleset on each branch pull requests target, such as the default branch, requiring the status checks `review/codex/code` and `review/codex/security`, each from the review app, so that no other source can pass them. The workflow's own job posts a check named `review` too, which the ruleset may also require.
+Add a ruleset on each branch pull requests target, such as the default branch, requiring the status checks `review/codex/code` and `review/codex/security`, each from the review app, so that no other source can pass them. The ruleset also requires a pull request, allows no bypass, blocks force pushes and deletion, and restricts creating the branches it covers, so no change reaches them without the checks. The workflow's own job posts a check named `review` too, which the ruleset may also require.
 
 Copy the workflow as a proposal:
 
@@ -464,15 +464,18 @@ The name, like a pull request's base branch, is fitted to Docker's tag grammar: 
 
 Each build passes the `GIT_DESCRIBE` build argument, which a `Dockerfile` reads with `ARG GIT_DESCRIBE` to stamp the image with the commit it was built from. Every script takes it from `docker/describe`: what `git describe` prints, with `-dirty` added for a tree with changes, untracked files and submodules included, or empty where no tag describes HEAD, any other git failure, or a tag holding more than letters, digits and `@._+/-`, stopping the build. A `Dockerfile` that needs a version refuses an empty `GIT_DESCRIBE` where it stamps the image.
 
-In GitHub Actions, `actions/checkout` can leave a tag lightweight that is annotated on the remote (actions/checkout#290), so `git describe` passes it over. `github/tags-fetch`, run straight after the checkout, fetches every tag again with `--force`. It authenticates that fetch alone, with `GH_TOKEN`, so the checkout keeps no credential: it sets `persist-credentials: false`, since a kept one would send a second authorisation header. It does not recurse into submodules, which the workflow's token cannot read where they are private. On a tag ref it then fails unless `git describe` names the tag, so nothing built from it is stamped with another release:
+In GitHub Actions, `actions/checkout` can leave a tag lightweight that is annotated on the remote (actions/checkout#290), so `git describe` passes it over. `github/tags-fetch`, run straight after the checkout, fetches every tag again with `--force`. It authenticates that fetch alone, with `GH_TOKEN`, so the checkout keeps no credential: it sets `persist-credentials: false`, since a kept one would send a second authorisation header. It does not recurse into submodules, which the workflow's token cannot read where they are private. On a tag ref it then fails unless `git describe` names the tag, so nothing built from it is stamped with another release. Its job grants the token `contents: read` alone, all the fetch needs:
 
 ```yaml
-- uses: actions/checkout@SHA
-  with:
-    persist-credentials: false
-- run: lib/shell-common/github/tags-fetch
-  env:
-    GH_TOKEN: ${{ github.token }}
+permissions:
+  contents: read
+steps:
+  - uses: actions/checkout@SHA
+    with:
+      persist-credentials: false
+  - run: lib/shell-common/github/tags-fetch
+    env:
+      GH_TOKEN: ${{ github.token }}
 ```
 
 `project/version` prints the version a build stamps outside an image, such as a Makefile's `VERSION`: what `docker/describe` gives with the `-` before its count of commits past the tag made a `.`, so `1.2-3-gabcdef0` reads as `1.2.3-gabcdef0`, a later version than `1.2`, and a tree with changes as `1.2-dirty`, or nothing where no tag describes HEAD, any other git failure stopping it:
@@ -503,7 +506,7 @@ lib/shell-common/docker/build prd --push
 lib/shell-common/docker/build-tags --push
 ```
 
-Both take layers from the registry's images as build cache, so anyone able to push a tag under the image repository, which on GHCR includes any branch's workflow granted `packages: write`, controls what a cached step produces in a later build. Restrict who can push there.
+Both take layers from the registry's images as build cache, so anyone able to push a tag under the image repository, which on GHCR includes any branch's workflow granted `packages: write`, controls what a cached step produces in a later build. Restrict who can push there: push with a credential only jobs on protected refs hold, such as an environment secret, never the workflow token's `packages: write`. `docker/build-tags` takes any annotated tag for a release, so a tag ruleset lets only the releaser create, move or delete release tags.
 
 ## Working across projects
 
@@ -615,7 +618,7 @@ It then commits the pointers the repository's tree has moved as `Release TAG`, s
 lib/shell-common/project/tag-list
 ```
 
-`project/tag-next` prints the tag after the newest `MAJOR.MINOR` tag across every project, its minor raised by one, so `1.9` is followed by `1.10`, and fails where there is none, so the first release names its tag:
+`project/tag-next` prints the tag after the newest `MAJOR.MINOR` tag across every project, its minor raised by one, so `1.9` is followed by `1.10`, and fails where there is none, so the first release names its tag. It takes any such tag for a release, so a tag ruleset lets only the releaser create, move or delete release tags:
 
 ```sh
 lib/shell-common/project/tag-next
