@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
+case $* in
+*status*) exit ;;
+esac
 if [[ $FAKE_GIT == exact-* ]]; then
     [ "$*" = "describe --exact-match" ] || exit 2
 else

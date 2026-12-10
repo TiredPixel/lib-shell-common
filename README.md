@@ -9,7 +9,7 @@ Bash 4.4 or newer. Every executable script here opens `set -Eeuo pipefail` follo
 The scripts also run these, which a repository needs wherever it runs them:
 
 - `docker/`: git, and the docker CLI with BuildKit and Compose v2; `docker/upgrade` also runs `curl`, `sha256sum` and `timeout`; for a `# TRACK LOCK` line it also runs `jq`, and a container of the image the lock resolves in, with network
-- `github/`: git; `gh` and `jq` for `github/review-gate`; `base64` and `tr` for `github/tags-fetch`
+- `github/`: git; `gh` and `jq` for `github/review-gate`; `base64` and `tr` for `github/tags-fetch`; git-lfs for `github/lfs-pointers`
 - `lint/`: mikefarah's `yq` and `diff` for `lint/yaml-keys`; `jq` and `diff` for `lint/json-keys`; `jq` for `lint/dockerfile-locks` where a `RUN` is in exec form; kubeconform for `lint/kubernetes`; python3 with markdown-it-py, mdit-py-plugins and PyYAML, Debian's `python3-markdown-it`, `python3-mdit-py-plugins` and `python3-yaml`, for `lint/markdown-links`
 - `kubernetes/`: python3
 - `project/`: git and `make`; the docker CLI with Compose v2 for `project/start` and `project/stop`, which `project/build` and `project/upgrade` also run, with a Compose whose `up` takes `--pull`, `--wait` and `--wait-timeout`, and whose `pull` takes `--ignore-buildable`, for `project/start`; `script` for `project/upgrade`; `timeout` for `project/tag-list-origin`, which `project/tag-create` runs
@@ -58,7 +58,7 @@ Each pass reads a set, a function in `bin/settings` printing NUL-separated paths
 - `yaml_files`: yq with keys sorted, and yamllint
 - `yaml_unsorted_files`: yq with keys in their own order, and yamllint
 - `yaml_lint_files`: yamllint alone
-- `workflow_files`: always on, `.github/workflows/` and `.github/workflows.new/` by default: actionlint, and yq with keys sorted and yamllint on each but a live workflow that a proposal of the same name replaces; `bin/format` never writes a live workflow, writing its sorted form, where that differs, to `.github/workflows.new/` as a proposal of the same name
+- `workflow_files`: always on, `.github/workflows/` and `.github/workflows.new/` by default: actionlint, and yq with keys sorted and yamllint on each but a live workflow that a proposal of the same name replaces; `bin/format` never writes a live workflow, writing its sorted form, where that differs, to `.github/workflows.new/` as a proposal of the same name; it may be empty, and `bin/lint` then runs no actionlint, nor yq or yamllint without another YAML set
 - `kube_files`: `lint/kubernetes`, in `bin/lint` only
 - `json_files` and `json_ordered_files`: jq, with keys sorted or in their own order
 - `toml_files`: taplo
@@ -105,9 +105,13 @@ A repository's `Makefile` moves its submodules and re-pins its own `Dockerfile` 
 ```make
 UPGRADE_SUBMODULES = lib/shell-common
 
+# Guarded before the submodule update where the guard is checked out, since the
+# update would move a submodule an unfinished upgrade advanced back to the
+# commit the tree records; and again after it, for a fresh clone, where the
+# update is what checks the guard out.
 upgrade-pre:
-	git submodule sync $(UPGRADE_SUBMODULES)
-	git submodule update --init --checkout --recursive $(UPGRADE_SUBMODULES)
+	if [ -e lib/shell-common/docker/upgrade-guard ]; then lib/shell-common/docker/upgrade-guard tmp/upgrade.record; fi
+	git submodule sync $(UPGRADE_SUBMODULES) && git submodule update --init --checkout --recursive $(UPGRADE_SUBMODULES)
 	lib/shell-common/docker/upgrade-guard tmp/upgrade.record
 	lib/shell-common/project/submodule-upgrade $(UPGRADE_SUBMODULES)
 	lib/shell-common/docker/upgrade --record tmp/upgrade.record Dockerfile .github/workflows/*.yml
@@ -124,7 +128,7 @@ upgrade-discard:
 	lib/shell-common/docker/upgrade-discard tmp/upgrade.record $(UPGRADE_SUBMODULES)
 ```
 
-The first two lines of `upgrade-pre` make each submodule a repository of its own, at the URL `.gitmodules` names, before anything runs in it: uninitialised, it is an empty directory, and git run there acts on the parent instead.
+The `git submodule` line of `upgrade-pre` makes each submodule a repository of its own, at the URL `.gitmodules` names, before anything runs in it: uninitialised, it is an empty directory, and git run there acts on the parent instead.
 
 `docker/upgrade-guard` refuses to start where the tree has changes, a workflow proposal is pending or an earlier upgrade's record is left, since the commit takes the whole tree. `project/submodule-upgrade` moves each submodule, fast-forward only, to the head of its origin's default branch. `docker/upgrade-record RECORD PATH...` adds a step's own moves, read on stdin, and the paths the step writes to the record, for a step run between `upgrade-pre` and `upgrade-post`. `docker/upgrade-commit` commits the files the record lists and each path given after it, `.` for the whole tree, as `Upgrade pins`, with an item in the body for each move, a submodule's included; it never pushes. It refuses, before anything is staged or removed, a file whose lines after the blank are not moves as `docker/upgrade --record` writes them: `SUBJECT OLD -> NEW`, or `LOCK NAME: ` then `files changed`, `1 dependency moved` or `N dependencies moved`. `docker/upgrade-record` refuses any other line before it writes, so a step that prints one stops there rather than at the commit. Given `.` or `./`, it refuses, listing them, untracked files that are neither exactly a path the record lists or another path given, nor below a directory the record lists with no dot-named component below that directory, since the guard has run by then and one made since, such as a credential, would be committed; tracked edits are committed, and a new file passes once added with `git add`. `--except PATH`, given before the record once for each path, leaves PATH out of the commit: it is neither staged nor checked for untracked files, and a submodule there adds no item. A change already staged there is still refused, as is an excepted path that a path the record lists is at, above or below, since the record goes once used, or that another path given is at or below, since that path would then commit nothing. `docker/upgrade-discard` puts back what an unfinished upgrade moved and removes what it wrote, returning each submodule given to the commit recorded for it.
 
@@ -178,6 +182,7 @@ An upgrade never edits these files, so a repository brings them into line by han
   - `/lib/shell-common/**/.*` after the last rule letting in a path from `lib/shell-common`, for the same reason, and not `/lib/**/.*`, which would also cancel a rule naming a file of another submodule, such as `!/lib/design-tools/.shellcheckrc`
   - each tracked nested dot file its image needs, let back in by name after `**/.*`, such as a Terraform repository's `!/*/.envrc.example` and `!/*/.terraform.lock.hcl`
 - `bin/coverage`, a `coverage` make target and any `coverage_*` function in `bin/settings`, where a repository has them, are its own to drop or keep with a coverage tool of its own: the library has no `runner/coverage` and calls no such hook, so a `bin/coverage` linked to it dangles, unnoticed by `bin/lint`, which lists regular files only, and a target extracting through `runner/coverage --extract` fails
+- `upgrade-pre`, in the `Makefile`, also runs `docker/upgrade-guard` before the submodule update, as the examples in *Upgrading the library* and *Working across projects* do
 - `.github/workflows/review.yml`, in a repository with the review gate, is copied again from `github/review.yml` whenever the template changes other than in the two pins an upgrade moves, as described above
 
 To confirm that no tracked file left the build context, run this from the root before and after changing `.dockerignore`. It prints each tracked file the context leaves out, and the two lists must match:
@@ -439,6 +444,25 @@ git ls-files -z '*.md' | lib/shell-common/lint/markdown-links
 VERSION=1.2.3 lib/shell-common/lint/version-assert --parts 3
 ```
 
+## Checking files stay in Git LFS
+
+`github/lfs-pointers BASE` fails where a commit in `BASE..HEAD` stores a raw file at a path its `.gitattributes` route to Git LFS, as `git lfs fsck --pointers` finds it, naming each such file and commit. It checks every commit, since a file committed raw and removed later stays in the history, and an all-zero `BASE`, which a push event gives for a new branch, checks the whole history. A workflow runs it after a checkout that takes submodules and sets `fetch-depth: 0`, passing a pull request's base commit or, on a push, the branch's commit before it:
+
+```yaml
+- name: Check out
+  uses: actions/checkout@SHA
+  with:
+    fetch-depth: 0
+    persist-credentials: false
+    submodules: recursive
+- name: Check files stay in Git LFS
+  run: lib/shell-common/github/lfs-pointers "$BASE"
+  env:
+    BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+```
+
+On a push, a run checks only the commits that push added, so commits whose run fails or is cancelled are not checked by the next push's run.
+
 ## Approving workflows
 
 An agent's GitHub credential may be set up without the `workflow` scope or the Workflows permission, so that no push it makes can touch `.github/workflows/` (GitHub's documentation, *Scopes for OAuth apps* and *Permissions required for GitHub Apps*, read 2026-11-20); a change to a workflow is therefore proposed as the whole file in `.github/workflows.new/`, which the lint covers as it does the live workflows. CI fails while a proposal is pending, through `github/workflows-pending`, which lists each pending file. A repository runs it as its build job's last step, so the job's other results still report beside a pending proposal, after a checkout that takes submodules, since without them `lib/shell-common` is an empty directory:
@@ -576,7 +600,7 @@ They run from that root, building the `Dockerfile` there, and tag each image fro
 
 The name is fitted to Docker's tag grammar: each character other than an ASCII letter, a digit, `_`, `.` or `-` is written as `-`, so `feature/a+b` tags as `feature-a-b`; any leading `.` or `-` is dropped; and the tag is cut to 124 characters, leaving room for a `.dev` or `.prd` suffix.
 
-Each build passes the `GIT_DESCRIBE` build argument, which a `Dockerfile` reads with `ARG GIT_DESCRIBE` to stamp the image with the commit it was built from. Every script but `docker/build-tags` takes it from `docker/describe`: what `git describe` prints, or empty where no tag describes HEAD, any other git failure stopping the build. A `Dockerfile` that needs a version refuses an empty `GIT_DESCRIBE` where it stamps the image.
+Each build passes the `GIT_DESCRIBE` build argument, which a `Dockerfile` reads with `ARG GIT_DESCRIBE` to stamp the image with the commit it was built from. Every script takes it from `docker/describe`: what `git describe` prints, with `-dirty` added for a tree with changes, untracked files and submodules included, or empty where no tag describes HEAD, any other git failure stopping the build. A `Dockerfile` that needs a version refuses an empty `GIT_DESCRIBE` where it stamps the image.
 
 In GitHub Actions, `actions/checkout` can leave a tag lightweight that is annotated on the remote (actions/checkout#290), so `git describe` passes it over. `github/tags-fetch`, run straight after the checkout, fetches every tag again with `--force`. It authenticates that fetch alone, with `GH_TOKEN`, so the checkout keeps no credential: it sets `persist-credentials: false`, since a kept one would send a second authorisation header. It does not recurse into submodules, which the workflow's token cannot read where they are private. On a tag ref it then fails unless `git describe` names the tag, so nothing built from it is stamped with another release:
 
@@ -589,13 +613,13 @@ In GitHub Actions, `actions/checkout` can leave a tag lightweight that is annota
     GH_TOKEN: ${{ github.token }}
 ```
 
-`project/version` prints the version a build stamps outside an image, such as a Makefile's `VERSION`: what `docker/describe` gives with its first `-` made a `.`, so `1.2-3-gabcdef0` reads as `1.2.3-gabcdef0`, a later version than `1.2`, or nothing where no tag describes HEAD, any other git failure stopping it:
+`project/version` prints the version a build stamps outside an image, such as a Makefile's `VERSION`: what `docker/describe` gives with the `-` before its count of commits past the tag made a `.`, so `1.2-3-gabcdef0` reads as `1.2.3-gabcdef0`, a later version than `1.2`, and a tree with changes as `1.2-dirty`, or nothing where no tag describes HEAD, any other git failure stopping it:
 
 ```make
 VERSION = $(shell lib/shell-common/project/version)
 ```
 
-With `--exact-match`, only a tag on HEAD itself answers, for a store's version field, which takes no between-release form (*Checking a release version*), so an untagged build keeps the project's own default.
+With `--exact-match`, only a tag on HEAD itself answers, for a store's version field, which takes no between-release form (*Checking a release version*), so an untagged build keeps the project's own default. Nor does a tag on HEAD where the tree has changes, a note on stderr saying so.
 
 Each build also passes the `IMAGE_SOURCE` build argument, the building checkout's own repository as `https://github.com/OWNER/REPO`, which a `Dockerfile` reads with `ARG IMAGE_SOURCE` for its `org.opencontainers.image.source` label, so an image built from a `Dockerfile` another repository wrote names the repository that built and pushed it. A default of the `Dockerfile`'s own repository, as in `ARG IMAGE_SOURCE=https://github.com/OWNER/REPO`, keeps the label on a build that passes nothing. Every script takes it from `docker/image-source`, whose header says how.
 
@@ -611,7 +635,7 @@ lib/shell-common/docker/build-compose --profile test
 lib/shell-common/docker/build-prd-latest
 ```
 
-`docker/build-tags` builds the `Dockerfile`'s last stage, tags it `REPO:TAG` and, where HEAD is exactly on an annotated tag, also with that release, then pushes each tag, naming it on stderr. A release of digits and dots with an optional leading `v` adds each shorter prefix of it too, so `v1.2.3` adds `v1.2.3`, `v1.2` and `v1`; any other, such as the prerelease `v1.2.3-rc.1`, is added under its full tag alone. Its `GIT_DESCRIBE` is `git describe`'s own, so with no annotated tag reachable from HEAD it fails before building.
+`docker/build-tags` builds the `Dockerfile`'s last stage, tags it `REPO:TAG` and, where HEAD is exactly on an annotated tag and the tree has no changes, also with that release, then pushes each tag, naming it on stderr. A release of digits and dots with an optional leading `v` adds each shorter prefix of it too, so `v1.2.3` adds `v1.2.3`, `v1.2` and `v1`; any other, such as the prerelease `v1.2.3-rc.1`, is added under its full tag alone. With no annotated tag reachable from HEAD it fails before building.
 
 ```sh
 lib/shell-common/docker/build-tags
@@ -683,9 +707,14 @@ A repository that sweeps projects and also pins a `Dockerfile` and workflows of 
 ```make
 UPGRADE_SUBMODULES = lib/shell-common
 
+# Guarded before the submodule update where the guard is checked out, since the
+# update would move a submodule an unfinished upgrade advanced back to the
+# commit the tree records; and again after it, for a fresh clone, where the
+# update is what checks the guard out. Only upgrade-pin writes the record here,
+# so the guard refuses an unfinished upgrade only once upgrade-pin has run.
 upgrade-pre:
-	git submodule sync $(UPGRADE_SUBMODULES)
-	git submodule update --init --checkout --recursive $(UPGRADE_SUBMODULES)
+	if [ -e lib/shell-common/docker/upgrade-guard ]; then lib/shell-common/docker/upgrade-guard tmp/upgrade.record; fi
+	git submodule sync $(UPGRADE_SUBMODULES) && git submodule update --init --checkout --recursive $(UPGRADE_SUBMODULES)
 	lib/shell-common/docker/upgrade-guard tmp/upgrade.record
 	lib/shell-common/project/submodule-upgrade $(UPGRADE_SUBMODULES)
 upgrade-pin:
@@ -712,13 +741,18 @@ Where a listed project's upgrade stops the sweep, the repository's own `make upg
 
 ## Releasing
 
-`project/release-create-latest TAG` releases onto `latest`, and `project/release-create-stable TAG` releases onto `testing` before fast-forwarding `stable` to the tag. Both refuse a tree carrying anything but submodule pointers. Neither pulls: each moves the release branch in every listed project and in the repository itself to the commit checked out there, so a release run from another branch releases that branch's commits, and a branch there or on origin holding a commit the release lacks stops it before anything moves, since only `project/upgrade` brings new commits in. `project/release-create-stable` checks `stable` the same way before anything moves, so an origin without it, or a `stable` with commits of its own, stops the release before `testing` or the tag is pushed. Each commits the pointers the tree has moved as `Release TAG`, with a line for each pointer move as the body, as `PATH OLD..NEW (direction)`, then signs the tag with `git tag -s` in every project, so a signing key must be available before either runs. Only then is anything pushed: each project's release branch goes to its origin with the tag in one atomic push, so an origin that refuses either takes neither. Projects are pushed one after another, so a refusal leaves those pushed before it released, and a rerun is refused, since the tag then exists on their origins. `project/release-create-stable` then pushes `stable` on its own.
+`project/release-create-latest [TAG]` releases onto `latest`, and `project/release-create-stable [TAG]` releases onto `testing` before fast-forwarding `stable` to the tag. Given no `TAG`, either takes one and names it on stderr. Where nothing has moved since `HEAD`, a `HEAD` committed as `Release TAG` gives that `TAG`, so running a failed release again finishes it, and any other tagged `HEAD` is refused. Otherwise the tag is the one `project/tag-next` prints, which fails where no project holds a `MAJOR.MINOR` tag yet, so the first release names its tag. An empty `TAG` is refused with the usage.
+
+Both refuse a tree carrying anything but the pointers of the projects `.projects` lists, such as a submodule's own work, nested submodules' included whatever `submodule.<name>.ignore` says. Neither pulls: each moves the release branch in every listed project and in the repository itself to the commit checked out there, so a release run from another branch releases that branch's commits, and a branch there or on origin holding a commit the release lacks stops it before anything moves, since only `project/upgrade` brings new commits in. So does a release branch checked out in another worktree. `project/release-create-stable` checks `stable` the same way before anything moves, so an origin without it, a `stable` with commits of its own or one held in another worktree stops the release before `testing` or the tag is pushed.
+
+Each commits the pointers the tree has moved as `Release TAG`, with a line for each pointer move as the body, as `PATH OLD..NEW (direction)`, then signs the tag with `git tag -s` in every project, so a signing key must be available before either runs. Only then is anything pushed: each project's release branch goes to its origin with the tag in one atomic push, so an origin that refuses either takes neither. Projects are pushed one after another, so a refusal leaves those pushed before it released. `project/release-create-stable` then pushes `stable` on its own. A release that failed once its tag was signed in any project is finished by running it again with the same tag, which signs the tag where it is missing and pushes what an origin lacks; it is refused where a project's tag is not on its `HEAD`.
 
 ```sh
 lib/shell-common/project/release-create-latest 1.2
+lib/shell-common/project/release-create-latest
 ```
 
-A tag that already exists in any project, locally or on its origin, is refused before any project moves or anything is committed, so every origin must be reachable; one that does not answer within the limit `project/tag-list-origin` sets, which `project/tag-create` runs in every project, stops the release. `project/tag-list` lists the latest tags across every project.
+A new release's tag that already exists in any project, locally or on its origin, is refused before any project moves or anything is committed, so every origin must be reachable; one that does not answer within the limit `project/tag-list-origin` sets, which `project/tag-create` runs in every project, stops the release. So does a tag not of the `MAJOR.MINOR` form where any project holds one, since `project/tag-next` would pass it over. Once `HEAD` is `Release TAG`, made by its caller or a failed run, or the tag is signed in any project, a pointer moved since is refused rather than committed as a second `Release TAG`; while `HEAD` is the `Release TAG` commit of a tag the repository's origin lacks, a release under another tag is refused. `project/tag-list` lists the latest tags across every project.
 
 ```sh
 lib/shell-common/project/tag-list
@@ -727,7 +761,7 @@ lib/shell-common/project/tag-list
 `project/tag-next` prints the tag after the newest `MAJOR.MINOR` tag across every project, its minor raised by one, so `1.9` is followed by `1.10`, and fails where there is none:
 
 ```sh
-lib/shell-common/project/release-create-latest "$(lib/shell-common/project/tag-next)"
+lib/shell-common/project/tag-next
 ```
 
 ## Checking Ansible

@@ -7,7 +7,34 @@
 # Every step returns its status on failure, because errexit cannot be relied on
 # to: it is off in a caller that sets no options, and bash ignores it throughout
 # a function called under if, while, ! or before && or ||, even in a caller that
-# sets it.
+# sets it. Messages name the caller's $prog.
+
+# Prints the tag a release given none takes, naming it on stderr, through the
+# project/ scripts in directory $1. With nothing moved since HEAD, a "Release
+# TAG" HEAD, read as project/release-resumable reads one, takes TAG, so a failed
+# release is finished, and any other tagged HEAD is refused, having nothing new
+# to release. Otherwise it takes project/tag-next's.
+release_tag() {
+    local dir=$1 moved subject tags tag
+
+    moved=$(git diff-index --name-only --ignore-submodules=dirty HEAD) || return
+    subject=$(git log -1 --no-show-signature --format=%s) || return
+    tags=$(git tag -l --points-at HEAD) || return
+
+    # shellcheck disable=SC2154 # The caller's.
+    if [ -z "$moved" ] && [[ $subject =~ ^Release\ ([^ ]*[0-9][^ ]*)$ ]]; then
+        tag=${BASH_REMATCH[1]}
+    elif [ -z "$moved" ] && [ -n "$tags" ]; then
+        echo "$prog: HEAD is already tagged and nothing has moved since; name" \
+            "a tag to release it again: $prog TAG" >&2
+        return 1
+    else
+        tag=$("$dir/tag-next") || return
+    fi
+
+    echo "$prog: releasing $tag" >&2
+    printf '%s\n' "$tag"
+}
 
 # Readies branch $2 in every project, through project/release-branch-ready in
 # directory $1, moving it to HEAD.
@@ -42,14 +69,25 @@ release_push() {
 # one the caller moves to the tag afterwards, checked here so that one not ready
 # stops the release before anything moves, rather than once it is half
 # published.
+#
+# A rerun of a release that failed once its tag was signed finishes it; see
+# project/release-resumable. An empty $3 takes release_tag's.
 release_onto() {
-    local dir=$1 branch=$2 tag=$3 later
+    local dir=$1 branch=$2 tag=$3 later run
 
     "$dir/release-assert" || return
 
+    if [ -z "$tag" ]; then
+        tag=$(release_tag "$dir") || return
+    fi
+
+    run=$("$dir/release-resumable" "$tag") || return
+
     # Before the commit, which names the tag, so a tag refused leaves no
     # "Release TAG" commit behind for a rerun with another tag to build on.
-    "$dir/tag-create" --check "$tag" || return
+    if [ "$run" = new ]; then
+        "$dir/tag-create" --check "$tag" || return
+    fi
 
     for later in "${@:4}"; do
         "$dir/release-branch-ready" --check "$later" || return
@@ -61,7 +99,13 @@ release_onto() {
 
     # Signed everywhere first, so a signing failure publishes nothing, then
     # pushed with the branch.
-    "$dir/tag-create" --no-push "$tag" || return
+    if [ "$run" = new ]; then
+        "$dir/tag-create" --no-push "$tag" || return
+    else
+        # shellcheck disable=SC2016
+        "$dir/each" bash -c 'git rev-parse -q --verify "refs/tags/$1" >/dev/null ||
+            git tag -s "$1" -m "$1"' project/release-onto "$tag" || return
+    fi
 
     release_push "$dir" "$branch" "$tag" || return
 }

@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+#
+# Fails where a commit in BASE..HEAD stores a raw file at a path its
+# .gitattributes route to Git LFS. Every commit is checked, since a raw file
+# removed later stays in the history. An all-zero BASE, which a push event gives
+# for a new branch, checks the whole history.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+prog=github/lfs-pointers
+
+[ $# -eq 1 ] || {
+    echo "Usage: $prog BASE" >&2
+    exit 2
+}
+base=$1
+
+# A shallow clone would end the range at its boundary without an error.
+shallow=$(git rev-parse --is-shallow-repository)
+if [ "$shallow" = true ]; then
+    echo "$prog: the clone is shallow; check out with fetch-depth: 0" >&2
+    exit 1
+fi
+# git-lfs's exit 2 would read as a usage error.
+git lfs fsck --pointers "$base..HEAD" || exit 1

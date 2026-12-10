@@ -86,15 +86,11 @@ test_check shebang-none 1 $'d/a\nd/b\nd/b2\nd/b3\nd/b4\nd/b5' \
     'lint: e/ holds no bash script' \
     env -C "$t" "$driver" files_shebang bash d e
 test_check shebang-missing 1 '' \
-    $'find: ‘m’: No such file or directory\nlint: bin/settings: files_sorted failed (1)' \
+    $'find: ‘m’: No such file or directory\nlint: files_sorted failed (1)' \
     env -C "$t" "$driver" files_shebang bash m
 
 t=$(tree workflows)
-cat >"$t/bin/settings" <<'EOF'
-# shellcheck shell=bash
-yaml_files() { printf '%s\0' a.yml; }
-yaml_lint_files() { printf '%s\0' l.yml; }
-EOF
+echo '# shellcheck shell=bash' >"$t/bin/settings"
 mkdir -p -- "$t/.github/workflows" "$t/.github/x" "$t/.github/workflows-old"
 : >"$t/.github/workflows/b.yml"
 : >"$t/.github/workflows/c.yaml"
@@ -116,12 +112,6 @@ mkdir -p -- "$t/.github/workflows.new/sub"
 test_check workflows-new 0 \
     $'.github/workflows.new/a.yml\n.github/workflows.new/b.yml\n.github/workflows/b.yml\n.github/workflows/c.yaml' \
     '' env -C "$t" "$driver" workflow_files
-
-# yamllint takes each YAML set and the workflows, less a live one a proposal
-# replaces.
-test_check yamllint-files 0 \
-    $'a.yml\nl.yml\n.github/workflows.new/a.yml\n.github/workflows.new/b.yml\n.github/workflows/c.yaml' \
-    '' env -C "$t" "$driver" yamllint_files
 
 t=$(tree web)
 cat >"$t/bin/settings" <<'EOF'

@@ -212,4 +212,18 @@ for f in workflows/build.yml:'on: push' workflows/test.yml:'on: pull_request' \
     fi
 done
 
+# A tree whose only workflows are proposals formats each in place.
+t=$(tree proposals-only)
+echo '# shellcheck shell=bash' >"$t/bin/settings"
+mv -- "$t/.github/workflows" "$t/.github/workflows.new"
+test_check proposals-only 0 '' 'format: formatting 1 sorted YAML file(s)
+format: .github/workflows.new/build.yml: rewritten' \
+    env -C "$t" FAKE_REWRITE=1 "$script"
+
+t=$(tree no-workflow)
+echo '# shellcheck shell=bash' >"$t/bin/settings"
+rm -r -- "$t/.github"
+test_check no-workflow 0 '' 'format: formatting 0 sorted YAML file(s)' \
+    env -C "$t" "$script"
+
 test_finish

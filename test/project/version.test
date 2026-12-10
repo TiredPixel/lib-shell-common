@@ -10,7 +10,9 @@ source "$root/test/helpers"
 
 script=$root/project/version
 
-test_git_config user.name=test user.email=test@example.com
+# The file protocol, local paths included, is refused to submodules by default.
+test_git_config protocol.file.allow=always user.name=test \
+    user.email=test@example.com
 export GIT_CEILING_DIRECTORIES=$test_tmp
 
 test_usage argument 'project/version [--exact-match]' "$script" x
@@ -22,9 +24,18 @@ test_check no-repository 1 '' \
     "fatal: not a git repository (or any of the parent directories): .git
 project/version: git describe failed" "$script"
 
+# r holds sub, which holds nested, set in sub's .gitmodules to ignore = all.
+git init -q "$test_tmp/nested"
+git -C "$test_tmp/nested" commit -q --allow-empty -m nested
+git init -q "$test_tmp/sub"
+git -C "$test_tmp/sub" submodule add -q "$test_tmp/nested" nested
+git -C "$test_tmp/sub" config -f .gitmodules submodule.nested.ignore all
+git -C "$test_tmp/sub" commit -q -am sub
 git init -q "$test_tmp/r"
 cd -- "$test_tmp/r"
-git commit -q --allow-empty -m one
+git submodule add -q "$test_tmp/sub" sub
+git submodule update -q --init --recursive
+git commit -q -m one
 test_check untagged 0 '' '' "$script"
 test_check untagged-exact 0 '' '' "$script" --exact-match
 
@@ -32,8 +43,28 @@ git tag -a -m 1.2 1.2
 test_check tagged 0 1.2 '' "$script"
 test_check tagged-exact 0 1.2 '' "$script" --exact-match
 
+# A tree with changes is marked and has no exact version.
+touch sub/nested/untracked
+test_check nested-untracked 0 1.2-dirty '' "$script"
+test_check nested-untracked-exact 0 '' \
+    "project/version: the tree has changes, so no tag matches HEAD exactly" \
+    "$script" --exact-match
+rm sub/nested/untracked
+
 git commit -q --allow-empty -m two
 test_check past 0 "1.2.1-g$(git rev-parse --short HEAD)" '' "$script"
 test_check past-exact 0 '' '' "$script" --exact-match
+# The marker is kept apart from the rewrite.
+echo >>.gitmodules
+test_check modified 0 "1.2.1-g$(git rev-parse --short HEAD)-dirty" '' \
+    "$script"
+git checkout -q .gitmodules
+
+# A tag's own dashes stay, on the tag and past it.
+git tag -a -m v1.4.2-rc.1 v1.4.2-rc.1
+test_check hyphenated 0 v1.4.2-rc.1 '' "$script"
+git commit -q --allow-empty -m three
+test_check hyphenated-past 0 "v1.4.2-rc.1.1-g$(git rev-parse --short HEAD)" \
+    '' "$script"
 
 test_finish

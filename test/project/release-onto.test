@@ -3,7 +3,8 @@
 # Sourced in a shell with no options set and in one under the strict mode its
 # callers run, with every project/ script it calls faked in a scratch dir: each
 # fake logs its name and arguments, a line to a call, and exits 3 where that
-# line is FAKE_FAIL. Sourcing must set none of the shell's options.
+# line is FAKE_FAIL; release-resumable then prints `new`. Sourcing must set none
+# of the shell's options.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -14,8 +15,8 @@ source "$root/testing/harness"
 helper=$root/project/release-onto
 
 mkdir "$test_tmp/project"
-for f in release-assert release-branch-ready each release-commit-submodules \
-    tag-create; do
+for f in release-assert release-resumable release-branch-ready each \
+    release-commit-submodules tag-create; do
     cat >"$test_tmp/project/$f" <<EOF
 #!/usr/bin/env bash
 set -Eeuo pipefail
@@ -27,6 +28,7 @@ echo "\$line" >>"\$FAKE_LOG"
 EOF
     chmod +x "$test_tmp/project/$f"
 done
+echo 'echo new' >>"$test_tmp/project/release-resumable"
 export FAKE_LOG=$test_tmp/log
 
 # plain sets no options; strict calls release_onto where errexit applies, and
@@ -64,6 +66,7 @@ calls() {
     local later
     printf '%s\n' \
         release-assert \
+        "release-resumable $2" \
         "tag-create --check $2"
     for later in "${@:3}"; do
         echo "release-branch-ready --check $later"
@@ -100,7 +103,7 @@ for mode in plain strict strict-if strict-or; do
     check "$mode-release" "$mode" testing 1.2 0 "$(calls testing 1.2)"
 
     # A failing step ends the release there, with its status, in every mode.
-    for n in 1 2 3 4 5 6; do
+    for n in 1 2 3 4 5 6 7; do
         FAKE_FAIL=$(calls latest 3.4 | sed -n "${n}p") \
             check "$mode-step-$n-fails" "$mode" latest 3.4 3 \
             "$(calls latest 3.4 | head -n "$n")"
@@ -110,7 +113,7 @@ for mode in plain strict strict-if strict-or; do
     # failing check ends the release there.
     check "$mode-later" "$mode" testing 1.2 0 \
         "$(calls testing 1.2 stable other)" stable other
-    for n in 3 4; do
+    for n in 4 5; do
         FAKE_FAIL=$(calls testing 1.2 stable other | sed -n "${n}p") \
             check "$mode-later-$n-fails" "$mode" testing 1.2 3 \
             "$(calls testing 1.2 stable other | head -n "$n")" stable other

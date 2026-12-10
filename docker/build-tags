@@ -21,7 +21,8 @@ source "$dir/image-source"
 # copy has none to give. Only a HEAD exactly on an annotated tag adds the
 # release as a tag, and its shorter prefixes where it is a plain version.
 release=$(git describe --abbrev=0)
-version=$(git describe)
+source "$dir/describe"
+version=$describe
 
 # Each tag is taken once, since the branch tag can be the release itself, as on
 # a tag push, where init takes the tag's name.

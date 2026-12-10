@@ -51,6 +51,7 @@ RUN apt-get update \
         diffutils \
         docker-compose \
         git \
+        git-lfs \
         jq \
         locales \
         make \

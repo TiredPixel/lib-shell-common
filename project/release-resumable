@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+#
+# Prints `resume` where a release of tag $1 has begun, the tag being signed in
+# some project, else `new`, refusing first what neither can go on from.
+# project/release-onto runs it before anything moves. A resumed release takes
+# its steps again, each passing over what is done, so its tag must be on HEAD
+# wherever it is signed.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+prog=project/release-resumable
+
+dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+
+usage() {
+    echo "Usage: $prog TAG" >&2
+    exit 2
+}
+
+[ $# -eq 1 ] || usage
+tag=$1
+
+# The release commit and its pointers are the repository's own. Assigned on its
+# own, so that errexit sees git fail outside a repository.
+toplevel=$(git rev-parse --show-toplevel)
+cd "$toplevel"
+
+# The projects holding the tag, each of which must hold it signed, on HEAD.
+# shellcheck disable=SC2016
+signed=$("$dir/each" bash -c '
+    set -Eeuo pipefail
+    shopt -s inherit_errexit failglob
+    commit=$(git rev-parse -q --verify "refs/tags/$1^{commit}") || exit 0
+    if [ "$commit" != "$(git rev-parse HEAD)" ]; then
+        echo "$0: $PWD: $1 is on a commit other than HEAD, so it is no" \
+            "release of HEAD to finish" >&2
+        exit 1
+    fi
+    if [ -z "$(git for-each-ref --format="%(contents:signature)" "refs/tags/$1")" ]; then
+        echo "$0: $PWD: $1 is not a signed tag, so it is no release to finish" >&2
+        exit 1
+    fi
+    echo "$PWD"' "$prog" "$tag")
+
+# --no-show-signature, since log.showSignature would put the signature's lines
+# before the subject.
+subject=$(git log -1 --no-show-signature --format=%s)
+
+# A release makes one release commit, so a pointer moved since HEAD is refused
+# once that commit is made or the tag is signed: committing it would make a
+# second, off any tag already signed.
+moved=$(git diff-index --name-only --ignore-submodules=dirty HEAD)
+
+if [ -n "$moved" ] && { [ -n "$signed" ] || [ "$subject" = "Release $tag" ]; }; then
+    echo "$prog: $PWD: $tag's release has begun, and these have moved since:" >&2
+    mapfile -t paths <<<"$moved"
+    printf '%s\n' "${paths[@]/#/$prog: }" >&2
+    echo "$prog: check them out at the commits HEAD records to release $tag," \
+        "or amend HEAD to record them where $tag is signed nowhere" >&2
+    exit 1
+fi
+
+# HEAD as another release's commit, which origin lacks, is an unfinished release
+# this one would sign. Its tag must hold a digit, as a version does, so that a
+# commit such as "Release automation" is not taken for one.
+if [[ $subject =~ ^Release\ ([^ ]*[0-9][^ ]*)$ ]] &&
+    [ "${BASH_REMATCH[1]}" != "$tag" ]; then
+    old=${BASH_REMATCH[1]}
+    remote=$("$dir/tag-list-origin" | cut -f2)
+    if ! grep -qFx -- "refs/tags/$old" <<<"$remote"; then
+        echo "$prog: $PWD: HEAD is the release commit of $old, which origin" \
+            "lacks; release $old to finish it" >&2
+        exit 1
+    fi
+fi
+
+if [ -n "$signed" ]; then
+    echo resume
+else
+    echo new
+fi

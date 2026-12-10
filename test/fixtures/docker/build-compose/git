@@ -2,6 +2,7 @@
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 case $* in
+*status*) ;;
 describe)
     case ${FAKE_DESCRIBE:-} in
     "")

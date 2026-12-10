@@ -6,7 +6,7 @@
 # puts HEAD on branch FAKE_BRANCH, "HEAD" where that is the detached state, and
 # describes it as FAKE_DESCRIBE, its latest annotated tag being FAKE_RELEASE;
 # where that is empty, both fail as a repository with no annotated tag does. It
-# gives FAKE_ORIGIN as the origin remote's URL.
+# gives FAKE_ORIGIN as the origin remote's URL and FAKE_STATUS as git status.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -88,6 +88,10 @@ check release-trailing-dot 0 a/b 1.2. 1.2. "$calls"
 # Past a release, only the branch is.
 expect 1.2.3-4-gabcdef0 a-b
 check past-release 0 a/b 1.2.3-4-gabcdef0 1.2.3 "$calls"
+
+# A tree with changes is no release, even on its tag.
+expect 1.2.3-dirty a-b
+check changed 0 a/b 1.2.3 1.2.3 "$calls" FAKE_STATUS="?? u"
 
 # A one-part release is a tag once.
 expect 1 a-b 1

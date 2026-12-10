@@ -13,6 +13,9 @@ prog=project/tag-create
 
 dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 
+# shellcheck source=project/tag-form
+source "$dir/tag-form"
+
 usage() {
     echo "Usage: $prog [--check | --no-push] TAG" >&2
     exit 2
@@ -52,6 +55,20 @@ existing=$("$dir/each" git tag -l --no-column)
 if grep -qFx -- "$tag" <<<"$existing"; then
     echo "$prog: $tag: already exists" >&2
     exit 1
+fi
+
+# --check, which a release runs, refuses a tag project/tag-next would pass over
+# where a project holds one it numbers from, so the next release is not numbered
+# as though this one had never been made. Signing takes any form, so a project
+# can change form on purpose.
+if [ "$mode" = --check ] && ! [[ $tag =~ ^($tag_form)$ ]]; then
+    newest=$({ grep -xE -- "$tag_form" <<<"$existing" || [ $? -eq 1 ]; } |
+        sort -V | sed -n '$p')
+    if [ -n "$newest" ]; then
+        echo "$prog: $tag: not of the MAJOR.MINOR form of the newest tag," \
+            "$newest, so project/tag-next would pass it over" >&2
+        exit 1
+    fi
 fi
 
 # Every origin is asked too, since a tag pushed from another clone and never
