@@ -182,6 +182,10 @@ printf '%s\n' "# TRACK ARG X sha256:https://dl.test/x http://dl.test/SUMS" \
 test_check http-url 1 "" "docker/upgrade: Dockerfile:1:# TRACK ARG X sha256:https://dl.test/x http://dl.test/SUMS
 docker/upgrade: Dockerfile: the TRACK line above is mistyped or fetches other than https://" \
     "$upgrade"
+printf '%s\n' "# TRACK LOCK x pypi:--index-url=http://x/ pypi:mdformat" >Dockerfile
+test_check lock-option 1 "" "docker/upgrade: Dockerfile:1:# TRACK LOCK x pypi:--index-url=http://x/ pypi:mdformat
+docker/upgrade: Dockerfile: the TRACK line above is mistyped or fetches other than https://" \
+    "$upgrade"
 
 printf '%s\n' "# TRACK ARG N github:o/none" "ARG N=1" >Dockerfile
 test_check found-nothing 1 "" \

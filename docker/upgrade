@@ -48,6 +48,11 @@ else
     cat package-lock.json
 fi'
 
+# A lock's package by name, and version where held back, since pip and npm would
+# take an option or a URL in its place.
+pypi='pypi:[[:alnum:]]([[:alnum:]._-]*[[:alnum:]])?(==[0-9][[:alnum:]!.+_-]*)?'
+npm='npm:(@[[:alnum:]][[:alnum:]._~-]*/)?[[:alnum:]][[:alnum:]._~-]*(@[0-9][[:alnum:].+_-]*)?'
+
 usage() {
     echo "Usage: docker/upgrade [FILE... | --workflows FILE...]" >&2
     exit 2
@@ -68,7 +73,7 @@ for file; do
         "$file" | grep -vE \
         -e '^[0-9]+:# TRACK ((FROM|USES) [^ ]+$|ARG [^ ]+ github:)' \
         -e '^[0-9]+:# TRACK ARG [^ ]+ sha256:https://[^ ]+( https://[^ ]+)?$' \
-        -e '^[0-9]+:# TRACK LOCK [[:alnum:]_][[:alnum:]_.-]* ' |
+        -e "^[0-9]+:# TRACK LOCK [[:alnum:]_][[:alnum:]_.-]*( from=[^[:space:]]+)?( ($pypi|$npm))+\$" |
         f=$file awk '{ print "docker/upgrade: " ENVIRON["f"] ":" $0 }' >&2 &&
         die "the TRACK line above is mistyped or fetches other than https://"
     mapfile -t lines <"$file"

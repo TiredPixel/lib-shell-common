@@ -187,7 +187,7 @@ An upgrade never edits these files, so a repository brings them into line by han
 - `# TRACK ARG VAR sha256:URL`: `ARG VAR=` takes the SHA-256 of what `URL` serves
 - `# TRACK ARG VAR sha256:URL SUMS`: `ARG VAR=` takes the hash the checksums file at `SUMS` gives for the file `URL` names, in `sha256sum`'s form or BSD's
 - `# TRACK USES OWNER/REPO@REF`: each `uses:` of that repository's action, or of an action or reusable workflow in it, `OWNER/REPO` in any case, takes the commit the tag `REF` names now or, where there is no such tag, the commit its branch `REF` holds, dropping any comment after it, which would go stale; any other line holding `uses:` that names `OWNER/REPO`, such as a quoted one, fails the run
-- `# TRACK LOCK NAME [from=IMAGE:TAG] KIND:PACKAGE...`: the lock `NAME` (*Locking Python and npm tools*)
+- `# TRACK LOCK NAME [from=IMAGE:TAG] pypi:PACKAGE[==VERSION]...` or `npm:PACKAGE[@VERSION]...`: the lock `NAME`, each `PACKAGE` a package's name, never an option or a URL (*Locking Python and npm tools*)
 
 `URL` and `SUMS` start `https://`, and curl and git fetch over https alone, redirects included.
 
