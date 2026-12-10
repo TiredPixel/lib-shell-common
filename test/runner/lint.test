@@ -189,4 +189,15 @@ test_check no-workflow 0 '' 'lint: checking 0 workflow(s)' \
     env -C "$t" "$script"
 test_calls no-workflow order
 
+# The Dockerfile pass also names each image taken by tag alone.
+t=$(test_runner_tree tagged)
+cat >"$t/bin/settings" <<'EOF'
+# shellcheck shell=bash
+docker_files() { printf '%s\0' Dockerfile; }
+EOF
+echo 'FROM debian:13' >"$t/Dockerfile"
+test_check tagged 1 'Dockerfile:1: debian:13 is not pinned by digest' \
+    $'lint: checking 1 Dockerfile(s)\nlint: checking 1 workflow(s)\nlint: failed: dockerfile-pins' \
+    env -C "$t" "$script"
+
 test_finish

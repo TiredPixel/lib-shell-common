@@ -51,7 +51,7 @@ Each pass reads a set, a function in `bin/settings` printing NUL-separated paths
 
 - `shell_files`: ShellCheck and shfmt
 - `envrc_files`: ShellCheck and shfmt on direnv files, read as bash
-- `docker_files`: dockerfmt and hadolint
+- `docker_files`: dockerfmt and hadolint, and in `bin/lint` `lint/dockerfile-pins`, which names each image a `FROM`, `COPY --from=` or `RUN --mount=...from=` takes other than by `@sha256:` digest, `scratch` or an earlier stage, and each `# syntax=` line
 - `compose_files`: `docker-compose --profile '*' config -q` on each file alone, in `bin/lint` only
 - `make_files`: checkmake, in `bin/lint` only
 - `yaml_files`: yq with keys sorted, and yamllint

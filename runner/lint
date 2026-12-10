@@ -31,6 +31,7 @@ if defines docker_files; then
     take docker 'checking %d Dockerfile(s)'
     check dockerfmt dockerfmt "${dockerfmt_args[@]}" --check "${docker[@]}"
     check hadolint hadolint "${docker[@]}"
+    check dockerfile-pins "$lib/lint/dockerfile-pins" "${docker[@]}"
 fi
 
 if defines compose_files; then
