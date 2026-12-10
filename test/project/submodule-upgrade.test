@@ -118,6 +118,15 @@ test_check refused-subdir 1 '' "$prog: lib/docs: not a checked-out submodule" \
 test_check refused-nested 1 '' "$prog: lib/deep: not a checked-out submodule" \
     env -C "$w/app" "$upgrade" lib/deep
 
+# A default branch named as an option, such as --detach, is refused rather than
+# read as one.
+fixture
+git -C "$w/lib.up" push -q origin HEAD:refs/heads/--detach
+git -C "$w/lib.git" symbolic-ref HEAD refs/heads/--detach
+rc=0
+env -C "$w/app" "$upgrade" lib >/dev/null 2>&1 || rc=$?
+[ "$rc" -eq 128 ] || test_fail option-branch "exit $rc, not 128"
+
 test_usage usage "$prog PATH..." "$upgrade"
 
 test_finish

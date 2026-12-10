@@ -240,6 +240,14 @@ expect_failure sub-tag
 [ "$(head_of "$w/app/lib")" != "$(git -C "$w/lib.git" rev-parse evil)" ] ||
     test_fail sub-tag "lib is on the tag: $(output)"
 
+# A submodule's default branch named as an option, such as --detach, is refused
+# rather than read as one.
+fixture
+git -C "$w/lib.up" push -q origin HEAD:refs/heads/--detach
+git -C "$w/lib.git" symbolic-ref HEAD refs/heads/--detach
+run
+expect_failure sub-option-branch
+
 # A submodule's URL that a moved submodule's .gitmodules replaces is never
 # fetched from: deeper moves from deeper.git, now gone, to deeper2.git.
 fixture

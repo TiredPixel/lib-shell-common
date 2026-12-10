@@ -76,7 +76,9 @@ git submodule foreach --recursive '
         git fetch -q --no-recurse-submodules origin
         git remote set-head origin --auto >&2
         default=$(git symbolic-ref refs/remotes/origin/HEAD)
-        git switch -q --no-recurse-submodules "${default#refs/remotes/origin/}"
+        branch=$(git check-ref-format --branch \
+            "${default#refs/remotes/origin/}")
+        git switch -q --no-recurse-submodules "$branch"
         git merge -q --ff-only "$default"
     fi
     "$PROJECT_DIR/submodule-init"'

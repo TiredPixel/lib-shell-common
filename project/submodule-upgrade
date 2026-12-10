@@ -28,10 +28,12 @@ for path; do
     git -C "$path" fetch -q --no-recurse-submodules origin
     git -C "$path" remote set-head origin --auto >&2
     # switch takes only a branch, never a tag of its name, and the full ref
-    # names origin's branch whatever tag shadows its short name.
+    # names origin's branch whatever tag shadows its short name. A name git
+    # refuses for a branch, such as --detach, would be read as an option.
     default=$(git -C "$path" symbolic-ref refs/remotes/origin/HEAD)
-    git -C "$path" switch -q --no-recurse-submodules \
-        "${default#refs/remotes/origin/}"
+    branch=$(git -C "$path" check-ref-format --branch \
+        "${default#refs/remotes/origin/}")
+    git -C "$path" switch -q --no-recurse-submodules "$branch"
     git -C "$path" merge -q --ff-only "$default"
     git -C "$path" submodule sync >&2
     git -C "$path" submodule update -q --init --checkout --recursive
