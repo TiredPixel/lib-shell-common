@@ -503,6 +503,8 @@ lib/shell-common/docker/build prd --push
 lib/shell-common/docker/build-tags --push
 ```
 
+Both take layers from the registry's images as build cache, so anyone able to push a tag under the image repository, which on GHCR includes any branch's workflow granted `packages: write`, controls what a cached step produces in a later build. Restrict who can push there.
+
 ## Working across projects
 
 The `project/` scripts work on a repository that holds several projects as submodules, released together under one version. Its `.projects` file, at the root, lists the projects they sweep, one submodule path per line. A submodule that is third-party, or versioned on its own, is left out, so it is neither built nor tagged.
