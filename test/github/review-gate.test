@@ -25,6 +25,9 @@ case $* in
 "api repos/o/p/pulls/7") cat -- "$api/pull" ;;
 "api --paginate repos/o/p/rules/branches/main") cat -- "$api/rules" ;;
 "api --paginate repos/o/p/pulls?state=open&per_page=100") cat -- "$api/open" ;;
+"api graphql --paginate -f owner=o -f name=p -F number=7 -f query="*COMMENT_DELETED_EVENT*)
+    cat -- "$api/deleted"
+    ;;
 "api graphql --paginate -f owner=o -f name=p -F number=7 -f query="*)
     cat -- "$api/comments"
     ;;
@@ -55,6 +58,8 @@ reset() {
     jq -cn '{data: {repository: {pullRequest: {
         timelineItems: {totalCount: 0}, comments: {nodes: []}}}}}' \
         >"$api/comments"
+    jq -cn '{data: {repository: {pullRequest: {timelineItems: {nodes: []}}}}}' \
+        >"$api/deleted"
     echo '[]' >"$api/reviews"
 }
 reset
@@ -86,6 +91,13 @@ summary() {
     printf '%s\n' "${t//@STATE@/$state}"
 }
 clean=$(summary "$head" completed false false "$head" completed null null)
+
+# Records the deletion of a comment by the actor $1.
+deleted() {
+    # shellcheck disable=SC2016 # jq's own $variables, not the shell's
+    amend deleted '.data.repository.pullRequest.timelineItems.nodes += [{
+        deletedCommentAuthor: $by}]' --argjson by "$1"
+}
 
 # Appends a review by Codex of the head with body $1, submitted at $2.
 review() {
@@ -151,6 +163,24 @@ comment "$codex" "$clean" 2000-01-02T00:00:00Z '{"login": "mallory"}'
 expect "a comment someone else edited fails" 0 \
     "code failure edited by someone else" \
     "security failure edited by someone else"
+
+comment "$codex" "$clean" 2000-01-02T00:00:00Z
+deleted '{"login": "mallory"}'
+expect "a deleted comment by someone else passes" 0 \
+    "code success Codex review clean" \
+    "security success Codex review clean"
+
+comment "$codex" "$clean" 2000-01-02T00:00:00Z
+deleted "{\"login\": \"chatgpt-codex-connector\", \"databaseId\": $codex}"
+expect "a deleted comment by Codex fails" 0 \
+    "code failure comment deleted" \
+    "security failure comment deleted"
+
+comment "$codex" "$clean" 2000-01-02T00:00:00Z
+deleted null
+expect "a deleted comment by an author GitHub does not name fails" 0 \
+    "code failure comment deleted" \
+    "security failure comment deleted"
 
 comment "$codex" "$clean" 2000-01-02T00:00:00Z
 amend comments '.data.repository.pullRequest.timelineItems.totalCount = 1'

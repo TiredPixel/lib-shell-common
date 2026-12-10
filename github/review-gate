@@ -12,8 +12,10 @@
 # Only comments and reviews by Codex's GitHub App, chatgpt-codex-connector, of
 # user id 199175422, are read. Each check, in this order:
 #
-# - fails where any Codex comment was last edited by someone else, since an edit
-#   can forge any of them, until that comment is deleted;
+# - fails where any Codex comment was ever deleted, since that can bring back an
+#   older clean summary, or was last edited by someone else, since an edit can
+#   forge any of them; a deleted comment whose author GitHub does not name
+#   counts as Codex's;
 # - fails where the base has ever changed, since a review read the diff against
 #   the base of its time: a retargeted pull request needs a new one;
 # - waits while another open pull request has the same head, since check runs
@@ -38,11 +40,12 @@
 #   a number pullRequestNumber and a string repository; and fails otherwise, so
 #   a form the gate does not know never passes.
 #
-# A submitted review cannot be deleted, and the summary must name the full head,
-# so deleting comments cannot bring back a clean result. A run failing once it
-# has read the required checks posts them failed, so an earlier pass on that
-# head does not stand unchecked. Each check posted is named on stderr. Needs gh
-# and jq.
+# A submitted review cannot be deleted, and a deleted Codex comment fails the
+# checks for good, so deleting cannot bring back an older clean result. A run
+# failing once it has read the required checks, as where its token cannot read
+# the pull request's deleted comments, posts them failed, so an earlier pass on
+# that head does not stand unchecked. Each check posted is named on stderr.
+# Needs gh and jq.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -115,13 +118,33 @@ query='query($owner: String!, $name: String!, $number: Int!,
 }'
 gh api graphql --paginate -f owner="${repo%/*}" -f name="${repo#*/}" \
     -F number="$number" -f query="$query" >"$work/pages"
+# shellcheck disable=SC2016 # GraphQL's own $variables, not the shell's
+query='query($owner: String!, $name: String!, $number: Int!,
+        $endCursor: String) {
+    repository(owner: $owner, name: $name) {
+        pullRequest(number: $number) {
+            timelineItems(itemTypes: [COMMENT_DELETED_EVENT], first: 100,
+                    after: $endCursor) {
+                nodes {
+                    ... on CommentDeletedEvent {
+                        deletedCommentAuthor { login ... on Bot { databaseId } }
+                    }
+                }
+                pageInfo { hasNextPage endCursor }
+            }
+        }
+    }
+}'
+gh api graphql --paginate -f owner="${repo%/*}" -f name="${repo#*/}" \
+    -F number="$number" -f query="$query" >"$work/deleted"
 gh api --paginate "repos/$repo/pulls/$number/reviews?per_page=100" \
     >"$work/reviews"
 
 # shellcheck disable=SC2016 # jq's own $variables, not the shell's
 runs=$(jq -cn --arg head "$head" --argjson n "$number" --argjson codex 199175422 \
     --argjson kinds "$kinds" --slurpfile open "$work/open" \
-    --slurpfile pages "$work/pages" --slurpfile reviews "$work/reviews" '
+    --slurpfile pages "$work/pages" --slurpfile deleted "$work/deleted" \
+    --slurpfile reviews "$work/reviews" '
     def codex: .databaseId == $codex;
     def heading:
         split("\n")
@@ -135,6 +158,8 @@ runs=$(jq -cn --arg head "$head" --argjson n "$number" --argjson codex 199175422
        | select(.author | codex)] as $own
     | ($own | map(select(.lastEditedAt != null and (.editor | codex | not)))
         | first) as $edited
+    | any($deleted[].data.repository.pullRequest.timelineItems.nodes[]
+        | .deletedCommentAuthor; . == null or codex) as $erased
     | [$open[][] | select(.head.sha == $head and .number != $n)
        | "#\(.number)"] as $shared
     | ($own | map(select(.body
@@ -165,8 +190,10 @@ runs=$(jq -cn --arg head "$head" --argjson n "$number" --argjson codex 199175422
         and contains("**Reviewed commit:** `\($short)`")) | .createdAt)
         | max) as $cleared
     | ([$state["\($kind)_review"] | objects] | first) as $e
-    | (if $edited != null then
-        ["failure", "edited by someone else", "Codex\u0027s comment \($edited.databaseId) was last edited by \($edited.editor.login // "a deleted account"), not Codex. Delete it to clear this."]
+    | (if $erased then
+        ["failure", "comment deleted", "A comment by Codex on this pull request was deleted, so an older result could stand for a newer one. Open a new pull request."]
+      elif $edited != null then
+        ["failure", "edited by someone else", "Codex\u0027s comment \($edited.databaseId) was last edited by \($edited.editor.login // "a deleted account"), not Codex. Open a new pull request."]
       elif $based > 0 then
         ["failure", "base changed", "The base of this pull request has changed, so a review of it may not cover its diff against the current base. Open a new pull request."]
       elif $shared != [] then
