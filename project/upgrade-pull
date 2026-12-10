@@ -1,124 +1,75 @@
 #!/usr/bin/env bash
 #
 # Fast-forwards the repository, then moves every submodule, recursively, to the
-# head of its origin's default branch: an upgrade's first step, which
-# project/upgrade runs. From a branch other than the default, each listed
-# project takes a branch of the same name instead. project/pull brings the tree
-# in line with origin without moving any submodule past the commit recorded for
-# it.
+# head of its origin's current default branch. From a branch other than the
+# default, each listed project takes a branch of the same name instead.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
 prog=project/upgrade-pull
 
-usage() {
+if [ $# -ne 0 ]; then
     echo "Usage: $prog" >&2
     exit 2
-}
-
-[ $# -eq 0 ] || usage
+fi
 
 dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
-# shellcheck source=project/origin-default
-source "$dir/origin-default"
 
-f_projects=.projects
-
-# Run from a branch other than the repository's default, as a sweep for a pull
-# request is, each listed project takes the upgrade on a branch of the same
-# name, since its default branch may take changes only through a pull request.
-# Only listed projects commit an upgrade, so no other submodule is branched. A
-# detached HEAD has no branch to name or to pull into; symbolic-ref exits 1 for
-# one, and any other failure, such as no repository, is left to git's own
-# message. The default branch is asked of origin and fetched each run, for the
-# reasons project/origin-default gives. origin is fetched whole first, so that
-# each of its tracking refs, not only the default branch's, is current. Like the
-# pulls, both fetches leave submodules alone, whose URLs submodule-init has yet
-# to bring in line.
-detached=0
-branch=$(git symbolic-ref -q --short HEAD) || detached=$?
-case $detached in
-0) ;;
-1)
-    echo "$prog: HEAD is detached; check out a branch" >&2
-    exit 1
-    ;;
-*) exit "$detached" ;;
-esac
-git fetch -q --no-recurse-submodules origin
-default=$(origin_default .)
-
-# --ff-only here and below, whatever the caller's pull.rebase or pull.ff: a
-# diverged branch stops the sweep, where a merge or a rebase would succeed,
-# unseen, and a release would go on to push it. A branch with no upstream, as
-# one made for the sweep has, or whose upstream its remote no longer holds, as
-# once a merged pull request's branch is deleted, has nothing of its own to
-# pull, so takes origin's default branch instead. One holding a commit that
-# branch lacks, as after a squash or rebase merge, has diverged from it and
-# stops. ls-remote exits 2 for a ref the remote lacks; any other failure stops
-# the sweep.
-upstream=0
-if remote=$(git config "branch.$branch.remote") &&
-    merge=$(git config "branch.$branch.merge"); then
-    git ls-remote -q --exit-code "$remote" "$merge" >/dev/null || upstream=$?
-    case $upstream in
-    0 | 2) ;;
-    *) exit "$upstream" ;;
-    esac
-else
-    upstream=2
-fi
-if [ "$upstream" -eq 0 ]; then
+# Fetches leave submodules alone, whose URLs submodule-init has yet to sync. The
+# branch's own remote is fetched too, so an upstream there is seen. The prune
+# drops an upstream its remote has deleted, as a merged pull request's, so that
+# branch takes origin's default instead. --ff-only, whatever pull.rebase or
+# pull.ff say, so a diverged branch stops the sweep.
+branch=$(git symbolic-ref --short HEAD)
+remote=$(git config "branch.$branch.remote") || remote=origin
+git fetch -q --prune --no-recurse-submodules origin
+[ "$remote" = origin ] || git fetch -q --prune --no-recurse-submodules "$remote"
+git remote set-head origin --auto >&2
+default=$(git symbolic-ref --short refs/remotes/origin/HEAD)
+default=${default#origin/}
+if git rev-parse -q --verify '@{upstream}' >/dev/null; then
     git pull --ff-only --no-recurse-submodules
 else
-    git pull --ff-only --no-recurse-submodules origin "$default"
+    git merge --ff-only origin/HEAD
 fi
+"$dir/submodule-init"
 
-# foreach visits only submodules that are checked out, so one added upstream
-# would be skipped without a word, and a URL changed in .gitmodules would never
-# reach .git/config, leaving every later fetch on the old remote. Each level
-# therefore brings its own submodules in line with the .gitmodules it has just
-# pulled -- this one here, each submodule inside the sweep below, before foreach
-# lists and descends into its children. It is not recursive, since the recursion
-# is foreach's; exported, so the sweep's sh can reach it.
-export PROJECT_SUBMODULE_INIT=$dir/submodule-init
-"$PROJECT_SUBMODULE_INIT"
-
-unset PROJECT_BRANCH
-if [ "$branch" != "$default" ] && [ -f "$f_projects" ]; then
-    export PROJECT_BRANCH=$branch
-
-    # A branch of that name that exists only on origin is refused, before any
-    # submodule moves: the upgrade would run its Makefile, and anyone able to
-    # push a branch could have put it there. One held locally is the caller's
-    # own, so it is taken as it stands, and a resumed sweep goes on where it
-    # left off. Each project's directory is printed resolved, so the sweep
-    # below knows a listed project however .projects spells its path, as
-    # each-without-project does. Assigned on its own, so that errexit sees the
-    # pass fail. The string is for the bash each-without-project runs, which
-    # expands it.
-    # shellcheck disable=SC2016
-    PROJECT_LISTED=$("$dir/each-without-project" bash -c '
+# A listed project takes the sweep's branch, ready for a pull request. One only
+# on origin is refused before any submodule moves, since the upgrade would run
+# its Makefile and anyone able to push could have put it there. A new one has no
+# upstream, so a push names its own.
+export PROJECT_BRANCH=
+top=$(git rev-parse --show-toplevel)
+if [ "$branch" != "$default" ] && [ -f "$top/.projects" ]; then
+    PROJECT_BRANCH=$branch
+    # shellcheck disable=SC2016 # Expanded by bash in each project.
+    "$dir/each-without-project" bash -c '
         set -Eeuo pipefail
         shopt -s inherit_errexit failglob
-        git fetch -q origin
-        if ! git show-ref --verify -q "refs/heads/$PROJECT_BRANCH" &&
-            git show-ref --verify -q "refs/remotes/origin/$PROJECT_BRANCH"
-        then
+        git fetch -q --no-recurse-submodules origin
+        git remote set-head origin --auto >&2
+        if ! git show-ref -q --verify "refs/heads/$PROJECT_BRANCH" &&
+            git show-ref -q --verify "refs/remotes/origin/$PROJECT_BRANCH"; then
             echo "$0: $PWD: origin/$PROJECT_BRANCH exists with no" \
                 "local $PROJECT_BRANCH; check it out once reviewed" >&2
             exit 1
-        fi
-        pwd -P' "$prog")
-    export PROJECT_LISTED
+        fi' "$prog"
+    # shellcheck disable=SC2016 # Expanded by bash in each project.
+    "$dir/each-without-project" bash -c '
+        set -Eeuo pipefail
+        shopt -s inherit_errexit failglob
+        git show-ref -q --verify "refs/heads/$PROJECT_BRANCH" ||
+            git branch --no-track "$PROJECT_BRANCH" origin/HEAD
+        git checkout --no-recurse-submodules "$PROJECT_BRANCH"'
 fi
 
-# One sweep, from here, over every submodule of this repository, whether
-# .projects names it or not -- and --recursive reaches theirs in turn. Run from
-# inside each project instead, the recursion would start one level too low: it
-# would bring each project's own submodules current but never the project, so a
-# stage that reports having pulled everything would leave every project on
-# whatever commit its working tree happened to sit on.
-export PROJECT_SUBMODULE_CHECKOUT=$dir/submodule-checkout
+# Every submodule, listed or not; one on the sweep's branch stays on it.
+export PROJECT_DIR=$dir
 # shellcheck disable=SC2016 # Expanded by the sh foreach runs.
-git submodule foreach --recursive '"$PROJECT_SUBMODULE_CHECKOUT"'
+git submodule foreach --recursive '
+    if [ -n "$PROJECT_BRANCH" ] &&
+        [ "$(git symbolic-ref -q --short HEAD)" = "$PROJECT_BRANCH" ]; then
+        "$PROJECT_DIR/submodule-init"
+    else
+        cd "$toplevel" && "$PROJECT_DIR/submodule-upgrade" "$sm_path"
+    fi'

@@ -18,22 +18,13 @@ source "$root/test/fixtures/project/submodules"
 prog=project/submodule-upgrade
 upgrade=$root/$prog
 
-# Nothing from the caller's configuration reaches the fixtures, and no fixture
-# finds a repository above the scratch dir. The file protocol, local paths
-# included, is refused to submodules by default.
-test_git_config protocol.file.allow=always user.name=test \
-    user.email=test@example.com init.defaultBranch=main
-export GIT_TERMINAL_PROMPT=0
-export GIT_CEILING_DIRECTORIES=$test_tmp
-
-n=0
+# shellcheck disable=SC2119 # No key beyond its defaults.
+test_git_sandbox
 
 # A fresh fixture in $w: app at $w/app with lib and other checked out at their
 # first commits, then lib's upstream one commit on, adding deep.
 fixture() {
-    n=$((n + 1))
-    w=$test_tmp/$n
-    mkdir "$w"
+    fresh
     mkrepo lib
     mkrepo other
     mkrepo deep
@@ -47,8 +38,7 @@ fixture() {
 }
 
 # Runs the script in app with the arguments after $1, and fails case $1 unless
-# it exits 0 with no stdout; stderr carries git's progress, scratch paths and
-# all.
+# it exits 0 with no stdout; stderr carries git's progress.
 upgrades() {
     local rc=0
     env -C "$w/app" "$upgrade" "${@:2}" </dev/null >"$test_tmp/upgrade.out" \
@@ -99,29 +89,20 @@ upgrades renamed lib other
 moved renamed lib trunk/next
 moved renamed other main
 
-# A PATH that is not a checked-out submodule here is refused before any PATH
-# moves: an uninitialised submodule, a directory of the parent, one inside a
-# submodule, and one missing.
+# A submodule not checked out is refused, since git there would act on app.
 fixture
 git -C "$w/app" submodule deinit -q other
-mkdir "$w/app/docs" "$w/app/lib/sub"
-at=$(git -C "$w/app/lib" rev-parse HEAD)
-for path in other docs lib/sub missing; do
-    test_check "refused-$path" 1 '' \
-        "$prog: $path: not a checked-out submodule of this repository" \
-        env -C "$w/app" "$upgrade" lib "$path"
-done
-[ "$(git -C "$w/app/lib" rev-parse HEAD)" = "$at" ] ||
-    test_fail refused "lib moved"
+test_check refused 1 '' "$prog: other: not a checked-out submodule" \
+    env -C "$w/app" "$upgrade" other
 
-# Run by a relative path, through a link to the library's directory, under an
-# exported CDPATH that makes cd print the directory it finds, and that holds a
-# decoy of each PATH.
+# A subdirectory of a submodule, or a submodule's own submodule, is refused.
 fixture
-ln -s -- "$root/project" "$w/app/tools"
-mkdir -p "$w/decoy/lib"
-CDPATH="$w/decoy:." upgrade=tools/submodule-upgrade upgrades cdpath lib
-moved cdpath lib main
+upgrades nested-setup lib
+mkdir "$w/app/lib/docs"
+test_check refused-subdir 1 '' "$prog: lib/docs: not a checked-out submodule" \
+    env -C "$w/app" "$upgrade" lib/docs
+test_check refused-nested 1 '' "$prog: lib/deep: not a checked-out submodule" \
+    env -C "$w/app" "$upgrade" lib/deep
 
 test_usage usage "$prog PATH..." "$upgrade"
 

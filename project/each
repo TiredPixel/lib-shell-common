@@ -14,7 +14,7 @@ dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 toplevel=$(git rev-parse --show-toplevel)
 cd "$toplevel"
 
-"$dir/each-without-project" "$@"
+[ ! -f .projects ] || "$dir/each-without-project" "$@"
 
 echo "$prog: ${PWD##*/}" >&2
 "$@"

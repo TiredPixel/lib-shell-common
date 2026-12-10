@@ -1,52 +1,35 @@
 #!/usr/bin/env bash
 #
-# Moves each PATH, a submodule checked out here, to the head of the branch its
-# origin names as default now, fast-forward only, then brings PATH's own
-# submodules to the commits it records. The branch is asked of origin each run
-# and written to origin/HEAD, for the reason project/origin-default gives. git
-# submodule update --remote is not used: under --rebase or --merge it acts on
-# whatever branch the submodule already has checked out.
-#
-# It, project/origin-default, which it sources, and project/submodule-init,
-# which it runs, use no GNU-only form of a utility, such as readlink -f, so that
-# all three run on macOS too; that is why this script finds its own directory
-# with cd and pwd -P.
+# Moves each PATH, a checked-out submodule, fast-forward only, to the head of
+# its origin's current default branch, then checks its own submodules out at the
+# commits it records. git submodule update --remote is not used: under --rebase
+# or --merge it acts on whatever branch the submodule has checked out. Uses no
+# GNU-only form of a utility, so it runs on macOS too.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
 prog=project/submodule-upgrade
 
-usage() {
+if [ $# -eq 0 ]; then
     echo "Usage: $prog PATH..." >&2
     exit 2
-}
+fi
 
-[ $# -ge 1 ] || usage
-
-# CDPATH is cleared for each cd, which would otherwise print the directory it
-# finds through it, or find a directory of the same name elsewhere.
-dir=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-# shellcheck source=project/origin-default
-source "$dir/origin-default"
+# Only a checked-out submodule of this repository is moved, never "." or a
+# submodule's own submodule. The fetch leaves nested submodules alone, whose
+# URLs the sync has yet to update.
 top=$(git rev-parse --show-toplevel)
-
-# An empty directory, as an uninitialised submodule is, answers with this
-# repository, which has no superproject here.
 for path; do
-    super=$(git -C "$path" rev-parse --show-superproject-working-tree \
-        2>/dev/null) || super=
-    prefix=$(git -C "$path" rev-parse --show-prefix 2>/dev/null) || prefix=x
-    if [ "$super" != "$top" ] || [ -n "$prefix" ]; then
-        echo "$prog: $path: not a checked-out submodule of this repository" >&2
+    if [ "$(git -C "$path" rev-parse --show-superproject-working-tree)" != \
+        "$top" ] || [ -n "$(git -C "$path" rev-parse --show-prefix)" ]; then
+        echo "$prog: $path: not a checked-out submodule" >&2
         exit 1
     fi
-done
-
-for path; do
-    git -C "$path" fetch -q origin
-    branch=$(origin_default "$path")
-    git -C "$path" checkout -q --no-recurse-submodules "$branch"
-    git -C "$path" pull -q --ff-only --no-recurse-submodules origin "$branch"
-    (CDPATH='' cd -- "$path" && "$dir/submodule-init") >&2
+    git -C "$path" fetch -q --no-recurse-submodules origin
+    git -C "$path" remote set-head origin --auto >&2
+    default=$(git -C "$path" symbolic-ref --short refs/remotes/origin/HEAD)
+    git -C "$path" checkout -q --no-recurse-submodules "${default#origin/}"
+    git -C "$path" merge -q --ff-only "$default"
+    git -C "$path" submodule sync >&2
     git -C "$path" submodule update -q --init --checkout --recursive
 done
