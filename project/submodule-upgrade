@@ -27,8 +27,11 @@ for path; do
     fi
     git -C "$path" fetch -q --no-recurse-submodules origin
     git -C "$path" remote set-head origin --auto >&2
-    default=$(git -C "$path" symbolic-ref --short refs/remotes/origin/HEAD)
-    git -C "$path" checkout -q --no-recurse-submodules "${default#origin/}"
+    # switch takes only a branch, never a tag of its name, and the full ref
+    # names origin's branch whatever tag shadows its short name.
+    default=$(git -C "$path" symbolic-ref refs/remotes/origin/HEAD)
+    git -C "$path" switch -q --no-recurse-submodules \
+        "${default#refs/remotes/origin/}"
     git -C "$path" merge -q --ff-only "$default"
     git -C "$path" submodule sync >&2
     git -C "$path" submodule update -q --init --checkout --recursive

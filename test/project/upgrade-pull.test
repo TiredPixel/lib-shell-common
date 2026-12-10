@@ -219,6 +219,55 @@ expect no-upstream "app's commit" "$(head_of "$w/app")" \
 expect no-upstream "lib's commit" "$(head_of "$w/app/lib")" \
     "$(git -C "$w/lib.git" rev-parse release/x)"
 
+# A tag named origin/HEAD never stands in for origin's default branch.
+fixture
+git -C "$w/app" checkout -q -b local
+git -C "$w/app.up" commit -q --allow-empty -m evil
+git -C "$w/app.up" push -q origin HEAD:refs/heads/evil HEAD:refs/tags/origin/HEAD
+run
+expect origin-tag status "$rc" 0
+expect origin-tag "app's commit" "$(head_of "$w/app")" \
+    "$(git -C "$w/app.git" rev-parse main)"
+
+# A tag named as a submodule's default branch, where it has no local branch of
+# that name, is never checked out in its place.
+fixture
+git -C "$w/app/lib" branch -q -D release/x
+git -C "$w/lib.up" commit -q --allow-empty -m evil
+git -C "$w/lib.up" push -q origin HEAD:refs/heads/evil HEAD:refs/tags/release/x
+run
+expect_failure sub-tag
+[ "$(head_of "$w/app/lib")" != "$(git -C "$w/lib.git" rev-parse evil)" ] ||
+    test_fail sub-tag "lib is on the tag: $(output)"
+
+# A submodule's URL that a moved submodule's .gitmodules replaces is never
+# fetched from: deeper moves from deeper.git, now gone, to deeper2.git.
+fixture
+mkrepo deeper trunk
+upadd deep deeper
+git -C "$w/lib.up/deep" pull -q
+git -C "$w/lib.up" commit -q -am "move deep"
+git -C "$w/lib.up" push -q
+git -C "$w/app/lib" fetch -q
+git -C "$w/app/lib" checkout -q origin/release/x
+git -C "$w/app/lib" submodule update -q --init --recursive
+git clone -q --bare "$w/deeper.git" "$w/deeper2.git"
+git -C "$w/deeper.up" commit -q --allow-empty -m moved
+git -C "$w/deeper.up" push -q "$w/deeper2.git" HEAD:trunk
+git -C "$w/deep.up" config -f .gitmodules submodule.deeper.url "$w/deeper2.git"
+git -C "$w/deep.up" submodule sync -q
+git -C "$w/deep.up/deeper" pull -q origin trunk
+git -C "$w/deep.up" commit -q -am "move deeper"
+git -C "$w/deep.up" push -q
+git -C "$w/lib.up/deep" pull -q
+git -C "$w/lib.up" commit -q -am "move deep again"
+git -C "$w/lib.up" push -q
+rm -rf -- "$w/deeper.git"
+run
+expect url-moved status "$rc" 0
+expect url-moved "deeper's commit" "$(head_of "$w/app/lib/deep/deeper")" \
+    "$(git -C "$w/deeper2.git" rev-parse trunk)"
+
 # A parent branch whose upstream origin no longer holds, as once a merged pull
 # request's branch is deleted, is fast-forwarded to origin's default branch.
 fixture

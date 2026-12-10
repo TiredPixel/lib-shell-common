@@ -25,12 +25,13 @@ remote=$(git config "branch.$branch.remote") || remote=origin
 git fetch -q --prune --no-recurse-submodules origin
 [ "$remote" = origin ] || git fetch -q --prune --no-recurse-submodules "$remote"
 git remote set-head origin --auto >&2
-default=$(git symbolic-ref --short refs/remotes/origin/HEAD)
-default=${default#origin/}
+# Refs named in full, since a tag such as origin/HEAD would shadow a short name.
+default=$(git symbolic-ref refs/remotes/origin/HEAD)
+default=${default#refs/remotes/origin/}
 if git rev-parse -q --verify '@{upstream}' >/dev/null; then
     git pull --ff-only --no-recurse-submodules
 else
-    git merge --ff-only origin/HEAD
+    git merge --ff-only refs/remotes/origin/HEAD
 fi
 "$dir/submodule-init"
 
@@ -59,17 +60,23 @@ if [ "$branch" != "$default" ] && [ -f "$top/.projects" ]; then
         set -Eeuo pipefail
         shopt -s inherit_errexit failglob
         git show-ref -q --verify "refs/heads/$PROJECT_BRANCH" ||
-            git branch --no-track "$PROJECT_BRANCH" origin/HEAD
+            git branch --no-track "$PROJECT_BRANCH" refs/remotes/origin/HEAD
         git checkout --no-recurse-submodules "$PROJECT_BRANCH"'
 fi
 
-# Every submodule, listed or not; one on the sweep's branch stays on it.
+# Every submodule, listed or not, to its origin's default head, one on the
+# sweep's branch staying on it. A level at a time, so each one's URL is synced
+# from its parent's new .gitmodules before it is fetched.
 export PROJECT_DIR=$dir
 # shellcheck disable=SC2016 # Expanded by the sh foreach runs.
 git submodule foreach --recursive '
-    if [ -n "$PROJECT_BRANCH" ] &&
-        [ "$(git symbolic-ref -q --short HEAD)" = "$PROJECT_BRANCH" ]; then
-        "$PROJECT_DIR/submodule-init"
-    else
-        cd "$toplevel" && "$PROJECT_DIR/submodule-upgrade" "$sm_path"
-    fi'
+    set -e
+    if [ -z "$PROJECT_BRANCH" ] ||
+        [ "$(git symbolic-ref -q --short HEAD)" != "$PROJECT_BRANCH" ]; then
+        git fetch -q --no-recurse-submodules origin
+        git remote set-head origin --auto >&2
+        default=$(git symbolic-ref refs/remotes/origin/HEAD)
+        git switch -q --no-recurse-submodules "${default#refs/remotes/origin/}"
+        git merge -q --ff-only "$default"
+    fi
+    "$PROJECT_DIR/submodule-init"'

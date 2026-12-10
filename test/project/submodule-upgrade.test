@@ -89,6 +89,20 @@ upgrades renamed lib other
 moved renamed lib trunk/next
 moved renamed other main
 
+# A tag named as the default branch, where there is no local branch of that
+# name, is never checked out in its place.
+fixture
+git -C "$w/app/lib" checkout -q --detach
+git -C "$w/app/lib" branch -q -D main
+git -C "$w/lib.up" commit -q --allow-empty -m evil
+git -C "$w/lib.up" push -q origin HEAD:refs/heads/evil HEAD:refs/tags/main
+rc=0
+env -C "$w/app" "$upgrade" lib </dev/null >/dev/null 2>&1 || rc=$?
+if [ "$rc" -eq 0 ] ||
+    [ "$(git -C "$w/app/lib" rev-parse HEAD)" = "$(git -C "$w/lib.git" rev-parse evil)" ]; then
+    test_fail tag "exit $rc, lib at $(git -C "$w/app/lib" rev-parse HEAD)"
+fi
+
 # A submodule not checked out is refused, since git there would act on app.
 fixture
 git -C "$w/app" submodule deinit -q other
