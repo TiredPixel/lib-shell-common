@@ -82,12 +82,11 @@ lint_extra() {
 }
 ```
 
-`bin/format` writes to the tree through the mounts of the Compose service it runs in; what it writes anywhere else stays in the container's copy. The service mounts each directory and top-level file the format passes write, and `user: ${DC_BIND_USER:-}` lets rootless Docker write them as the host user:
+`bin/format` writes to the tree through the mounts of the Compose service it runs in; what it writes anywhere else stays in the container's copy. The service mounts each directory and top-level file the format passes write:
 
 ```yaml
 services:
   tooling:
-    user: ${DC_BIND_USER:-}
     volumes:
       - ./Dockerfile:/home/x/r/Dockerfile
       - ./bin:/home/x/r/bin
@@ -321,7 +320,6 @@ ENV PATH=/opt/js/node_modules/.bin:$PATH
 
 An image built from these patterns supplies each tool at a pinned version with its automatic behaviours off: a check for a newer release reaches the network for nothing the build needs and, where the network is absent, fails quietly or with a traceback, and a self-upgrade moves a version no pin names. Where a pattern installs the tool or a script of this library runs it, the switch sits in that pattern or script; the other entries are for a repository that installs the tool itself, and nothing here enforces them. Each entry ends with the documentation or source it was read from:
 
-- pipx: `PIPX_DISABLE_SHARED_LIBS_AUTO_UPGRADE=1` in the installing `RUN`, from pipx 1.13, or `--skip-maintenance` on each call, from 1.16, stops pipx upgrading its shared venv's pip from PyPI; Debian 13's 1.7.1 ignores the variable (pipx's `shared_libs.py` and changelog, read 2026-11-20).
 - npm: `--no-update-notifier` on each command (*Installing a locked npm tool*), as `docker/upgrade` passes, or `npm_config_update_notifier=false` stops npm asking the registry for a newer npm (npm's `lib/cli/update-notifier.js` and *config* reference, read 2026-11-20).
 - pip: `--disable-pip-version-check` on each call, as the patterns and `docker/upgrade` pass, or `PIP_DISABLE_PIP_VERSION_CHECK=1` stops pip asking its index for a newer pip; `--no-index` implies it (pip's `self_outdated_check.py`, read 2026-11-20).
 - Terraform: `CHECKPOINT_DISABLE=1`, which the `terraform/` scripts export (*Planning and applying Terraform*), or `disable_checkpoint = true` in the CLI configuration file stops Terraform asking HashiCorp's Checkpoint service for a newer release (Terraform's *Basic CLI Features*, developer.hashicorp.com, read 2026-11-20).
@@ -330,10 +328,6 @@ An image built from these patterns supplies each tool at a pinned version with i
 - dotenv-linter: `DOTENV_LINTER_SKIP_UPDATES=true`, which this repository's `Dockerfile` sets, stops its check for a newer release; it refuses `1` (dotenv-linter's `dotenv-cli/src/cli.rs`, read 2026-11-20).
 - taplo: `[schema]` with `enabled = false` in `.taplo.toml` or the file `TAPLO_CONFIG` names stops taplo fetching the schema a file names, which `--no-schema` does not (taplo's *Configuration File* page and `crates/taplo-cli/src/lib.rs`, read 2026-11-20).
 - dnf: `--setopt='*.countme=0'` on each `dnf install` (*Installing a locked Python tool*), which `docker/upgrade` passes, stops dnf flagging metadata requests to be counted. Fedora's repository files set `countme=1`, which `countme=0` under `[main]` does not override; the glob covers every repository, since dnf 5 refuses an id matching nothing (libdnf's `Repo.cpp` and dnf5's `dnf5.conf(5)`, read 2026-11-20).
-- tflint: `TFLINT_DISABLE_VERSION_CHECK=1` stops `tflint --version` asking GitHub for a newer release (tflint's *Environment Variables* guide, read 2026-11-20).
-- k9s: `skipLatestRevCheck: true` under `k9s:` in its `config.yaml` stops k9s asking GitHub for a newer release (k9s's *Configuration* page, k9scli.io, read 2026-11-20).
-
-Docker's CLI and Compose, git, curl, jq, yq, actionlint, hadolint, dockerfmt, checkmake, ShellCheck, shfmt, yamllint, mdformat and ansible-core check for no newer release and send nothing of their own; Compose exports traces only where an `OTEL_` variable ending `ENDPOINT` or the Docker context names an endpoint, and Docker's CLI metrics and traces only where `DOCKER_CLI_OTEL_EXPORTER_OTLP_ENDPOINT` or the Docker context does, as Docker Desktop's does.
 
 ## Holding a pin back
 
@@ -518,54 +512,6 @@ A public repository therefore needs an Actions event policy that explicitly allo
 Add the policy under the repository's Settings, Actions, Policies, or an organisation's for the repositories it owns, or through the REST endpoints `/repos/OWNER/REPO/actions/policies` or `/orgs/ORG/actions/policies`, as a rule of type `restrict_action_events`. Such a rule lets workflows run only on the events it allows, so its `allowed_events` lists every event any of the repository's workflows uses, not `pull_request_target` alone: the gate's `pull_request_target` and `issue_comment`, and each other workflow's, such as `push`, `pull_request`, `schedule` or `workflow_dispatch`. The fields are in GitHub's [*REST API endpoints for GitHub Actions policies*](https://docs.github.com/en/rest/actions/policies). GitHub's documentation does not say whether a repository a personal account owns has the Policies page or its endpoint; where neither is there, the policy comes from an organisation owning the repository, so transferring it to one, or asking GitHub Support, is what remains.
 
 The workflow is copied rather than shared because GitHub reads workflows only from the repository's own tree, where a submodule is only a commit id. The copy is a workflow, which only a person may change, while the submodule's pin changes with an ordinary commit, so neither of its steps runs code from the submodule. The token step mints the token by an action pinned by full SHA, so the private key never leaves the workflow. The last step runs the gate as the composite action `github/review/action.yml` from this library pinned by full SHA: it holds the token, enough to post passing review checks on any open pull request, so a change to the gate's code reaches a repository only through a workflow approval. The copy's `# TRACK USES` lines let `docker/upgrade` propose both pins moved with the repository's other workflows (*Upgrading the library*), while any other change to the template reaches a repository only when it copies the template again.
-
-## Checking out private submodules in CI
-
-A workflow's own token reads only its own repository, so a repository whose submodules include private repositories checks them out with a token of a GitHub App that can read them. A token covers one installation, so the private submodules, nested ones included, belong to one account or organisation.
-
-Create a GitHub App, owned by that account or organisation, with only the repository permissions Contents: Read-only and Metadata: Read-only, and no webhook, its Active box cleared. Install it on only the private submodules' repositories, and on the repository itself where it is private too, since the checkout fetches the repository with the same token.
-
-Generate a private key for the app, and store it as the Actions secret `SUBMODULES_APP_PRIVATE_KEY`, and the client id its settings page shows as the Actions variable `SUBMODULES_APP_CLIENT_ID`. Each may be the repository's own, as here, or an organisation's that reaches the repository:
-
-```sh
-gh secret set SUBMODULES_APP_PRIVATE_KEY < PRIVATE_KEY.pem
-gh variable set SUBMODULES_APP_CLIENT_ID --body CLIENT_ID
-```
-
-In each workflow that checks out the submodules, a step mints the token before the checkout, with `owner` naming the account owning the submodules and `repositories` listing the private repositories the checkout reads, the repository's own included where it is private; `permission-contents: read` limits the token to reading, whatever the app is later granted. The checkout takes the token and `submodules: recursive`, and with `persist-credentials: false` keeps no credential in the job once it has fetched, so no later step can use it:
-
-```yaml
-- name: Mint submodules token
-  id: submodules-token
-  uses: actions/create-github-app-token@SHA
-  with:
-    client-id: ${{ vars.SUBMODULES_APP_CLIENT_ID }}
-    owner: OWNER
-    permission-contents: read
-    private-key: ${{ secrets.SUBMODULES_APP_PRIVATE_KEY }}
-    repositories: |
-      SUBMODULE_REPO
-      NESTED_SUBMODULE_REPO
-- name: Check out
-  uses: actions/checkout@SHA
-  with:
-    persist-credentials: false
-    submodules: recursive
-    token: ${{ steps.submodules-token.outputs.token }}
-```
-
-The checkout fetches a submodule whose URL in `.gitmodules` begins `git@github.com:` over HTTPS, so the token serves whichever form the URL takes. The token is revoked when the job ends.
-
-The job then runs the branch's own code, such as its build and tests, with the private submodules' files already in the workspace, where that code can print or upload them; removing the credential does not remove the files. So the recipe gives everyone who can push a branch to the repository, people and apps alike, read access to every repository the token lists, and suits a repository where all of them may read those repositories. Where some may not, the private submodules are fetched only in a job that runs no code a pull request controls, such as one on a push to the default branch. A pull request from a fork gets no secret, so its author gains nothing, unless a private repository's Actions settings turn on "Send secrets to workflows from pull requests" among its fork pull request workflow options, which hands the key to the fork's author; this recipe needs that option off.
-
-The step stays in each workflow, by an action pinned by full SHA, and never moves into an action in a submodule, for the reason the review app's token step stays in the gate's copy (*Setting a repository up*): a pull request's workflow runs the pull request's own submodule pin, which an ordinary commit can move to any commit, so code there would receive the key, while the workflow itself only a person may change.
-
-The workflow names the tag each action follows, so `docker/upgrade` re-pins the token step and the checkout with the repository's other workflows (*Pinning versions*):
-
-```yaml
-# TRACK USES actions/checkout@v7
-# TRACK USES actions/create-github-app-token@v3
-```
 
 ## Building and pushing images
 
@@ -817,19 +763,6 @@ It works with no `.env`. `.env.example` lists each setting `docker-compose.yml` 
 
 ```sh
 cp .env.example .env
-```
-
-`make format` writes to the tree as the container's user, whose ids default to those `.env.example` lists. Where Docker is rootless, uid 0 in the container is the host user, so set this in `.env`:
-
-```sh
-DC_BIND_USER=0:0
-```
-
-Where Docker is rootful and the host user's uid or gid differs from those defaults, leave `DC_BIND_USER` unset and instead set the host user's ids in `.env`, as `id -g` and `id -u` print them, then rebuild with `make build`:
-
-```sh
-DC_GID=1001
-DC_UID=1001
 ```
 
 ### Testing
