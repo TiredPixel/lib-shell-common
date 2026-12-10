@@ -25,7 +25,7 @@ tag=$1
 toplevel=$(git rev-parse --show-toplevel)
 cd "$toplevel"
 
-# The projects holding the tag, each of which must hold it on HEAD.
+# The projects holding the tag, each of which must hold it signed, on HEAD.
 # shellcheck disable=SC2016
 signed=$("$dir/each" bash -c '
     set -Eeuo pipefail
@@ -34,6 +34,10 @@ signed=$("$dir/each" bash -c '
     if [ "$commit" != "$(git rev-parse HEAD)" ]; then
         echo "$0: $PWD: $1 is on a commit other than HEAD, so it is no" \
             "release of HEAD to finish" >&2
+        exit 1
+    fi
+    if [ -z "$(git for-each-ref --format="%(contents:signature)" "refs/tags/$1")" ]; then
+        echo "$0: $PWD: $1 is not a signed tag, so it is no release to finish" >&2
         exit 1
     fi
     echo "$PWD"' "$prog" "$tag")
