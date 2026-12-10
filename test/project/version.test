@@ -60,4 +60,11 @@ test_check modified 0 "1.2.1-g$(git rev-parse --short HEAD)-dirty" '' \
     "$script"
 git checkout -q .gitmodules
 
+# A tag's own dashes stay, on the tag and past it.
+git tag -a -m v1.4.2-rc.1 v1.4.2-rc.1
+test_check hyphenated 0 v1.4.2-rc.1 '' "$script"
+git commit -q --allow-empty -m three
+test_check hyphenated-past 0 "v1.4.2-rc.1.1-g$(git rev-parse --short HEAD)" \
+    '' "$script"
+
 test_finish

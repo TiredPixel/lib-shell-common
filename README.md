@@ -594,7 +594,7 @@ In GitHub Actions, `actions/checkout` can leave a tag lightweight that is annota
     GH_TOKEN: ${{ github.token }}
 ```
 
-`project/version` prints the version a build stamps outside an image, such as a Makefile's `VERSION`: what `docker/describe` gives with its first `-` made a `.`, so `1.2-3-gabcdef0` reads as `1.2.3-gabcdef0`, a later version than `1.2`, and a tree with changes as `1.2-dirty`, or nothing where no tag describes HEAD, any other git failure stopping it:
+`project/version` prints the version a build stamps outside an image, such as a Makefile's `VERSION`: what `docker/describe` gives with the `-` before its count of commits past the tag made a `.`, so `1.2-3-gabcdef0` reads as `1.2.3-gabcdef0`, a later version than `1.2`, and a tree with changes as `1.2-dirty`, or nothing where no tag describes HEAD, any other git failure stopping it:
 
 ```make
 VERSION = $(shell lib/shell-common/project/version)

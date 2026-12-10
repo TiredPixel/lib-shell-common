@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 #
-# Prints the version a build stamps: git describe with its first - made a ., so
-# a build past a tag reads as a later version of it, and a tree with changes
-# ends in -dirty. With --exact-match, only a clean commit that is itself tagged
-# has one, for a store's version field, which takes no between-release form
-# (lint/version-assert cites the stores' references), so any other build keeps
-# the project's own default. Prints nothing where no tag answers.
+# Prints the version a build stamps: git describe with the - before its count of
+# commits past the tag made a ., so a build past a tag reads as a later version
+# of it, and a tree with changes ends in -dirty. With --exact-match, only a
+# clean commit that is itself tagged has one, for a store's version field, which
+# takes no between-release form (lint/version-assert cites the stores'
+# references), so any other build keeps the project's own default. Prints
+# nothing where no tag answers.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -29,6 +30,5 @@ esac
 source "$dir/../docker/describe"
 
 if [ -n "$describe" ]; then
-    version=${describe%-dirty}
-    echo "${version/-/.}${describe#"$version"}"
+    sed -E 's/-([0-9]+-g[0-9a-f]+)(-dirty)?$/.\1\2/' <<<"$describe"
 fi
