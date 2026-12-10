@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 #
-# Re-pins the fixture Dockerfile and workflow in a scratch directory, with
+# Re-pins the fixture Dockerfile and workflow in a scratch repository, with
 # docker, curl and git faked on PATH: each answers only the exact calls
-# docker/upgrade should make, and exits 2 at any other.
+# docker/upgrade should make, and exits 2 at any other, save git's ls-files,
+# which the real git answers.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -11,6 +12,7 @@ root=$(readlink -f "$(dirname "$0")/../..")
 source "$root/testing/harness"
 
 upgrade=$root/docker/upgrade
+git=$(command -v git)
 fixtures=$root/test/fixtures/docker/upgrade
 
 # Pulls give the digest sha256:dTAG; runs run the script in ../tmp/NAME, where
@@ -35,6 +37,9 @@ test_stub python3 'case $* in
     echo "{\"install\": [{\"metadata\": {\"name\": \"mdformat\",
         \"version\": \"1.0\"}}, {\"metadata\": {\"name\": \"Markdown_It.Py\",
         \"version\": \"4.0\"}}]}" ;;
+"-m pip install "*" --report - newline")
+    echo "{\"install\": [{\"metadata\": {\"name\": \"x\",
+        \"version\": \"0\\noutput = x\"}}]}" ;;
 *) exit 2 ;;
 esac'
 # shellcheck disable=SC2016 # Expanded by the fake.
@@ -64,13 +69,15 @@ url = https://pypi.org/pypi/Markdown_It.Py/4.0/json" ]
 *) exit 2 ;;
 esac'
 
+# ls-remote also lists refs merely ending in a pattern.
 # shellcheck disable=SC2016 # Expanded by the fake.
 test_stub git '[ "${GIT_ALLOW_PROTOCOL-}" = https ] || exit 2
 case $* in
 "ls-remote --sort=refname https://github.com/o/a refs/heads/v1 refs/tags/v1 refs/tags/v1^{}")
     printf "%s\trefs/%s\n" 1 heads/v1 2 tags/v1 3 "tags/v1^{}" ;;
 "ls-remote --sort=refname https://github.com/o/b refs/heads/main refs/tags/main refs/tags/main^{}")
-    printf "4\trefs/heads/main\n" ;;
+    printf "%s\trefs/%s\n" 4 heads/main 5 tags/x/refs/heads/main ;;
+"-C . ls-files -s -- Dockerfile.lock") exec '"$(printf %q "$git")"' "$@" ;;
 *) exit 2 ;;
 esac'
 
@@ -82,6 +89,7 @@ holds() {
 
 mkdir -p "$test_tmp/r/.github/workflows"
 cd "$test_tmp/r"
+"$git" init -q
 cp "$fixtures/Dockerfile" .
 cp "$fixtures/workflow.yml" .github/workflows/ci.yml
 
@@ -117,8 +125,8 @@ holds npm-lock Dockerfile.lock/js/package.json <<EOF
 }
 EOF
 
-# A peeled tag before the tag, and a branch where there is no tag; only the
-# proposal changes.
+# A peeled tag before the tag, and a branch where there is no tag, never a ref
+# merely ending in its name; only the proposal changes.
 test_check workflow 0 "" "" "$upgrade" --workflows .github/workflows/ci.yml
 holds workflow .github/workflows/ci.yml <"$fixtures/workflow.yml"
 holds workflow .github/workflows.new/ci.yml <<EOF
@@ -187,6 +195,22 @@ test_check lock-option 1 "" "docker/upgrade: Dockerfile:1:# TRACK LOCK x pypi:--
 docker/upgrade: Dockerfile: the TRACK line above is mistyped or fetches other than https://" \
     "$upgrade"
 
+# A file with sha256 pins alone still re-pins them.
+printf '%s\n' "# TRACK ARG RAW sha256:https://dl.test/1.0/raw.gz" "ARG RAW=old" \
+    >Dockerfile
+test_check sha256-alone 0 "" "" "$upgrade"
+holds sha256-alone Dockerfile <<<"# TRACK ARG RAW sha256:https://dl.test/1.0/raw.gz
+ARG RAW=${hash%% *}"
+
+# A name or version pip reports never adds a line to curl's config.
+printf '%s\n' "# TRACK FROM docker.io/library/debian:13" \
+    "# TRACK LOCK md pypi:newline" "FROM docker.io/library/debian:13" >Dockerfile
+rc=0
+"$upgrade" 2>"$test_tmp/err" || rc=$?
+if [ "$rc" = 0 ] || ! grep -qF 'pip reports ["x","0\noutput = x"]' "$test_tmp/err"; then
+    test_fail pip-report "exit $rc: $(<"$test_tmp/err")"
+fi
+
 printf '%s\n' "# TRACK ARG N github:o/none" "ARG N=1" >Dockerfile
 test_check found-nothing 1 "" \
     "docker/upgrade: Dockerfile: # TRACK ARG N github:o/none found nothing" "$upgrade"
@@ -199,6 +223,15 @@ rm -r Dockerfile.lock
 ln -s .. Dockerfile.lock
 test_check linked-lock 1 "" \
     "docker/upgrade: Dockerfile: it or its .lock is a symbolic link" "$upgrade"
+
+# A submodule would keep the lock it pins.
+rm Dockerfile.lock
+mkdir Dockerfile.lock
+"$git" update-index --add --cacheinfo "160000,$(printf '%040d' 1),Dockerfile.lock"
+printf '%s\n' "# TRACK FROM docker.io/library/debian:13" \
+    "# TRACK LOCK md pypi:mdformat" "FROM docker.io/library/debian:13" >Dockerfile
+test_check lock-submodule 1 "" "$pulled
+docker/upgrade: Dockerfile: its .lock is or holds a submodule" "$upgrade"
 
 usage="docker/upgrade [FILE... | --workflows FILE...]"
 test_usage workflows-alone "$usage" "$upgrade" --workflows

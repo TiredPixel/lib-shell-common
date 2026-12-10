@@ -80,7 +80,7 @@ for file; do
     declare -A pinned=() seen=()
     # sha256 pins after the versions they name, and locks after their images.
     mapfile -t tracks < <(
-        grep -E '^# TRACK (FROM|USES|ARG [^ ]+ github:)' "$file"
+        grep -E '^# TRACK (FROM|USES|ARG [^ ]+ github:)' "$file" || [ $? -eq 1 ]
         grep -E '^# TRACK (ARG [^ ]+ sha256:|LOCK )' "$file"
     )
     for t in "${tracks[@]#"# TRACK "}"; do
@@ -123,10 +123,14 @@ for file; do
             ;;
         "USES "*)
             # Sorted, a peeled tag comes last, then the tag, then the branch.
+            # Exact names alone, since ls-remote also lists refs merely ending
+            # in a pattern, such as refs/heads/x/refs/heads/REF.
+            ref=${w[1]#*@}
             value=$(git ls-remote --sort=refname \
-                "https://github.com/${w[1]%@*}" "refs/heads/${w[1]#*@}" \
-                "refs/tags/${w[1]#*@}" "refs/tags/${w[1]#*@}^{}" |
-                tail -n 1 | cut -f 1) sep=@
+                "https://github.com/${w[1]%@*}" "refs/heads/$ref" \
+                "refs/tags/$ref" "refs/tags/$ref^{}" | awk -v r="$ref" '
+                $2 == "refs/heads/" r || $2 == "refs/tags/" r ||
+                    $2 == "refs/tags/" r "^{}" { v = $1 } END { print v }') sep=@
             re="[[:space:]]*(- +)?uses:[[:space:]]+${w[1]%@*}(/[^@[:space:]]*)?"
             # Any other uses: line naming it, such as a quoted one, would keep
             # its pin.
@@ -140,6 +144,11 @@ for file; do
             for spec; do
                 [ "${spec%%:*}" = "${1%%:*}" ] || die "# TRACK $t mixes registries"
             done
+            # A submodule there would keep the lock it pins, whatever is
+            # written.
+            links=$(git -C "$(dirname -- "$file")" ls-files -s -- \
+                "$(basename -- "$file").lock" | awk '$1 == 160000')
+            [ -z "$links" ] || die "its .lock is or holds a submodule"
             rm -rf "$dir"
             mkdir -p "$dir"
             # Run in a directory called NAME, which npm names its lock after.
@@ -152,8 +161,11 @@ for file; do
                     "$dir/package-lock.json" >"$dir/package.json"
             else
                 # All wheels' hashes, for any CPU, sorted as pip-compile sorts.
+                # A name or version holding a newline would add curl options.
                 "${run[@]}" | jq -r '.install[].metadata
-                    | "url = https://pypi.org/pypi/\(.name)/\(.version)/json"' |
+                    | if .name + .version | test("^[A-Za-z0-9._!+-]+\\z")
+                    then "url = https://pypi.org/pypi/\(.name)/\(.version)/json"
+                    else error("pip reports \([.name, .version])") end' |
                     fetch -L --fail-early --config - | jq -rs 'map([(.info.name
                     | ascii_downcase | gsub("[-_.]+"; "-")), "==\(.info.version)"
                     + ([.urls[] | select(.packagetype == "bdist_wheel")

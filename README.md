@@ -180,7 +180,7 @@ An upgrade never edits these files, so a repository brings them into line by han
 
 ## Pinning versions
 
-`docker/upgrade [FILE...]` re-pins each `# TRACK` comment line of each file named, `Dockerfile` by default, and rewrites the file where a pin moved: in place, except a workflow in `.github/workflows/`, which is proposed whole as `.github/workflows.new/NAME` (*Approving workflows*), the run failing where that proposal is already pending. `--workflows` before the files changes nothing. A file named, or its `FILE.lock`, that is a symbolic link fails the run. A `# TRACK` line not of these forms, or a comment such as `# track from` that reads as a mistyped one, fails the run, as does one that finds nothing, matches no line or tracks what another already does:
+`docker/upgrade [FILE...]` re-pins each `# TRACK` comment line of each file named, `Dockerfile` by default, and rewrites the file where a pin moved: in place, except a workflow in `.github/workflows/`, which is proposed whole as `.github/workflows.new/NAME` (*Approving workflows*), the run failing where that proposal is already pending. `--workflows` before the files changes nothing. A file named, or its `FILE.lock`, that is a symbolic link fails the run, as does a lock whose `FILE.lock` is or holds a submodule, which would keep the lock it pins. A `# TRACK` line not of these forms, or a comment such as `# track from` that reads as a mistyped one, fails the run, as does one that finds nothing, matches no line or tracks what another already does:
 
 - `# TRACK FROM IMAGE:TAG`: each `FROM IMAGE`, in any case, with or without options such as `--platform` before it, takes `IMAGE@DIGEST`, the digest `docker pull IMAGE:TAG` gives now; any other `FROM` of `IMAGE`, such as one with no tag, and any `FROM` continued over lines fail the run
 - `# TRACK ARG VAR github:OWNER/REPO`: `ARG VAR=` takes the tag of the repository's latest GitHub release, its leading `v` dropped
@@ -191,7 +191,7 @@ An upgrade never edits these files, so a repository brings them into line by han
 
 `URL` and `SUMS` start `https://`, and curl and git fetch over https alone, redirects included.
 
-A `${VAR}` in a `# TRACK` line takes the value of `ARG VAR` in the file, after its own pin has moved it, so a `sha256:` pin keeps step with its version:
+A `${VAR}` in a `sha256:` pin's URLs takes the value of `ARG VAR` in the file, after its own pin has moved it, so the pin keeps step with its version:
 
 ```dockerfile
 # TRACK ARG ACTIONLINT_SHA256_ARM64 sha256:https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_arm64.tar.gz https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_checksums.txt
