@@ -107,9 +107,10 @@ check prerelease 0 a/b v1.4.2-rc.1 v1.4.2-rc.1 "$calls"
 expect 1.2.3-4-gabcdef0 a-b
 check past-release 0 a/b 1.2.3-4-gabcdef0 1.2.3 "$calls"
 
-# A tree with changes is no release, even on its tag.
-expect 1.2.3-dirty a-b
-check changed 0 a/b 1.2.3 1.2.3 "$calls" FAKE_STATUS="?? u"
+# A tree with changes is refused before docker is called.
+want_out=""
+want_err=$'docker/build-tags: refusing to push, since the tree has changes:\n M t\n?? u'
+check changed-push 1 a/b 1.2.3 1.2.3 "" FAKE_STATUS=$' M t\n?? u'
 
 # On a tag push the branch tag is the release, so it is a tag once.
 expect 1.2 1.2 1
@@ -154,6 +155,10 @@ check nopush-on-release 0 a/b 1.2 1.2 "$calls"
 # Nor does it need an annotated tag.
 expect "" a-b
 check nopush-untagged 0 a/b "" "" "$calls"
+
+# A tree with changes is built, but is no release, even on its tag.
+expect 1.2.3-dirty a-b
+check nopush-changed 0 a/b 1.2.3 1.2.3 "$calls" FAKE_STATUS="?? u"
 
 # A detached HEAD outside CI is named by its commit.
 expect 1.2-3-gabcdef0 1a2b3c4

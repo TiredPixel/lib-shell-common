@@ -19,10 +19,10 @@ push) echo "fake docker: pushed $2" ;;
 *) exit 2 ;;
 esac'
 # HEAD is on branch a/b, or FAKE_BRANCH, "HEAD" where that is the detached state
-# at 1a2b3c4, and described as FAKE_DESCRIBE.
+# at 1a2b3c4, with status FAKE_STATUS, and described as FAKE_DESCRIBE.
 # shellcheck disable=SC2016 # The fake expands it.
 test_stub git 'case $* in
-*status*) ;;
+*status*) printf %s "${FAKE_STATUS:-}" ;;
 "rev-parse --abbrev-ref HEAD") echo "${FAKE_BRANCH:-a/b}" ;;
 "rev-parse --short HEAD") echo 1a2b3c4 ;;
 describe) echo "$FAKE_DESCRIBE" ;;
@@ -103,6 +103,11 @@ FAKE_BRANCH=HEAD check detached 0 "${dev//a-b.dev/1a2b3c4.dev}" \
     "fake docker: built" "fake docker: building" dev
 FAKE_BRANCH=HEAD check detached-push 1 "" "" \
     "docker/build: HEAD is detached outside CI; check out a branch" dev --push
+
+# A tree with changes is refused a push before docker is called.
+FAKE_STATUS=$' M t\n?? u' check changed-push 1 "" "" \
+    $'docker/build: refusing to push, since the tree has changes:\n M t\n?? u' \
+    dev --push
 
 usage="docker/build STAGE [--push]"
 test_usage no-stage "$usage" "$script"
