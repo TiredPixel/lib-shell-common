@@ -1,16 +1,8 @@
 # shellcheck shell=bash
 #
-# Sourced by the docker/ scripts that stamp an image with GIT_DESCRIBE even
-# where no tag describes HEAD, by docker/build-tags and by project/version, to
-# set describe to what git describe prints, or git describe --exact-match where
-# the caller sets describe_exact_match=1 first. Sets no shell options, since it
-# runs under its caller's.
-#
-# Empty is the right stamp for a working copy with no tag to describe HEAD by,
-# so git's no-tag failures leave describe empty. Any other failure, such as no
-# repository, has its message passed on and exits 1, with or without errexit, so
-# a build never goes ahead with an accidental empty stamp. git runs under
-# LC_ALL=C, so its messages are the English ones matched here.
+# Sourced by the docker/ build scripts and project/version to set describe to
+# what git describe prints, or git describe --exact-match where the caller sets
+# describe_exact_match=1 first, or to nothing where no tag answers.
 #
 # A tree with changes ends describe in -dirty, or with --exact-match empties it.
 # git status, not git describe --dirty, finds them, since it sees untracked
@@ -22,34 +14,20 @@ describe_args=()
 if [ "${describe_exact_match:-}" = 1 ]; then
     describe_args=(--exact-match)
 fi
-unset describe_exact_match
 
-describe_err=$(mktemp) || exit 1
-
+# Where no tag answers, git describe --always still succeeds, so only another
+# fault, such as no repository, fails it, stopping the caller with or without
+# errexit, so no build goes ahead with an accidental empty stamp.
 # shellcheck disable=SC2034 # Read by the scripts that source this file.
-if describe=$(LC_ALL=C git describe "${describe_args[@]}" \
-    2>"$describe_err"); then
-    cat -- "$describe_err" >&2
-elif grep -q -e '^fatal: No names found, cannot describe anything\.$' \
-    -e "^fatal: No annotated tags can describe '" \
-    -e "^fatal: No tags can describe '" \
-    -e "^fatal: no tag exactly matches '" -- "$describe_err"; then
-    describe=""
-else
-    cat -- "$describe_err" >&2
-    rm -f -- "$describe_err"
-    echo "${prog:-${0##*/}}: git describe failed" >&2
-    exit 1
-fi
-
-rm -f -- "$describe_err"
+describe=$(git describe "${describe_args[@]}" 2>/dev/null) ||
+    git describe --always >/dev/null || exit
 
 if [ -n "$describe" ]; then
     describe_status=(git --no-optional-locks status --porcelain
         --untracked-files=normal --ignore-submodules=none)
     describe_changes=$("${describe_status[@]}" &&
         git --no-optional-locks submodule --quiet foreach --recursive \
-            "${describe_status[*]}") || exit 1
+            "${describe_status[*]}") || exit
     if [ -n "$describe_changes" ]; then
         if [ ${#describe_args[@]} -gt 0 ]; then
             echo "${prog:-${0##*/}}: the tree has changes, so no tag matches" \
@@ -60,5 +38,3 @@ if [ -n "$describe" ]; then
         fi
     fi
 fi
-
-unset describe_err describe_args describe_status describe_changes

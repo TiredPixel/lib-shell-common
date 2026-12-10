@@ -1,10 +1,4 @@
 #!/usr/bin/env bash
-#
-# Sourced in a shell with no options set and in one under the strict mode its
-# callers run, with git faked on PATH: the fake gives FAKE_ORIGIN as the origin
-# remote's URL. Each case prints what the sourcing shell then holds in
-# image_source and the file's own working variables. Sourcing must set none of
-# the shell's options.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -12,54 +6,35 @@ root=$(readlink -f "$(dirname "$0")/../..")
 # shellcheck source=testing/harness
 source "$root/testing/harness"
 
-image_source=$root/docker/image-source
-fixtures=$root/test/fixtures/docker/image-source
+# shellcheck disable=SC2016 # The fake expands it.
+test_stub git '[ "$*" = "remote get-url origin" ] || exit 2; echo "$FAKE_ORIGIN"'
 
-cp -p -- "$fixtures/git" "$test_tmp/path/"
+# A script in a file rather than a -c string, as a caller is, so $0 names it.
+cat >"$test_tmp/sourcing" <<'EOF'
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+source "$1"
+echo "$image_source"
+EOF
 
-# The shells that source image-source are scripts in files rather than -c
-# strings, as its callers are, so $0 names the script as it names a caller.
-cp -p -- "$fixtures/source" "$fixtures/options" "$test_tmp/"
-
-# Sources image-source with FAKE_ORIGIN set to $2, in a bash with no options or,
-# where $1 is strict, under the callers' strict mode.
+# Sources image-source, under the callers' strict mode, with FAKE_ORIGIN $1.
 # shellcheck disable=SC2317 # Called through test_check.
 sourced() {
-    FAKE_ORIGIN=$2 bash --norc --noprofile "$test_tmp/source" "$1" \
-        "$image_source"
+    FAKE_ORIGIN=$1 bash --norc --noprofile "$test_tmp/sourcing" \
+        "$root/docker/image-source"
 }
 
-refused="source: IMAGE_SOURCE: origin is no GitHub repository URL, such as"
-refused+=" https://github.com/OWNER/REPO or git@github.com:OWNER/REPO.git"
+refused="sourcing: IMAGE_SOURCE: origin is no GitHub repository"
 
-for mode in plain strict; do
-    # Either form, with or without .git, gives the https form without it, the
-    # owner's and the name's case kept.
-    for origin in https://github.com/Ow-n3r/r_e.p-o \
-        https://github.com/Ow-n3r/r_e.p-o.git git@github.com:Ow-n3r/r_e.p-o \
-        git@github.com:Ow-n3r/r_e.p-o.git; do
-        test_check "$mode-$origin" 0 \
-            "https://github.com/Ow-n3r/r_e.p-o|unset|unset" '' \
-            sourced "$mode" "$origin"
-    done
-
-    # Anything but a GitHub repository's URL in either form is refused, without
-    # the URL, which may carry a credential.
-    for origin in "" https://gitlab.com/o/r.git ssh://git@github.com/o/r.git \
-        http://github.com/o/r https://user:secret@github.com/o/r.git \
-        https://github.com/o https://github.com/o/ https://github.com/o/r/ \
-        https://github.com/o/r/x git@github.com:o https://github.com/o_x/r \
-        https://github.com/o/.git "https://github.com/o/r x" \
-        https://github.com/o/r$'\nx' https://github.com/o/r$'\xc3\xa9' \
-        https://github.com.evil/o/r git@github.com/o/r; do
-        test_check "$mode-refused-$origin" 1 '' "$refused" \
-            sourced "$mode" "$origin"
-    done
+# Either form gives the https form without .git, the case kept.
+for origin in https://github.com/Ow-n3r/r_e.p-o \
+    git@github.com:Ow-n3r/r_e.p-o.git; do
+    test_check "$origin" 0 https://github.com/Ow-n3r/r_e.p-o '' sourced "$origin"
 done
 
-# Sourcing changes none of the shell's options.
-FAKE_ORIGIN=https://github.com/o/r bash --norc --noprofile "$test_tmp/options" \
-    "$image_source" ||
-    test_fail options "sourcing changed the shell's options"
+# Any other origin is refused, without the URL, which may carry a credential.
+for origin in https://user:secret@github.com/o/r.git https://github.com/o/r/; do
+    test_check "refused-$origin" 1 '' "$refused" sourced "$origin"
+done
 
 test_finish

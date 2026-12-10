@@ -1,2 +1,4 @@
-# shellcheck shell=bash
-echo "${REPO:-} ${TAG:-} ${DOCKER_BUILDKIT:-}"
+#!/usr/bin/env bash
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+echo "${REPO:-} ${TAG:-} ${DOCKER_BUILDKIT:-}${BASE:+ $BASE}"

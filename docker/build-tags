@@ -4,74 +4,70 @@ shopt -s inherit_errexit failglob
 
 prog=docker/build-tags
 
-usage() {
-    echo "Usage: $prog" >&2
+push=""
+if [ $# -eq 1 ] && [ "$1" = --push ]; then
+    push=1
+elif [ $# -ne 0 ]; then
+    echo "Usage: $prog [--push]" >&2
     exit 2
-}
-
-[ $# -eq 0 ] || usage
+fi
 
 dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 
-source "$dir/init"
+if [ -n "$push" ]; then
+    source "$dir/init"
+else
+    init_detached=commit source "$dir/init"
+fi
 source "$dir/image-source"
-
-# git describe fails with no reachable annotated tag, stopping the build before
-# any push: these images carry a release, unlike build-compose's, so an untagged
-# copy has none to give. Only a HEAD exactly on an annotated tag adds the
-# release as a tag, and its shorter prefixes where it is a plain version.
-release=$(git describe --abbrev=0)
 source "$dir/describe"
-version=$describe
 
-# Each tag is taken once, since the branch tag can be the release itself, as on
-# a tag push, where init takes the tag's name.
-tags=()
-declare -A seen=()
-
+# On a tag push init takes the release as TAG, the one tag that can repeat.
+tags=("$TAG")
 add_tag() {
-    if [ -z "${seen[$1]:-}" ]; then
-        seen[$1]=1
+    if [ "$1" != "$TAG" ]; then
         tags+=("$1")
     fi
 }
 
-add_tag "$TAG"
-
-# A plain version is digits and dots with an optional leading v. Only it gives
-# its prefixes, since cutting anything else at its dots, such as v1.4.2-rc.1,
-# would push v1.4 and v1 for a prerelease.
-digits=0123456789
-plain_version="^v?[$digits]+(\\.[$digits]+)*\$"
-
-if [ "$version" = "$release" ]; then
-    prefix=$release
-    add_tag "$prefix"
-
-    if [[ $release =~ $plain_version ]]; then
-        while [ "${prefix%.*}" != "$prefix" ]; do
-            prefix=${prefix%.*}
-            add_tag "$prefix"
-        done
+# Pushed images carry a release, so a push fails here, before anything is built,
+# where no annotated tag is reachable, as describe then is empty. Only a clean
+# HEAD on the release adds it, and only a plain version its shorter prefixes, so
+# a prerelease such as v1.4.2-rc.1 adds no v1.4 or v1.
+if [ -n "$push" ] || [ -n "$describe" ]; then
+    release=$(git describe --abbrev=0)
+    if [ "$describe" = "$release" ]; then
+        prefix=$release
+        add_tag "$prefix"
+        if [[ $release =~ ^v?[[:digit:]]+(\.[[:digit:]]+)*$ ]]; then
+            while [ "${prefix%.*}" != "$prefix" ]; do
+                prefix=${prefix%.*}
+                add_tag "$prefix"
+            done
+        fi
     fi
 fi
 
-tag_args=()
-caches=()
-
+# Cache comes from the branch's own images and, in a pull request, its base's,
+# named as docker/build and this script name them.
+args=(--cache-from="$REPO:${TAG:0:124}."{dev,prd})
+if [ -n "$BASE" ]; then
+    args+=(--cache-from="$REPO:${BASE:0:124}."{dev,prd}
+        --cache-from="$REPO:$BASE")
+fi
 for tag in "${tags[@]}"; do
-    tag_args+=(-t "$REPO:$tag")
-    caches+=(--cache-from "$REPO:$tag")
+    args+=(--cache-from="$REPO:$tag" -t "$REPO:$tag")
 done
 
-docker build \
+docker build "${args[@]}" \
     --build-arg BUILDKIT_INLINE_CACHE=1 \
-    --build-arg GIT_DESCRIBE="$version" \
-    --build-arg IMAGE_SOURCE="$image_source" \
-    "${caches[@]}" \
-    "${tag_args[@]}" .
+    --build-arg GIT_DESCRIBE="$describe" \
+    --build-arg IMAGE_SOURCE="$image_source" . >&2
 
-for tag in "${tags[@]}"; do
-    docker push "$REPO:$tag"
-    echo "$prog: pushed $REPO:$tag" >&2
-done
+if [ -n "$push" ]; then
+    for tag in "${tags[@]}"; do
+        docker push "$REPO:$tag" >&2
+    done
+fi
+
+echo "$REPO:$TAG"

@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+prog=docker/build
+
+if [ $# -eq 0 ] || [ $# -gt 2 ] || [ -z "$1" ] || [ "${1:0:1}" = - ] ||
+    { [ $# -eq 2 ] && [ "$2" != --push ]; }; then
+    echo "Usage: $prog STAGE [--push]" >&2
+    exit 2
+fi
+stage=$1
+push=${2:-}
+
+dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+
+if [ -n "$push" ]; then
+    source "$dir/init"
+else
+    init_detached=commit source "$dir/init"
+fi
+source "$dir/describe"
+source "$dir/image-source"
+
+# Cache comes from the branch's own images and, in a pull request, its base's.
+# Room for the .STAGE suffix within Docker's 128-character tag, so a .dev
+# image's branch is cut to 124.
+cache=()
+for branch in "$TAG" ${BASE:+"$BASE"}; do
+    cache+=(--cache-from="$REPO:${branch:0:124}.dev")
+    if [ "$stage" != dev ]; then
+        cache+=(--cache-from="$REPO:${branch:0:127-${#stage}}.$stage")
+    fi
+done
+TAG=${TAG:0:127-${#stage}}
+
+docker build --target "$stage" "${cache[@]}" \
+    --build-arg BUILDKIT_INLINE_CACHE=1 \
+    --build-arg GIT_DESCRIBE="$describe" \
+    --build-arg IMAGE_SOURCE="$image_source" -t "$REPO:$TAG.$stage" .
+
+if [ -n "$push" ]; then
+    docker push "$REPO:$TAG.$stage"
+fi
