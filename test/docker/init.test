@@ -30,7 +30,7 @@ EOF
 check_err() {
     test_check "$1" "$2" "$3" "$4" env -C "$test_tmp/project" \
         -u CIRCLE_BRANCH -u CIRCLE_TAG -u GITHUB_HEAD_REF -u GITHUB_REF_NAME \
-        -u GITHUB_BASE_REF "${@:5}" bash --norc --noprofile "$test_tmp/sourcing" \
+        -u GITHUB_REF_TYPE -u GITHUB_BASE_REF "${@:5}" bash --norc --noprofile "$test_tmp/sourcing" \
         "$root/docker/init" "$fixtures/show"
 }
 
@@ -52,7 +52,20 @@ check circle-tag 0 "r/x 1.2 1" FAKE_BRANCH=HEAD CIRCLE_TAG=1.2 \
     GITHUB_HEAD_REF=e GITHUB_REF_NAME=f
 check pull-request 0 "r/x e-f 1" FAKE_BRANCH=HEAD GITHUB_HEAD_REF=e/f \
     GITHUB_REF_NAME=g
-check push 0 "r/x 1.2 1" FAKE_BRANCH=HEAD GITHUB_REF_NAME=1.2
+check push 0 "r/x 1.2 1" FAKE_BRANCH=HEAD GITHUB_REF_NAME=1.2 \
+    GITHUB_REF_TYPE=tag
+# A branch named like a release, or that fitting would rename, pushes nothing;
+# without pushing, or from a tag, it is named as usual.
+for name in v1 1.2 -latest; do
+    check_err "release-like-$name" 1 '' \
+        "sourcing: $name: a branch named like a release, or starting with . + or -, pushes no image" \
+        FAKE_BRANCH="$name"
+done
+check_err release-like-ci 1 '' \
+    "sourcing: 1.2: a branch named like a release, or starting with . + or -, pushes no image" \
+    FAKE_BRANCH=HEAD GITHUB_REF_NAME=1.2 GITHUB_REF_TYPE=branch
+check release-like-nopush 0 "r/x v1 1" FAKE_BRANCH=v1 init_detached=commit
+check release-1.2 0 "r/x release-1.2 1" FAKE_BRANCH=release-1.2
 # A pull request's base is fitted as TAG is; outside one, BASE is empty.
 check base 0 "r/x e-f 1 feature-x" FAKE_BRANCH=HEAD GITHUB_HEAD_REF=e/f \
     GITHUB_BASE_REF=feature/x
@@ -73,13 +86,15 @@ check detached-commit-ci 0 "r/x e-f 1" FAKE_BRANCH=HEAD FAKE_COMMIT=1a2b3c4 \
 check_err detached 1 "" "$detached" FAKE_BRANCH=HEAD FAKE_COMMIT=1a2b3c4
 
 # Each character Docker's tag grammar refuses becomes a -, then any leading . or
-# - goes, then the tag is cut to 128 characters.
+# - goes, then the tag is cut to 128 characters. A name with a leading . or -
+# is built without pushing, since a push refuses it.
 check plus-at 0 "r/x a-b-c_D.9 1" FAKE_BRANCH=a+b@c_D.9
-check leading-mixed 0 "r/x a 1" FAKE_BRANCH=.-/.a
+check leading-mixed 0 "r/x a 1" FAKE_BRANCH=.-/.a init_detached=commit
 check 128 0 "r/x $a128 1" FAKE_BRANCH="$a128"
 check 129 0 "r/x $a128 1" FAKE_BRANCH="$a129"
 # Stripped before it is cut, so the cut still keeps 128 characters.
-check leading-dot-long 0 "r/x $a128 1" FAKE_BRANCH=".$a129"
+check leading-dot-long 0 "r/x $a128 1" FAKE_BRANCH=".$a129" \
+    init_detached=commit
 # Each character, rather than each byte, becomes a - under a UTF-8 locale.
 check non-ascii 0 "r/x a-b 1" LC_ALL=en_US.UTF-8 FAKE_BRANCH=$'a\xc3\xa9b'
 

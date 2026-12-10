@@ -52,7 +52,7 @@ cd "$test_tmp/project"
 check() {
     local calls=$6
     test_check "$1" "$2" "$want_out" "$want_err" env -u CIRCLE_BRANCH \
-        -u CIRCLE_TAG -u GITHUB_HEAD_REF -u GITHUB_REF_NAME -u GITHUB_BASE_REF \
+        -u CIRCLE_TAG -u GITHUB_HEAD_REF -u GITHUB_REF_NAME -u GITHUB_REF_TYPE -u GITHUB_BASE_REF \
         -u FAKE_BUILD \
         FAKE_BRANCH="$3" FAKE_DESCRIBE="$4" FAKE_RELEASE="$5" "${@:7}" \
         "$dir/build-tags" ${push:+--push}
@@ -114,7 +114,7 @@ check changed-push 1 a/b 1.2.3 1.2.3 "" FAKE_STATUS=$' M t\n?? u'
 
 # On a tag push the branch tag is the release, so it is a tag once.
 expect 1.2 1.2 1
-check github-tag 0 HEAD 1.2 1.2 "$calls" GITHUB_REF_NAME=1.2
+check github-tag 0 HEAD 1.2 1.2 "$calls" GITHUB_REF_NAME=1.2 GITHUB_REF_TYPE=tag
 
 # In a pull request, the base's images are cache too.
 base=feature-x
