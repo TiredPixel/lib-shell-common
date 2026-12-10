@@ -55,13 +55,13 @@ pypi() { echo "{\"info\": {\"name\": \"$1\", \"version\": \"$2\"},
     $(wheel bdist_wheel a)]}"; }
 https="-fsS --proto =https --proto-redir =https"
 case $* in
-"$https -o /dev/null -w %{redirect_url} https://github.com/o/tool/releases/latest")
+"$https -o /dev/null -w %{redirect_url} --url https://github.com/o/tool/releases/latest")
     printf https://github.com/o/tool/releases/tag/v1.2 ;;
-"$https -o /dev/null -w %{redirect_url} https://github.com/o/none/releases/latest") ;;
-"$https -L https://dl.test/v1.2/SUMS")
+"$https -o /dev/null -w %{redirect_url} --url https://github.com/o/none/releases/latest") ;;
+"$https -L --url https://dl.test/v1.2/SUMS")
     echo "AA  dist/x-tool.tgz" && echo "BB *dist/tool.tgz"
     echo "SHA256 (bsd.tgz) = CC" ;;
-"$https -L https://dl.test/1.0/raw.gz") printf raw ;;
+"$https -L --url https://dl.test/1.0/raw.gz") printf raw ;;
 "$https -L --fail-early --config -")
     [ "$(cat)" = "url = https://pypi.org/pypi/mdformat/1.0/json
 url = https://pypi.org/pypi/Markdown_It.Py/4.0/json" ]
@@ -189,6 +189,12 @@ printf '%s\n' "# TRACK ARG X sha256:https://dl.test/x http://dl.test/SUMS" \
     "ARG X=1" >Dockerfile
 test_check http-url 1 "" "docker/upgrade: Dockerfile:1:# TRACK ARG X sha256:https://dl.test/x http://dl.test/SUMS
 docker/upgrade: Dockerfile: the TRACK line above is mistyped or fetches other than https://" \
+    "$upgrade"
+# A tab, which the line's split also takes, cannot slip an option past it.
+printf '%s\n' $'# TRACK ARG X sha256:https://dl.test/x\t-K./curl.cfg' "ARG X=1" \
+    >Dockerfile
+test_check tab-url 1 "" $'docker/upgrade: Dockerfile:1:# TRACK ARG X sha256:https://dl.test/x\t-K./curl.cfg
+docker/upgrade: Dockerfile: the TRACK line above is mistyped or fetches other than https://' \
     "$upgrade"
 printf '%s\n' "# TRACK LOCK x pypi:--index-url=http://x/ pypi:mdformat" >Dockerfile
 test_check lock-option 1 "" "docker/upgrade: Dockerfile:1:# TRACK LOCK x pypi:--index-url=http://x/ pypi:mdformat
