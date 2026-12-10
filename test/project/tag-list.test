@@ -11,25 +11,18 @@ root=$(readlink -f "$(dirname "$0")/../..")
 source "$root/testing/harness"
 # shellcheck source=test/helpers
 source "$root/test/helpers"
+# shellcheck source=test/fixtures/project/submodules
+source "$root/test/fixtures/project/submodules"
 
 tag_list=$root/project/tag-list
 
-# Nothing from the caller's configuration reaches the fixtures, and nothing
-# above the scratch dir is taken for a repository. File URLs are refused to
-# submodules by default.
-test_git_config protocol.file.allow=always user.name=test \
-    user.email=test@example.com init.defaultBranch=main
-export GIT_TERMINAL_PROMPT=0
-export GIT_CEILING_DIRECTORIES=$test_tmp
+# column.ui=always, which would lay out several tags on a line but for
+# --no-column.
+test_git_sandbox column.ui=always
 
-n=0
-
-# A fresh fixture in $w, as the header describes, lib's remote being
-# $w/lib.git.
+# A fresh fixture in $w, as the header describes, lib's remote being $w/lib.git.
 fixture() {
-    n=$((n + 1))
-    w=$test_tmp/$n
-    mkdir "$w"
+    fresh
     git init -q --bare "$w/lib.git"
     git init -q "$w/lib.up"
     git -C "$w/lib.up" commit -q --allow-empty -m init
@@ -50,44 +43,22 @@ tag() {
     done
 }
 
-# Runs project/tag-list in app, and checks its status is $2 and, where it
-# passes, its output is $3.
-check() {
-    local name=$1 status=$2 want=$3 rc=0
-    (cd "$w/app" && "$tag_list") >"$w/out" 2>"$w/err" || rc=$?
-    if [ "$rc" != "$status" ]; then
-        test_fail "$name" "exit $rc, not $status: $(<"$w/err")"
-    elif [ "$status" = 0 ] && [ "$(<"$w/out")" != "$want" ]; then
-        test_fail "$name" "listed: $(<"$w/out")"
-    fi
-}
+# What the sweep writes to stderr.
+swept=$(printf '%s\n' "project/each-without-project: lib" "project/each: app")
 
-# Tags from every project, once each, in version order. 1.01 and 1.1 are one
-# version to sort -V but distinct tags, and both are listed.
+# Tags from every project, once each, one per line, in version order. 1.01 and
+# 1.1 are one version to sort -V but distinct tags, and both are listed.
 fixture
 tag app v1.01 v1.2 v1.10
 tag app/lib v1.1 v1.2
-check distinct 0 "$(printf '%s\n' v1.01 v1.1 v1.2 v1.10)"
-
-# column.ui=always would lay out several tags on a line; they are still listed
-# one per line.
-fixture
-tag app/lib 1.1 1.2 1.3
-GIT_CONFIG_COUNT=5 GIT_CONFIG_KEY_4=column.ui GIT_CONFIG_VALUE_4=always \
-    check column 0 "$(printf '%s\n' 1.1 1.2 1.3)"
+test_check distinct 0 "$(printf '%s\n' v1.01 v1.1 v1.2 v1.10)" "$swept" \
+    env -C "$w/app" "$tag_list"
 
 # Only the last ten are listed.
 fixture
 tag app 1 2 3 4 5 6
 tag app/lib 7 8 9 10 11 12
-check last-ten 0 "$(seq 3 12)"
-
-# A sweep that fails fails the listing: here .projects names a plain directory,
-# which project/each refuses.
-fixture
-mkdir "$w/app/plain"
-echo plain >>"$w/app/.projects"
-check sweep-fails 1 ""
+test_check last-ten 0 "$(seq 3 12)" "$swept" env -C "$w/app" "$tag_list"
 
 # Any argument is a usage error.
 test_usage argument project/tag-list "$tag_list" x

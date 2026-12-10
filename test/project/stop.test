@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 #
 # Runs against real repositories in a scratch dir, app and its submodule lib,
-# listed in its .projects, with docker faked on PATH. The fake logs the project
-# it runs in and its arguments, a line to a call. compose config --services
-# prints the project's file fake-services, if any, or fails where it holds
-# fake-config-fails; compose stop exits FAKE_STOP_RC. Any other call fails.
-# Every case builds its fixture afresh and runs project/stop in app.
+# listed in its .projects, each with a compose.yaml, with docker faked on PATH.
+# The fake logs the project it runs in and its arguments, a line to a call.
+# compose config --services prints the project's file fake-services, if any, or
+# fails where it holds fake-config-fails; compose stop exits FAKE_STOP_RC. Any
+# other call fails.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -14,20 +14,16 @@ root=$(readlink -f "$(dirname "$0")/../..")
 source "$root/testing/harness"
 # shellcheck source=test/helpers
 source "$root/test/helpers"
+# shellcheck source=test/fixtures/project/submodules
+source "$root/test/fixtures/project/submodules"
 
 stop=$root/project/stop
 
-# Nothing from the caller's configuration reaches the fixtures. File URLs are
-# refused to submodules by default.
-test_git_config protocol.file.allow=always user.name=test \
-    user.email=test@example.com init.defaultBranch=main
-export GIT_TERMINAL_PROMPT=0
+# shellcheck disable=SC2119 # No key beyond its defaults.
+test_git_sandbox
 
-cat >"$test_tmp/path/docker" <<'EOF'
-#!/usr/bin/env bash
-set -Eeuo pipefail
-shopt -s inherit_errexit failglob
-echo "${PWD##*/} $*" >>"$FAKE_LOG"
+# shellcheck disable=SC2016 # Expanded by the fake.
+test_stub docker 'echo "${PWD##*/} $*" >>"$FAKE_LOG"
 case $* in
 "compose config --services")
     if [ -f fake-config-fails ]; then
@@ -36,23 +32,14 @@ case $* in
     fi
     [ ! -f fake-services ] || cat fake-services
     ;;
-"compose stop")
-    exit "${FAKE_STOP_RC:-0}"
-    ;;
+"compose stop") exit "${FAKE_STOP_RC:-0}" ;;
 *) exit 2 ;;
-esac
-EOF
-chmod +x "$test_tmp/path/docker"
+esac'
 
-n=0
-
-# A fresh fixture in $w: app and lib, each with a compose.yaml and the service
-# web.
+# Makes app and lib, each with the service web.
 fixture() {
     local p
-    n=$((n + 1))
-    w=$test_tmp/$n
-    mkdir "$w"
+    fresh
     git init -q "$w/lib"
     git -C "$w/lib" commit -q --allow-empty -m init
     git init -q "$w/app"
@@ -66,21 +53,11 @@ fixture() {
     : >"$FAKE_LOG"
 }
 
-# Runs project/stop in app and records a failure of case $1 unless its status is
-# $2, docker was called as $3 has it, its stdout is empty and its stderr is $4
-# exactly.
+# Runs project/stop in app, failing case $1 unless it exits $2 with no stdout
+# and stderr $4, docker called as $3 has it.
 check() {
-    local rc=0
-    (cd "$w/app" && "$stop") >"$w/out" 2>"$w/err" || rc=$?
-    if [ "$rc" != "$2" ]; then
-        test_fail "$1" "exit $rc, not $2: $(<"$w/err")"
-    elif [ "$(<"$FAKE_LOG")" != "$3" ]; then
-        test_fail "$1" "docker was called as: $(<"$FAKE_LOG")"
-    elif [ -s "$w/out" ]; then
-        test_fail "$1" "stdout is: $(<"$w/out")"
-    elif [ "$(<"$w/err")" != "$4" ]; then
-        test_fail "$1" "stderr is: $(<"$w/err")"
-    fi
+    test_check "$1" "$2" '' "$4" env -C "$w/app" "$stop"
+    test_expect "$1" "docker's calls" "$(<"$FAKE_LOG")" "$3" true
 }
 
 # Project $1 asked for its services and stopped.
@@ -88,11 +65,9 @@ down() {
     printf '%s\n' "$1 compose config --services" "$1 compose stop"
 }
 
-# What the sweep writes to stderr as it enters lib, and then app.
 lib="project/each-without-project: lib"
 both="$lib"$'\n'"project/each: app"
 
-# Each project is stopped.
 fixture
 check both 0 "$(down lib && down app)" "$both"
 
@@ -103,22 +78,16 @@ fixture
 check no-services 0 "$(echo "lib compose config --services" && down app)" \
     "$both"
 
-# A project whose configuration compose cannot read fails the sweep, rather than
-# passing as one with nothing to stop.
+# A configuration compose cannot read fails the sweep, rather than passing as
+# one with nothing to stop.
 fixture
 touch "$w/app/lib/fake-config-fails"
 check config-fails 1 "lib compose config --services" \
     "$lib"$'\n'"fake docker: invalid compose project"
 
-# A project that fails to stop fails the sweep.
 fixture
 FAKE_STOP_RC=1 check stop-fails 1 "$(down lib)" "$lib"
 
-# Any argument is a usage error, refused before docker is called.
-fixture
-test_usage argument project/stop env -C "$w/app" "$stop" x
-if [ -s "$FAKE_LOG" ]; then
-    test_fail argument "docker was called as: $(<"$FAKE_LOG")"
-fi
+test_usage argument project/stop "$stop" x
 
 test_finish

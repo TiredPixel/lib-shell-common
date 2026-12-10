@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
 #
-# Refetches every tag with --force, so a tag that actions/checkout left
-# lightweight (actions/checkout#290) takes back its annotated object, which git
-# describe reads. It authenticates with GH_TOKEN for this fetch alone, so the
-# checkout need keep no credential, and does not recurse into submodules, which
-# that token cannot read where they are private. On a tag ref, as
-# GITHUB_REF_TYPE gives it, it then fails unless git describe names
-# GITHUB_REF_NAME, so nothing built from the tag is stamped with another
-# release.
+# Refetches every tag with --force, so a tag actions/checkout left lightweight
+# (actions/checkout#290) takes back the annotated object git describe reads.
+# GH_TOKEN authenticates this fetch alone, so the checkout keeps no credential,
+# and submodules are skipped, since that token cannot read private ones. On a
+# tag ref it then fails unless git describe names the tag, so nothing built from
+# it is stamped with another release.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 

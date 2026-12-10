@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
-# ansible-lint is faked on PATH, so nothing is fixed. The fake logs each call's
-# arguments.
+# runner/format.test checks the calls; this checks the status ansible/format
+# makes of ansible-lint's.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -9,26 +9,11 @@ root=$(readlink -f "$(dirname "$0")/../..")
 # shellcheck source=testing/harness
 source "$root/testing/harness"
 
-script=$root/ansible/format
+# shellcheck disable=SC2016 # The fake expands it.
+test_stub ansible-lint 'exit "$FAKE_STATUS"'
 
-cp -p -- "$root/test/fixtures/ansible/format/ansible-lint" "$test_tmp/path/"
-export FAKE_LOG=$test_tmp/ansible-lint.calls
-: >"$FAKE_LOG"
-mkdir -- "$test_tmp/project"
-cd -- "$test_tmp/project"
-
-# The options ansible/test shares, as the fake logs them.
-# shellcheck source=ansible/lint-args
-source "$root/ansible/lint-args"
-lint=$(printf '%q ' "${ansible_lint_args[@]}")
-lint=${lint% }
-
-# Fixes with the shared options.
-test_check fixes 0 '' '' "$script"
-test_calls fixes ansible-lint "$lint --fix --"
-
-# The paths go after --, so --fix cannot take the first for its rule list.
-test_check paths 0 '' '' "$script" a b
-test_calls paths ansible-lint "$lint --fix -- a b"
+# 8 is FIXED_VIOLATIONS: files rewritten, nothing left to report.
+test_check fixed 0 '' '' env FAKE_STATUS=8 "$root/ansible/format"
+test_check fails 2 '' '' env FAKE_STATUS=2 "$root/ansible/format"
 
 test_finish

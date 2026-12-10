@@ -2,15 +2,10 @@
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
-prog=terraform/format
-
-usage() {
-    echo "Usage: $prog" >&2
+if [ $# -ne 0 ]; then
+    echo "Usage: terraform/format" >&2
     exit 2
-}
-
-[ $# -eq 0 ] || usage
-
+fi
 export CHECKPOINT_DISABLE=1
 
 terraform fmt -recursive

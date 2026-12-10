@@ -3,9 +3,16 @@
 # Sourced after testing/harness and test/helpers by the tests that build
 # repositories in a scratch dir, $w, each with a bare remote, $w/NAME.git, and
 # an upstream clone that commits to it, $w/NAME.up. A test that calls output,
-# expect or expect_failure keeps the script's status in rc, its stdout in
-# $w/out and its stderr in $w/err. Sets no shell options: the test has set its
-# own.
+# expect or expect_failure keeps the script's status in rc, its stdout in $w/out
+# and its stderr in $w/err.
+
+# Sets w to a new, empty scratch dir.
+fresh() {
+    n=$((${n-0} + 1))
+    # shellcheck disable=SC2154 # Set by testing/harness.
+    w=$test_tmp/$n
+    mkdir "$w"
+}
 
 # Creates bare remote $w/$1.git, its default branch $2, else main, and $w/$1.up,
 # a clone holding one commit on it, pushed.

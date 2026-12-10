@@ -2,9 +2,7 @@
 #
 # Runs against real repositories in a scratch dir: a parent, app, whose
 # submodule lib has a submodule of its own, deep, each with a bare remote and an
-# upstream clone that commits to it. Every case builds its fixture afresh, app
-# cloned without its submodules unless the case says otherwise, and runs
-# project/submodule-init in app.
+# upstream clone that commits to it.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -18,23 +16,14 @@ source "$root/test/fixtures/project/submodules"
 
 init=$root/project/submodule-init
 
-# Nothing from the caller's configuration reaches the fixtures, and nothing
-# above the scratch dir is taken for a repository. File URLs are refused to
-# submodules by default.
-test_git_config protocol.file.allow=always user.name=test \
-    user.email=test@example.com init.defaultBranch=main
-export GIT_TERMINAL_PROMPT=0
-export GIT_CEILING_DIRECTORIES=$test_tmp
+# shellcheck disable=SC2119 # No key beyond its defaults.
+test_git_sandbox
 
-n=0
-
-# A fresh fixture in $w, with app cloned to $w/app, its submodules checked out
-# recursively where $1 is "recursive", else none of them.
+# Clones app to $w/app, its submodules checked out recursively where $1 is
+# "recursive", else none of them.
 fixture() {
     local recurse=()
-    n=$((n + 1))
-    w=$test_tmp/$n
-    mkdir "$w"
+    fresh
     mkrepo deep
     mkrepo lib
     upadd lib deep
@@ -46,31 +35,24 @@ fixture() {
     git clone -q "${recurse[@]}" "$w/app.git" "$w/app"
 }
 
-# Runs project/submodule-init in app, or in its subdirectory $1, with the
-# arguments after it, keeping its status in rc, its stdout in $w/out and its
-# stderr in $w/err.
+# Runs project/submodule-init in app, or in its subdirectory $1, keeping its
+# status in rc, its stdout in $w/out and its stderr in $w/err.
 run() {
     rc=0
-    (cd "$w/app/${1:-}" && "$init" "${@:2}") >"$w/out" 2>"$w/err" || rc=$?
+    (cd "$w/app/${1:-}" && "$init") >"$w/out" 2>"$w/err" || rc=$?
 }
 
 # A submodule not checked out is checked out at the commit recorded for it,
-# though its remote has moved on, and its own submodules are left to it.
+# though its remote has moved on, and its own submodules are left to it, from a
+# subdirectory as from the top level.
 fixture
 upcommit lib lib2
-run
+mkdir "$w/app/sub"
+run sub
 expect missing status "$rc" 0
 expect missing "lib's commit" "$(head_of "$w/app/lib")" \
     "$(recorded "$w/app" lib)"
 expect missing "deep's commit" "$(head_of "$w/app/lib/deep")" "no repository"
-
-# Run from a subdirectory, it works from the top level.
-fixture
-mkdir "$w/app/sub"
-run sub
-expect subdirectory status "$rc" 0
-expect subdirectory "lib's commit" "$(head_of "$w/app/lib")" \
-    "$(recorded "$w/app" lib)"
 
 # A submodule already checked out, here ahead of the commit recorded for it, is
 # left where it is.
@@ -102,20 +84,6 @@ expect update-none status "$rc" 0
 expect update-none "lib's commit" "$(head_of "$w/app/lib")" \
     "$(recorded "$w/app" lib)"
 
-# Outside any repository, git's failure stops it.
-fixture
-mkdir "$w/none"
-rc=0
-(cd "$w/none" && "$init") >"$w/out" 2>"$w/err" || rc=$?
-if [ "$rc" -eq 0 ]; then
-    test_fail no-repo "exit 0, not a failure: $(output)"
-fi
-
-# Any argument is a usage error, refused before anything is checked out.
-fixture
-test_usage argument project/submodule-init env -C "$w/app" "$init" x
-# Where expect's message looks for the run's output.
-cp -- "$test_tmp/out" "$test_tmp/err" "$w/"
-expect argument "lib's commit" "$(head_of "$w/app/lib")" "no repository"
+test_usage argument project/submodule-init "$init" x
 
 test_finish

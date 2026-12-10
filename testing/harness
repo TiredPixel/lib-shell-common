@@ -1,10 +1,9 @@
 # shellcheck shell=bash
 #
-# Sourced by a test after its shell options. It gives the test a scratch
-# directory, $test_tmp, removed on exit, with $test_tmp/path first on PATH for
-# the fakes test_stub writes. The harness owns the EXIT trap, so a test sets
-# none; a test that starts a process outliving it defines test_cleanup, which
-# the trap runs first.
+# Sourced by a test after its shell options. Gives it a scratch directory,
+# $test_tmp, removed on exit, with $test_tmp/path first on PATH for the fakes
+# test_stub writes. The harness owns the EXIT trap, which first runs any
+# test_cleanup the test defines.
 
 test_exit() {
     if declare -F test_cleanup >/dev/null; then
@@ -25,17 +24,16 @@ PATH=$test_tmp/path:$PATH
 # the case, so a later abort cannot hide it.
 test_fail() {
     local line
-    while IFS= read -r line <&3; do
+    while IFS= read -r line; do
         echo "${0##*/}: $1: $line" >&2
-    done 3<<<"$2"
+    done <<<"$2"
     test_failures=$((test_failures + 1))
 }
 
 # Writes a fake command $1 that logs each call's arguments, shell-quoted, as a
-# line of $test_tmp/$1.calls, then runs the shell code $2. With --stdin before
-# $1, it also appends its stdin to $test_tmp/$1.stdin; only then, since a fake
-# reading stdin unasked would drain input the real command leaves alone, such
-# as that of a loop which calls it.
+# line of $test_tmp/$1.calls, then runs the shell code $2. With --stdin first,
+# it also appends its stdin to $test_tmp/$1.stdin; only then, since reading it
+# unasked would drain input meant for its caller.
 test_stub() {
     local stdin=
     if [ "$1" = --stdin ]; then
@@ -103,8 +101,5 @@ test_usage() {
 }
 
 test_finish() {
-    if [ "$test_failures" -gt 0 ]; then
-        exit 1
-    fi
-    exit 0
+    exit $((test_failures > 0))
 }

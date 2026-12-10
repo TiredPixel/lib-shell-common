@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-#
-# git is faked: git describe prints FAKE_DESCRIBE.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -10,6 +8,7 @@ source "$root/testing/harness"
 
 script=$root/github/tags-fetch
 
+# describe prints FAKE_DESCRIBE.
 # shellcheck disable=SC2016 # The fake expands it.
 test_stub git 'if [ "$1" = describe ]; then
     echo "$FAKE_DESCRIBE"
@@ -27,11 +26,8 @@ fetch() {
 
 test_usage argument github/tags-fetch "$script" x
 
-unset GITHUB_REF_TYPE GITHUB_REF_NAME
-GH_TOKEN=token test_check branchless 0 '' '' "$script"
-test_calls branchless git "$(fetch token)"
-
-# Long enough that base64 would wrap it.
+# Off a tag ref, only the fetch runs, with a token long enough that base64 would
+# wrap it.
 long=$(printf 't%.0s' {1..80})
 GH_TOKEN=$long GITHUB_REF_TYPE=branch GITHUB_REF_NAME=main \
     test_check branch 0 '' '' "$script"

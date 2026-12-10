@@ -8,22 +8,14 @@ shopt -s inherit_errexit failglob
 prog=project/tag-next
 dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 
-# shellcheck source=project/tag-form
-source "$dir/tag-form"
-
-usage() {
+if [ $# -ne 0 ]; then
     echo "Usage: $prog" >&2
     exit 2
-}
-
-[ $# -eq 0 ] || usage
+fi
 
 tags=$("$dir/each" git tag -l --no-column)
-last=$({ grep -xE -- "$tag_form" <<<"$tags" || [ $? -eq 1 ]; } |
-    sort -V | sed -n '$p')
-if [ -z "$last" ]; then
+if ! last=$(grep -xE '[0-9]+\.[0-9]+' <<<"$tags" | sort -V | tail -n 1); then
     echo "$prog: no MAJOR.MINOR tag in this project or any it sweeps" >&2
     exit 1
 fi
-
 echo "${last%.*}.$((10#${last#*.} + 1))"

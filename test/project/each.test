@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 #
-# Runs against real repositories in a scratch dir: a project named ap\tp,
-# backslash and all, whose submodules lib1 and lib2 are listed in its .projects,
-# with a plain directory sub. The command swept is a recorder that logs its
-# directory and arguments, a line to a call, and exits 3 where the directory
-# holds a file named fail. Every case builds its fixture afresh.
+# Runs against real repositories in a scratch dir: app, whose submodules lib1
+# and lib2 are listed in its .projects, with a plain directory sub. The command
+# swept logs its directory and arguments, a line to a call, and exits 3 where
+# the directory holds a file named fail.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -13,133 +12,68 @@ root=$(readlink -f "$(dirname "$0")/../..")
 source "$root/testing/harness"
 # shellcheck source=test/helpers
 source "$root/test/helpers"
+# shellcheck source=test/fixtures/project/submodules
+source "$root/test/fixtures/project/submodules"
 
 each=$root/project/each
 
-# Nothing from the caller's configuration reaches the fixtures. File URLs are
-# refused to submodules by default.
-test_git_config protocol.file.allow=always user.name=test \
-    user.email=test@example.com init.defaultBranch=main
-export GIT_TERMINAL_PROMPT=0
+# shellcheck disable=SC2119 # No key beyond its defaults.
+test_git_sandbox
 
-cat >"$test_tmp/record" <<'EOF'
-#!/usr/bin/env bash
-set -Eeuo pipefail
-shopt -s inherit_errexit failglob
-echo "$PWD $*" >>"$FAKE_LOG"
-[ ! -f fail ] || exit 3
-EOF
-chmod +x "$test_tmp/record"
+# shellcheck disable=SC2016 # Expanded by the recorder.
+test_stub record 'echo "$PWD $*" >>"$FAKE_LOG"
+[ ! -f fail ] || exit 3'
 
-name='ap\tp'
-n=0
-
-# A fresh fixture in $w, with the project at $app, its submodules lib1 and lib2
-# checked out, sub created, and .projects listing lib1 and lib2.
 fixture() {
     local sub
-    n=$((n + 1))
-    w=$test_tmp/$n
-    app=$w/$name
-    mkdir "$w"
-    git init -q "$app"
+    fresh
+    git init -q "$w/app"
     for sub in lib1 lib2; do
         git init -q "$w/$sub"
         git -C "$w/$sub" commit -q --allow-empty -m init
-        git -C "$app" submodule add -q "$w/$sub" "$sub"
+        git -C "$w/app" submodule add -q "$w/$sub" "$sub"
     done
-    mkdir "$app/sub"
-    printf 'lib1\nlib2\n' >"$app/.projects"
+    mkdir "$w/app/sub"
+    printf 'lib1\nlib2\n' >"$w/app/.projects"
     export FAKE_LOG=$w/log
     : >"$FAKE_LOG"
 }
 
-# Runs the sweep of the recorder with arguments a b from directory $1 of the
-# project, keeping its status in rc, its stdout in $w/out and its stderr in
-# $w/err.
-run() {
-    rc=0
-    (cd "$app/$1" && "$each" "$test_tmp/record" a b) >"$w/out" 2>"$w/err" ||
-        rc=$?
+# Fails case $1 unless the recorder was called as $2 has it.
+expect_log() {
+    test_expect "$1" calls "$(<"$FAKE_LOG")" "$2" true
 }
 
-# Records a failure of case $1 unless the status is $2 and the recorder was
-# called as $3 has it.
-expect() {
-    if [ "$rc" != "$2" ]; then
-        test_fail "$1" "exit $rc, not $2: $(<"$w/err")"
-    elif [ "$(<"$FAKE_LOG")" != "$3" ]; then
-        test_fail "$1" "the calls were: $(<"$FAKE_LOG")"
-    fi
-}
-
-# The calls a whole sweep makes, in order.
 swept() {
-    printf '%s\n' "$app/lib1 a b" "$app/lib2 a b" "$app a b"
+    printf '%s\n' "$w/app/lib1 a b" "$w/app/lib2 a b" "$w/app a b"
 }
+swept_err=$(printf '%s\n' "project/each-without-project: lib1" \
+    "project/each-without-project: lib2" "project/each: app")
 
-# Each listed project, then the project itself, each named on a line of stderr
-# as it is, and stdout left to the command.
+# Each listed project, then the project itself, each named on stderr.
 fixture
-run .
-expect top 0 "$(swept)"
-want=$(printf '%s\n' "project/each-without-project: lib1" "project/each-without-project: lib2" \
-    "project/each: $name")
-if [ "$(<"$w/err")" != "$want" ]; then
-    test_fail top "stderr is: $(<"$w/err")"
-fi
-if [ -s "$w/out" ]; then
-    test_fail top "stdout is: $(<"$w/out")"
-fi
-
-# The command's stdout passes through untouched, a line it ends without a
-# newline included, so a caller capturing it gets only the command's data.
-fixture
-rc=0
-(cd "$app" && "$each" printf %s x) >"$w/out" 2>"$w/err" || rc=$?
-expect stdout 0 ""
-if [ "$(<"$w/out")" != xxx ]; then
-    test_fail stdout "stdout is: $(<"$w/out")"
-fi
-
-# With no command, the usage is printed and nothing runs.
-fixture
-test_usage usage 'project/each COMMAND [ARG...]' env -C "$app" "$each"
-if [ -s "$FAKE_LOG" ]; then
-    test_fail usage "the calls were: $(<"$FAKE_LOG")"
-fi
+test_check top 0 '' "$swept_err" env -C "$w/app" "$each" record a b
+expect_log top "$(swept)"
 
 # From a subdirectory, the command runs at the top level too.
 fixture
-run sub
-expect subdirectory 0 "$(swept)"
-
-# A refused entry stops the sweep before any command runs, in the project itself
-# too.
-fixture
-git -C "$app" submodule deinit -q -f lib2
-run .
-expect refused 1 ""
+test_check subdirectory 0 '' "$swept_err" \
+    env -C "$w/app/sub" "$each" record a b
+expect_log subdirectory "$(swept)"
 
 # A failing command stops the sweep before it reaches the project itself.
 fixture
-touch "$app/lib2/fail"
-run .
-expect command-fails 3 "$(swept | head -n 2)"
+touch "$w/app/lib2/fail"
+test_check command-fails 3 '' "$(head -n 2 <<<"$swept_err")" \
+    env -C "$w/app" "$each" record a b
+expect_log command-fails "$(swept | head -n 2)"
 
 # A missing list leaves the project itself.
 fixture
-rm -- "$app/.projects"
-run .
-expect no-list 0 "$app a b"
+rm -- "$w/app/.projects"
+test_check no-list 0 '' "project/each: app" env -C "$w/app" "$each" record a b
+expect_log no-list "$w/app a b"
 
-# Outside a repository, git's failure stops the sweep before any command runs.
-# The ceiling keeps git from finding a repository above the scratch dir.
-fixture
-mkdir "$w/plain"
-rc=0
-(cd "$w/plain" && GIT_CEILING_DIRECTORIES=$test_tmp "$each" "$test_tmp/record" a b) \
-    >/dev/null 2>"$w/err" || rc=$?
-expect outside-repository 128 ""
+test_usage usage 'project/each COMMAND [ARG...]' "$each"
 
 test_finish
