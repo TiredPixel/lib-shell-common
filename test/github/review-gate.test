@@ -227,21 +227,11 @@ expect "one opened on the head while the gate runs waits after a pass" 0 \
     "security in_progress shared head"
 
 comment "$codex" "$clean" 2000-01-02T00:00:00Z
-comment "$codex" "$(receipt security)" 2000-01-02T00:00:00Z
 review "Findings." 2000-01-03T00:00:00Z
 comment "$codex" "$(receipt code)" 2000-01-04T00:00:00Z
-comment "$codex" "$(receipt security "$old")" 2000-01-04T00:00:00Z
-expect "a review on the head fails until a later clean receipt for it" 0 \
-    "code success Codex review clean" \
-    "security failure findings"
-
-comment "$codex" "$clean" 2000-01-02T00:00:00Z
-review "### 🛡️ Codex Security Review" 2000-01-03T00:00:00Z
-comment "$codex" "$(printf '%s\n\n' 'As asked:' \
-    'Security review completed. No security issues were found in this pull request.' \
-    "**Reviewed commit:** \`${head:0:10}\`")" 2000-01-04T00:00:00Z
-expect "a receipt not opening with its marker counts for nothing" 0 \
-    "code success Codex review clean" \
+comment "$codex" "$(receipt security)" 2000-01-04T00:00:00Z
+expect "a review on the head fails, whatever clean receipt follows it" 0 \
+    "code failure findings" \
     "security failure findings"
 
 comment "$codex" "$(summary "$head" completed true true "$head" completed true \
@@ -266,6 +256,10 @@ expect "a security review counts against security alone, summary or not" 0 \
 
 comment "$codex" "${clean//PR opened/Manual request}" 2000-01-02T00:00:00Z
 comment "$codex" "$(receipt code)" 2000-01-03T00:00:00Z
+comment "$codex" "$(receipt security "$old")" 2000-01-03T00:00:00Z
+receipt=$(receipt security)
+comment "$codex" "As asked:${receipt#'<!-- codex-review-receipt:v1 -->'}" \
+    2000-01-03T00:00:00Z
 expect "a review requested by hand passes only with a clean receipt" 0 \
     "code success Codex review clean" \
     "security failure no clean receipt"

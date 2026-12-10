@@ -29,8 +29,8 @@
 #   keeps one and edits it, so another is forged or of an unknown form;
 # - fails where Codex submitted a review, as it does only with findings, on the
 #   head, headed ### and an emoji, then Codex Review for code or Codex Security
-#   Review for security, or neither for both, unless a clean receipt of the
-#   check's kind naming the head was posted after it;
+#   Review for security, or neither for both, until a new commit, since nothing
+#   later on the same commit shows the findings resolved;
 # - waits where there is no summary, or line 2 of the newest one names another
 #   commit for the kind's review or gives it running;
 # - fails unless the summary's row for the kind, naming the head, gives the
@@ -220,9 +220,8 @@ runs=$(jq -cn --arg head "$head" --argjson codex "$codex" \
         | capture("^<!-- codex-security-review:v1 (?<j>.*) -->$").j | fromjson
         | objects)] | first) as $sec
     | $kinds[] as $kind
-    | ([$reviews[][] | select(.user.id == $codex and .commit_id == $head
-        and (.body | heading | . == $kind or . == null))
-        | .submitted_at] | max) as $found
+    | any($reviews[][]; .user.id == $codex and .commit_id == $head
+        and (.body | heading | . == $kind or . == null)) as $found
     | (if $kind == "code" then "@codex review"
        else "@codex security review" end) as $cmd
     | (if $kind == "code" then "Code" else "Security" end) as $label
@@ -233,11 +232,9 @@ runs=$(jq -cn --arg head "$head" --argjson codex "$codex" \
        then "Codex Review: Didn\u0027t find any major issues."
        else "Security review completed. No security issues were found in this pull request."
        end) as $clean
-    | ($own | map(select(.body
-        | startswith("<!-- codex-review-receipt:v1 -->\n")
+    | any($own[].body; startswith("<!-- codex-review-receipt:v1 -->\n")
         and (split("\n") | any(startswith($clean))
-            and any(. == "**Reviewed commit:** `\($short)`")))
-        | .createdAt) | max) as $cleared
+            and any(. == "**Reviewed commit:** `\($short)`"))) as $cleared
     | ([$state["\($kind)_review"] | objects] | first) as $e
     | (if $erased then
         ["failure", "comment deleted", "A comment by Codex on this pull request was deleted, so an older result could stand for a newer one. Open a new pull request."]
@@ -249,13 +246,13 @@ runs=$(jq -cn --arg head "$head" --argjson codex "$codex" \
         [null, "shared head", "Open pull requests \($shared) share the head \($short), and so its checks. Close all but one, then comment on it to run this check again."]
       elif ($summaries | length) > 1 then
         ["failure", "several summaries", "Codex posted more than one review summary on this pull request, so the gate cannot tell which is its own. Open a new pull request."]
-      elif $found != null and $found >= $cleared then
-        ["failure", "findings", "Codex reviewed \($short) with findings. Push a fix, or comment \($cmd) for a new review."]
+      elif $found then
+        ["failure", "findings", "Codex reviewed \($short) with findings. Push a fix."]
       elif $e.commit_sha != $head then
         [null, "waiting for Codex", "Codex has made no \($kind) review of \($short). Comment \($cmd) to start one."]
       elif $e.status == "running" then
         [null, "Codex reviewing", "Codex\u0027s \($kind) review of \($short) is running."]
-      elif ($automatic | not) and $cleared == null then
+      elif ($automatic or $cleared | not) then
         ["failure", "no clean receipt", "Codex\u0027s \($kind) review of \($short) was requested by hand, or by a trigger the gate does not know, but Codex posted no clean receipt for it. Comment \($cmd) to try again."]
       elif $e.status == "completed"
         and ($state | keys) == ["code_review", "security_review"]
