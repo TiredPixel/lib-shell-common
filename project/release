@@ -29,10 +29,10 @@ toplevel=$(git rev-parse --show-toplevel)
 cd "$toplevel"
 
 # Refuses work other than submodule pointers, printing it; a merge, cherry-pick,
-# revert, rebase or am in progress, which the release would complete or cut
-# short; and a tag not on the commit to release, HEAD unless a pointer moved, as
-# another release's. Fetch refuses a tag on origin that differs from the one
-# here.
+# revert, rebase, am or bisect in progress, which the release would complete or
+# cut short; and a tag not on the commit to release, HEAD unless a pointer
+# moved, as another release's, or failing git verify-tag, as one pushed by
+# someone else. Fetch refuses a tag on origin that differs from the one here.
 # shellcheck disable=SC2016 # Expanded by the sh each runs.
 "$dir/each" sh -ec 's=$(git status --porcelain -unormal --ignore-submodules=all)
     [ -z "$s" ] || {
@@ -41,15 +41,18 @@ cd "$toplevel"
         exit 1
     } >&2
     g=$(git rev-parse --git-dir)
-    for f in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply; do
+    for f in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-merge rebase-apply \
+        sequencer BISECT_LOG; do
         [ ! -e "$g/$f" ] ||
             { echo "$0: $PWD: $f: an operation is in progress" >&2; exit 1; }
     done
     git fetch -q --tags origin
     t=$(git rev-parse -q --verify "refs/tags/$1^{commit}") || exit 0
-    [ "$t" = "$(git rev-parse HEAD)" ] &&
+    [ "$t" = "$(git rev-parse HEAD)" ] && git verify-tag "$1" &&
         git diff --quiet --ignore-submodules=dirty HEAD && exit
-    echo "$0: $PWD: tag $1 is not on the commit to release" >&2; exit 1' \
+    echo "$0: $PWD: tag $1 is not on the commit to release, or does not" \
+        "verify" >&2
+    exit 1' \
     "$prog" "$tag"
 
 # A release records each submodule's commit and nothing in it, and only the

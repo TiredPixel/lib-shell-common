@@ -134,6 +134,12 @@ mkdir "$w/app/.git/rebase-merge"
 run latest 1.2
 expect_refused rebase 'rebase-merge: an operation is in progress'
 
+# So does a cherry-pick of several commits once a conflict's fix is committed.
+fixture
+mkdir "$w/app/.git/sequencer"
+run latest 1.2
+expect_refused sequencer 'sequencer: an operation is in progress'
+
 fixture
 upcommit dep two
 git -C "$w/app/dep" fetch -q
@@ -161,6 +167,14 @@ git -C "$w/lib.up" tag 1.2 HEAD~
 git -C "$w/lib.up" push -q origin 1.2
 run latest 1.2
 expect_refused tag-taken "project/release: $w/app/lib: tag 1.2 is not on the"
+
+# A tag on the commit to release that does not verify, such as one pushed to
+# origin by someone else, is no release to finish.
+fixture
+git -C "$w/lib.up" tag 1.2
+git -C "$w/lib.up" push -q origin 1.2
+run latest 1.2
+expect_refused tag-unsigned "project/release: $w/app/lib: tag 1.2 is not on the"
 
 # A tag signed before a pointer moved is not on the commit to release.
 fixture
