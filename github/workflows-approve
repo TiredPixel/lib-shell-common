@@ -9,10 +9,14 @@
 #
 # Refuses before changing anything on a detached HEAD, with no origin, with
 # anything staged, with nothing pending (dot files included, as
-# github/workflows-pending counts them), or when a proposal is not a regular
-# file named [A-Za-z0-9_][A-Za-z0-9._-]*.yml or .yaml, which keeps control bytes
-# out of the prompt and paths, is the same as its live workflow, or would
-# replace one with local changes or untracked.
+# github/workflows-pending counts them), where .github, its workflows or
+# workflows.new is a symlink, or when a proposal is not a regular file named
+# [A-Za-z0-9_][A-Za-z0-9._-]*.yml or .yaml, which keeps control bytes out of the
+# prompt and paths, holds a control byte other than tab or newline, is the same
+# as its live workflow, or would replace one with local changes or untracked.
+#
+# The diff shown is between the blobs the commit holds, whatever git attributes
+# say.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob dotglob
 
@@ -47,34 +51,43 @@ git remote get-url origin >/dev/null
 git diff --cached --quiet ||
     die "refusing, since staged paths would be committed with the approval"
 
+for d in .github "$live" "$new"; do
+    [ ! -L "$d" ] || die "refusing, since $d is a symlink"
+done
+
 # With each name checked, no path below needs quoting or holds pathspec magic.
 approved=()
 for f in "$new"/*; do
     check_name "$f"
     [[ -f $f && ! -L $f ]] ||
         die "refusing, since $f is not a regular file"
+    # A carriage return ending a line, as in CRLF files, hides nothing.
+    ! LC_ALL=C grep -qE $'[\x01-\x08\x0b\x0c\x0e-\x1f\x7f]|\r.' -- "$f" ||
+        die "refusing, since $f holds a control byte"
     target=$live/${f##*/}
     # Ignored files too, since the move would overwrite them unreviewed.
     status=$(git status --porcelain --ignored -uall -- "$target")
     [ -z "$status" ] ||
         die "refusing, since $target has local changes or is untracked"
-    ! cmp -s -- "$target" "$f" ||
+    blob=$(git hash-object -w --no-filters -- "$f")
+    old=$(git rev-parse -q --verify "HEAD:$target") ||
+        old=$(git hash-object -w --stdin </dev/null)
+    [ "$old" != "$blob" ] ||
         die "refusing, since $f is the same as $target; remove it"
-    from=$target
-    [ -e "$from" ] || from=/dev/null
-    git --no-pager diff --no-index -- "$from" "$f" || [ $? -eq 1 ]
+    git --no-pager diff --text --no-textconv --no-ext-diff "$old" "$blob"
     printf 'Approve %s? [y/N] ' "$f" >&2
     read -r answer </dev/tty
-    [ "$answer" != y ] || approved+=("$f")
+    [ "$answer" != y ] || approved+=("$f $blob")
 done
 [ ${#approved[@]} -gt 0 ] || exit 0
 
 mkdir -p "$live"
-for f in "${approved[@]}"; do
+for a in "${approved[@]}"; do
+    f=${a% *}
     target=$live/${f##*/}
     mv -f -- "$f" "$target"
     git rm -q --cached --ignore-unmatch -- "$f"
-    git add -- "$target"
+    git update-index --add --cacheinfo "100644,${a#* },$target"
 done
 
 git commit -q -m "Approve workflows"
