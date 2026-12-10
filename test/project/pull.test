@@ -155,6 +155,39 @@ run
 expect_failure diverged
 expect diverged "lib's commit" "$(head_of "$w/app/lib")" "$before"
 
+# Sets submodule $2's URL in $w/$1.up's .gitmodules to an http:// one, and
+# pushes.
+uphttp() {
+    git -C "$w/$1.up" config -f .gitmodules "submodule.$2.url" \
+        "http://127.0.0.1:9/$2"
+    git -C "$w/$1.up" commit -q -am "$2 over http"
+    git -C "$w/$1.up" push -q
+}
+
+# An http:// URL in the parent's .gitmodules, or in a submodule's, is refused
+# before it reaches a submodule already checked out, which needs no fetch.
+fixture
+uphttp app lib
+run
+expect_failure http-url
+expect http-url "lib's remote" "$(git -C "$w/app/lib" remote get-url origin)" \
+    "$w/lib.git"
+fixture
+uphttp lib deep
+uprecord app lib
+run
+expect_failure http-url-nested
+expect http-url-nested "deep's remote" \
+    "$(git -C "$w/app/lib/deep" remote get-url origin)" "$w/deep.git"
+
+# An http:// remote is refused rather than fetched unencrypted.
+fixture
+git -C "$w/app" remote set-url origin http://127.0.0.1:9/app.git
+run
+expect_failure http-fetch
+grep -qF "transport 'http' not allowed" "$w/err" ||
+    test_fail http-fetch "http allowed: $(output)"
+
 # Any argument is a usage error.
 test_usage argument project/pull "$pull" x
 

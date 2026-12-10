@@ -127,6 +127,27 @@ rc=0
 env -C "$w/app" "$upgrade" lib >/dev/null 2>&1 || rc=$?
 [ "$rc" -eq 128 ] || test_fail option-branch "exit $rc, not 128"
 
+# An http:// URL in the submodule's .gitmodules is refused before it reaches its
+# own submodule already checked out, which needs no fetch.
+fixture
+upgrades http-url lib
+git -C "$w/lib.up" config -f .gitmodules submodule.deep.url \
+    http://127.0.0.1:9/deep
+git -C "$w/lib.up" commit -q -am "deep over http"
+git -C "$w/lib.up" push -q
+rc=0
+env -C "$w/app" "$upgrade" lib >/dev/null 2>&1 || rc=$?
+[ "$rc" -eq 1 ] || test_fail http-url "exit $rc, not 1"
+[ "$(git -C "$w/app/lib/deep" remote get-url origin)" = "$w/deep.git" ] ||
+    test_fail http-url "deep's remote changed"
+
+# An http:// remote is refused rather than fetched unencrypted.
+fixture
+git -C "$w/app/lib" remote set-url origin http://127.0.0.1:9/lib.git
+env -C "$w/app" "$upgrade" lib >/dev/null 2>"$test_tmp/err" || :
+grep -qF "transport 'http' not allowed" "$test_tmp/err" ||
+    test_fail http-fetch "http allowed: $(<"$test_tmp/err")"
+
 test_usage usage "$prog PATH..." "$upgrade"
 
 test_finish

@@ -13,6 +13,14 @@ if [ $# -ne 0 ]; then
     exit 2
 fi
 
+# Nothing is fetched unencrypted, by this git or by any it runs, nested
+# submodules' included, since git passes its -c settings on to them. Exported,
+# so each project's own fetch below takes it too.
+git() {
+    command git -c protocol.http.allow=never -c protocol.git.allow=never "$@"
+}
+export -f git
+
 dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 
 # Fetches leave submodules alone, whose URLs submodule-init has yet to sync. The

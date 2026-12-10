@@ -13,11 +13,21 @@ if [ $# -ne 0 ]; then
     exit 2
 fi
 
+# Nothing is fetched unencrypted, by this git or by any it runs, nested
+# submodules' included, since git passes its -c settings on to them.
+git() {
+    command git -c protocol.http.allow=never -c protocol.git.allow=never "$@"
+}
+
 # --ff-only whatever pull.rebase or pull.ff say, so a diverged branch stops it.
 # --checkout overrides a submodule's update of rebase, merge or none.
 git pull --ff-only --no-recurse-submodules
+dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+source "$dir/submodule-urls"
 git submodule sync
 git submodule update --init --checkout
 # A level at a time, so each syncs the URLs its .gitmodules has just brought.
-git submodule foreach --recursive \
-    'git submodule sync && git submodule update --init --checkout'
+export PROJECT_DIR=$dir prog
+# shellcheck disable=SC2016 # Expanded by the sh foreach runs.
+git submodule foreach --recursive '. "$PROJECT_DIR/submodule-urls" &&
+    git submodule sync && git submodule update --init --checkout'

@@ -527,7 +527,7 @@ web
 lib/shell-common/project/each git status --short
 ```
 
-`project/submodule-init` checks out each submodule not yet checked out, at the commit the repository records, and brings the URL of each initialised submodule in line with `.gitmodules`.
+`project/submodule-init` checks out each submodule not yet checked out, at the commit the repository records, and brings the URL of each initialised submodule in line with `.gitmodules`. It, `project/submodule-upgrade`, `project/pull` and `project/upgrade-pull` refuse to fetch over `http://` or `git://`, which are unencrypted, and to take a submodule URL using either from `.gitmodules`, even one needing no fetch.
 
 `project/pull` fast-forwards the repository, then checks out every submodule, recursively, at the commit its parent records, initialising any added upstream. A diverged branch, or uncommitted work in a submodule that the checkout would overwrite, stops it.
 

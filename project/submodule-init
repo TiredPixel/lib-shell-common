@@ -14,11 +14,19 @@ if [ $# -ne 0 ]; then
     exit 2
 fi
 
+# Nothing is fetched unencrypted, by this git or by any it runs, nested
+# submodules' included, since git passes its -c settings on to them.
+git() {
+    command git -c protocol.http.allow=never -c protocol.git.allow=never "$@"
+}
+
 shopt -s lastpipe
 
+dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 toplevel=$(git rev-parse --show-toplevel)
 cd "$toplevel"
 
+source "$dir/submodule-urls"
 git submodule sync
 
 missing=()

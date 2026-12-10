@@ -377,6 +377,17 @@ upcommit lib lib2
 run
 expect_failure sub-diverged
 
+# A listed project's own fetch, here rewritten to http://, is refused rather than
+# made unencrypted.
+fixture
+topic
+git -C "$w/app/lib" config url.http://127.0.0.1:9/lib.git.insteadOf \
+    "$w/lib.git"
+run
+expect_failure http-fetch
+grep -qF "transport 'http' not allowed" "$w/err" ||
+    test_fail http-fetch "http allowed: $(output)"
+
 # Any argument is a usage error.
 test_usage argument project/upgrade-pull "$pull" x
 

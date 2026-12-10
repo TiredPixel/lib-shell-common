@@ -84,6 +84,24 @@ expect update-none status "$rc" 0
 expect update-none "lib's commit" "$(head_of "$w/app/lib")" \
     "$(recorded "$w/app" lib)"
 
+# An http:// URL in .gitmodules is refused before it reaches a submodule
+# already checked out, which needs no fetch.
+fixture recursive
+git -C "$w/app" config -f .gitmodules submodule.lib.url http://127.0.0.1:9/lib
+run
+expect_failure http-url
+expect http-url "lib's remote" "$(git -C "$w/app/lib" remote get-url origin)" \
+    "$w/lib.git"
+
+# A URL resolved to http:// is refused rather than fetched unencrypted.
+fixture
+git -C "$w/app" remote set-url origin http://127.0.0.1:9/app.git
+git -C "$w/app" config -f .gitmodules submodule.lib.url ../lib.git
+run
+expect_failure http-fetch
+grep -qF "transport 'http' not allowed" "$w/err" ||
+    test_fail http-fetch "http allowed: $(output)"
+
 test_usage argument project/submodule-init "$init" x
 
 test_finish
