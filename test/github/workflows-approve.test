@@ -17,8 +17,7 @@ source "$root/test/helpers"
 approve=$root/github/workflows-approve
 work=$(readlink -f "$test_tmp")
 
-# shellcheck disable=SC2119 # No key beyond its defaults.
-test_git_sandbox
+test_git_sandbox uploadpack.allowFilter=true
 export GIT_CEILING_DIRECTORIES=$work
 # script(1) runs its command through $SHELL.
 SHELL=$(command -v bash)
@@ -50,6 +49,23 @@ shopt -s inherit_errexit failglob
 exec $(printf %q "$(command -v git)") "\$@"
 EOF
 chmod +x "$work/fake/git"
+
+# Runs the real git with each argument starting https://github.com/ served from
+# $work/hub/ instead, so the pin cases stay offline.
+mkdir -p "$work/hub/o"
+cat >"$work/hub/git" <<EOF
+#!/usr/bin/env bash
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+exec $(printf %q "$(command -v git)") "\${@/#https:\/\/github.com\//$work/hub/}"
+EOF
+chmod +x "$work/hub/git"
+git init -q "$work/hub/o/a"
+git -C "$work/hub/o/a" commit -q --allow-empty -m one
+in=$(git -C "$work/hub/o/a" rev-parse HEAD)
+git -C "$work/hub/o/a" tag -a -m v1 v1
+git -C "$work/hub/o/a" commit -q --allow-empty -m two
+out=$(git -C "$work/hub/o/a" rev-parse HEAD)
 
 n=0
 
@@ -429,5 +445,42 @@ expect refspec "origin's feature/x" \
 expect refspec "origin's t1" \
     "$(git -C "$w/origin.git" rev-parse -q --verify refs/tags/t1 || echo none)" \
     none
+
+# A pin under a # TRACK USES line in the history of its ref is approved.
+fixture
+propose build.yml $'# TRACK USES o/a@v1\n      - uses: o/a/sub@'"$in"
+PATH=$work/hub:$PATH run . 'y\n'
+expect pin-in status "$rc" 0
+expect_committed pin-in "Approve workflows"
+
+# One outside it, the repository named in any case, is refused before the
+# prompt.
+fixture
+propose build.yml $'# TRACK USES o/a@v1\n      - uses: O/A@'"$out"
+before=$(state)
+PATH=$work/hub:$PATH run . 'y\n'
+expect pin-out status "$rc" 1
+expect_in pin-out err "github/workflows-approve: refusing, since .github/workflows.new/build.yml pins o/a at $out, outside o/a@v1"
+expect_not_in pin-out err "Approve"
+expect_unchanged pin-out "$before"
+
+# So is a ref other than a branch or tag, which a fork's commit can be.
+fixture
+propose build.yml $'# TRACK USES o/a@'"$out"$'\n      - uses: o/a@'"$out"
+PATH=$work/hub:$PATH refused pin-ref "refusing, since .github/workflows.new/build.yml tracks o/a@$out, not a branch or tag"
+
+# And any other form naming the repository, which a pin could take.
+fixture
+propose build.yml $'# TRACK USES o/a@v1\n      - {uses: O/A@'"$out}"
+refused pin-form "refusing, since line 2 of .github/workflows.new/build.yml names o/a, but not as uses: o/a@SHA"
+
+# And whatever could hide a pin from those checks.
+fixture
+propose build.yml $'      - uses:\n          o/a@'"$out"
+refused pin-next-line "refusing, since .github/workflows.new/build.yml has a uses: whose value is not on its line"
+
+fixture
+propose build.yml '      - "u\x73es": o/a@v1'
+refused pin-escaped "refusing, since .github/workflows.new/build.yml has a backslash or line break in double quotes"
 
 test_finish

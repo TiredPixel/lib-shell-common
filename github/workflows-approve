@@ -15,6 +15,14 @@
 # prompt and paths, holds a control byte other than tab or newline, is the same
 # as its live workflow, or would replace one with local changes or untracked.
 #
+# Also refuses, since GitHub serves a fork's commits under its parent's name, a
+# proposal with a line # TRACK USES OWNER/REPO@REF where REF is not a branch or
+# tag of OWNER/REPO on GitHub, where another line names OWNER/REPO, in any case,
+# other than as uses: OWNER/REPO[/PATH]@SHA, or where SHA is outside the history
+# of REF, fetched over https. So that no pin hides from that, it refuses any
+# proposal with a backslash or line break in double quotes, or with a uses:
+# whose value is not on its line, such as a block scalar, alias or tag.
+#
 # The diff shown is between the blobs the commit holds, whatever git attributes
 # say.
 set -Eeuo pipefail
@@ -38,6 +46,55 @@ check_name() {
             "[A-Za-z0-9_][A-Za-z0-9._-]*.yml or .yaml"
 }
 
+# Refuses proposal $1 where a pin could hide from the checks below, or where a
+# pin of OWNER/REPO under a # TRACK USES OWNER/REPO@REF line is outside REF.
+check_pins() {
+    local LC_ALL=C line repo re ref name sha shas n
+    local -x GIT_TERMINAL_PROMPT=0
+    local -a hub
+    # A double-quoted scalar, as a key or a value, can spell any name in escapes
+    # or carry it onto the next line.
+    ! grep -qE '(^|[-?][[:space:]]|[:,{[]|[&!][^[:space:]]*[[:space:]])[[:space:]]*"[^"\\]*(\\|$)' -- "$1" ||
+        die "refusing, since $1 has a backslash or line break in double quotes"
+    ! grep -qiE '(^|[^[:alnum:]_-])uses["'\'']?[[:space:]]*:[[:space:]]*([>|&*!{[#]|$)' -- "$1" ||
+        die "refusing, since $1 has a uses: whose value is not on its line"
+    while read -r repo ref; do
+        re=${repo,,}
+        re=${re//./\\.}
+        shas=() n=0
+        while IFS= read -r line; do
+            n=$((n + 1))
+            line=${line,,}
+            [[ $line =~ (^|[^[:alnum:]_.-])$re([^[:alnum:]_.-]|$) ]] || continue
+            if [[ $line =~ ^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]+$re(/[^@[:space:]]*)?@([[:xdigit:]]{40})([[:space:]]+#.*)?[[:space:]]*$ ]]; then
+                shas+=("${BASH_REMATCH[3]}")
+            elif [ "$line" != "# track uses ${repo,,}@${ref,,}" ]; then
+                die "refusing, since line $n of $1 names $repo," \
+                    "but not as uses: $repo@SHA"
+            fi
+        done <"$1"
+        hub=(git -C "$(mktemp -d "$tmp/XXXXXX")")
+        hub+=(-c protocol.allow=never -c protocol.https.allow=always)
+        "${hub[@]}" init -q --bare
+        "${hub[@]}" remote add origin "https://github.com/$repo"
+        # A branch or tag alone, since the proposal names REF, and any pull
+        # request or a fork's commit can be fetched from GitHub by name. Exact
+        # names, since ls-remote also lists refs merely ending in one.
+        name=$("${hub[@]}" ls-remote --sort=refname origin "refs/heads/$ref" \
+            "refs/tags/$ref" | awk -v r="$ref" '
+            $2 == "refs/heads/" r || $2 == "refs/tags/" r { n = $2 }
+            END { print n }')
+        [ -n "$name" ] ||
+            die "refusing, since $1 tracks $repo@$ref, not a branch or tag"
+        "${hub[@]}" fetch -q --filter=tree:0 origin -- "$name"
+        for sha in "${shas[@]}"; do
+            GIT_NO_LAZY_FETCH=1 "${hub[@]}" merge-base --is-ancestor "$sha" \
+                FETCH_HEAD ||
+                die "refusing, since $1 pins $repo at $sha, outside $repo@$ref"
+        done
+    done < <(sed -n 's/^# TRACK USES \(.*\)@/\1 /p' "$1")
+}
+
 if [ $# -ne 0 ]; then
     echo "Usage: $prog" >&2
     exit 2
@@ -54,6 +111,9 @@ git diff --cached --quiet ||
 for d in .github "$live" "$new"; do
     [ ! -L "$d" ] || die "refusing, since $d is a symlink"
 done
+
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
 
 # With each name checked, no path below needs quoting or holds pathspec magic.
 approved=()
@@ -74,6 +134,7 @@ for f in "$new"/*; do
         old=$(git hash-object -w --stdin </dev/null)
     [ "$old" != "$blob" ] ||
         die "refusing, since $f is the same as $target; remove it"
+    check_pins "$f"
     git --no-pager diff --text --no-textconv --no-ext-diff "$old" "$blob"
     printf 'Approve %s? [y/N] ' "$f" >&2
     read -r answer </dev/tty
