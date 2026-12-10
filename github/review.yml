@@ -8,6 +8,9 @@ concurrency:
   group: review-${{ github.event.number || github.event.issue.number }}
 jobs:
   review:
+    # Holds the review app's key, readable only on the branches pull requests
+    # target.
+    environment: review
     # A comment on a plain issue has no checks to post, and the gate fails on a
     # number naming no pull request.
     if: github.event.pull_request || github.event.issue.pull_request

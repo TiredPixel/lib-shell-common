@@ -424,10 +424,10 @@ A repository adopting the gate needs a review app to post the checks, Codex revi
 
 Create a GitHub App, owned by the account or organisation owning the repository, with only the repository permissions Checks: Read & write, Pull requests: Read-only and Metadata: Read-only, and no webhook, its Active box cleared. Install it on the repository.
 
-Generate a private key for the app, and store it as the Actions secret `REVIEW_APP_PRIVATE_KEY`, and the client id its settings page shows as the Actions variable `REVIEW_APP_CLIENT_ID`. Each may be the repository's own, as here, or an organisation's that reaches the repository:
+Create an environment named `review` in the repository's settings, its deployment branches limited to the branches pull requests target, since a workflow any branch carries can read a repository secret on a push. Generate a private key for the app and store it as that environment's secret `REVIEW_APP_PRIVATE_KEY`, and the client id its settings page shows as the Actions variable `REVIEW_APP_CLIENT_ID`, the repository's own, as here, or an organisation's that reaches the repository:
 
 ```sh
-gh secret set REVIEW_APP_PRIVATE_KEY < PRIVATE_KEY.pem
+gh secret set REVIEW_APP_PRIVATE_KEY --env review < PRIVATE_KEY.pem
 gh variable set REVIEW_APP_CLIENT_ID --body CLIENT_ID
 ```
 
