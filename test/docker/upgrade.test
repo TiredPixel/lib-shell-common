@@ -28,7 +28,8 @@ test_stub pip3
 # shellcheck disable=SC2016 # Expanded by the fake.
 test_stub python3 'case $* in
 "-m pip --version") echo "pip 22.0.2 from /usr/lib/python3/dist-packages/pip" ;;
-"-m pip install "*" --upgrade pip>=22.2") touch upgraded ;;
+"-m pip install "*" --index-url=https://pypi.org/simple/ --upgrade pip>=22.2")
+    touch upgraded ;;
 "-m pip install "*" --report - mdformat")
     [ -e upgraded ]
     echo "{\"install\": [{\"metadata\": {\"name\": \"mdformat\",
@@ -47,15 +48,16 @@ test_stub curl 'wheel() { echo "{\"packagetype\": \"$1\",
 pypi() { echo "{\"info\": {\"name\": \"$1\", \"version\": \"$2\"},
     \"urls\": [$(wheel bdist_wheel b), $(wheel sdist s), $(wheel bdist_wheel a),
     $(wheel bdist_wheel a)]}"; }
+https="-fsS --proto =https --proto-redir =https"
 case $* in
-"-fsS -o /dev/null -w %{redirect_url} https://github.com/o/tool/releases/latest")
+"$https -o /dev/null -w %{redirect_url} https://github.com/o/tool/releases/latest")
     printf https://github.com/o/tool/releases/tag/v1.2 ;;
-"-fsS -o /dev/null -w %{redirect_url} https://github.com/o/none/releases/latest") ;;
-"-fsSL https://dl.test/v1.2/SUMS")
+"$https -o /dev/null -w %{redirect_url} https://github.com/o/none/releases/latest") ;;
+"$https -L https://dl.test/v1.2/SUMS")
     echo "AA  dist/x-tool.tgz" && echo "BB *dist/tool.tgz"
     echo "SHA256 (bsd.tgz) = CC" ;;
-"-fsSL https://dl.test/1.0/raw.gz") printf raw ;;
-"-fsSL --fail-early --config -")
+"$https -L https://dl.test/1.0/raw.gz") printf raw ;;
+"$https -L --fail-early --config -")
     [ "$(cat)" = "url = https://pypi.org/pypi/mdformat/1.0/json
 url = https://pypi.org/pypi/Markdown_It.Py/4.0/json" ]
     pypi mdformat 1.0 && pypi Markdown_It.Py 4.0 ;;
@@ -63,7 +65,8 @@ url = https://pypi.org/pypi/Markdown_It.Py/4.0/json" ]
 esac'
 
 # shellcheck disable=SC2016 # Expanded by the fake.
-test_stub git 'case $* in
+test_stub git '[ "${GIT_ALLOW_PROTOCOL-}" = https ] || exit 2
+case $* in
 "ls-remote --sort=refname https://github.com/o/a refs/heads/v1 refs/tags/v1 refs/tags/v1^{}")
     printf "%s\trefs/%s\n" 1 heads/v1 2 tags/v1 3 "tags/v1^{}" ;;
 "ls-remote --sort=refname https://github.com/o/b refs/heads/main refs/tags/main refs/tags/main^{}")
@@ -166,7 +169,19 @@ test_check no-line 1 "" \
 
 printf '%s\n' "FROM x" "  #Track FROM x:1" >Dockerfile
 test_check mistyped 1 "" "docker/upgrade: Dockerfile:2:  #Track FROM x:1
-docker/upgrade: Dockerfile: the TRACK line above is mistyped" "$upgrade"
+docker/upgrade: Dockerfile: the TRACK line above is mistyped or fetches other than https://" \
+    "$upgrade"
+
+# Refused before any fetch, so none can pass curl an option.
+printf '%s\n' "# TRACK ARG X sha256:-K./curl.cfg" "ARG X=1" >Dockerfile
+test_check option-url 1 "" "docker/upgrade: Dockerfile:1:# TRACK ARG X sha256:-K./curl.cfg
+docker/upgrade: Dockerfile: the TRACK line above is mistyped or fetches other than https://" \
+    "$upgrade"
+printf '%s\n' "# TRACK ARG X sha256:https://dl.test/x http://dl.test/SUMS" \
+    "ARG X=1" >Dockerfile
+test_check http-url 1 "" "docker/upgrade: Dockerfile:1:# TRACK ARG X sha256:https://dl.test/x http://dl.test/SUMS
+docker/upgrade: Dockerfile: the TRACK line above is mistyped or fetches other than https://" \
+    "$upgrade"
 
 printf '%s\n' "# TRACK ARG N github:o/none" "ARG N=1" >Dockerfile
 test_check found-nothing 1 "" \

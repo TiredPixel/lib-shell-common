@@ -4,8 +4,13 @@
 # out. Runs on macOS too, so uses no GNU-only form.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
-export GIT_TERMINAL_PROMPT=0 # So git ls-remote fails at once rather than ask.
+# So git ls-remote fails at once rather than ask, and fetches over https alone,
+# redirects included, as fetch does.
+export GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https
 
+fetch() {
+    curl -fsS --proto =https --proto-redir =https "$@"
+}
 die() {
     echo "docker/upgrade: $file: $*" >&2
     exit 1
@@ -26,8 +31,9 @@ if [ $cmd = pip3 ]; then
     # Older pips, as on RHEL 9, lack --dry-run and --report.
     case $(python3 -m pip --version) in
     "pip "[0-9].* | "pip 1"[0-9].* | "pip 2"[01].* | "pip 22."[01]*)
-        python3 -m pip install -q --disable-pip-version-check --upgrade \
-            "pip>=22.2" >&2
+        PIP_CONFIG_FILE=/dev/null python3 -m pip install -q --isolated \
+            --disable-pip-version-check --index-url=https://pypi.org/simple/ \
+            --upgrade "pip>=22.2" >&2
         ;;
     esac
     PIP_CONFIG_FILE=/dev/null python3 -m pip install -q --isolated --dry-run \
@@ -60,10 +66,11 @@ for file; do
     fi
     grep -inE '^[[:space:]]*#[[:space:]]*track[-_[:space:]]*(from|arg|uses|lock)s?([^[:alnum:]_]|$)' \
         "$file" | grep -vE \
-        -e '^[0-9]+:# TRACK ((FROM|USES) [^ ]+$|ARG [^ ]+ (github|sha256):)' \
+        -e '^[0-9]+:# TRACK ((FROM|USES) [^ ]+$|ARG [^ ]+ github:)' \
+        -e '^[0-9]+:# TRACK ARG [^ ]+ sha256:https://[^ ]+( https://[^ ]+)?$' \
         -e '^[0-9]+:# TRACK LOCK [[:alnum:]_][[:alnum:]_.-]* ' |
         f=$file awk '{ print "docker/upgrade: " ENVIRON["f"] ":" $0 }' >&2 &&
-        die "the TRACK line above is mistyped"
+        die "the TRACK line above is mistyped or fetches other than https://"
     mapfile -t lines <"$file"
     declare -A pinned=() seen=()
     # sha256 pins after the versions they name, and locks after their images.
@@ -94,18 +101,18 @@ for file; do
             named="^[[:space:]]*(${re//./\\.}([[:space:]:@]|$)|FROM[[:space:]].*\\\\$)"
             ;;
         "ARG github:"*)
-            url=$(curl -fsS -o /dev/null -w '%{redirect_url}' \
+            url=$(fetch -o /dev/null -w '%{redirect_url}' \
                 "https://github.com/${w[2]#github:}/releases/latest")
             [[ ! "$url" =~ /tag/v?([^/]+)$ ]] || value=${BASH_REMATCH[1]}
             ;;
         "ARG sha256:"*)
             if [ ${#w[@]} -gt 3 ]; then
-                value=$(curl -fsSL "${w[3]}" | awk -v f="${w[2]##*/}" '
+                value=$(fetch -L "${w[3]}" | awk -v f="${w[2]##*/}" '
                     { n = $2; sub(/^\*/, "", n); sub(/.*\//, "", n) }
                     n == f { print tolower($1); exit }
                     $2 == "(" f ")" { print tolower($4); exit }')
             else
-                value=$(curl -fsSL "${w[2]#sha256:}" | sha256sum)
+                value=$(fetch -L "${w[2]#sha256:}" | sha256sum)
                 value=${value%% *}
             fi
             ;;
@@ -142,7 +149,7 @@ for file; do
                 # All wheels' hashes, for any CPU, sorted as pip-compile sorts.
                 "${run[@]}" | jq -r '.install[].metadata
                     | "url = https://pypi.org/pypi/\(.name)/\(.version)/json"' |
-                    curl -fsSL --fail-early --config - | jq -rs 'map([(.info.name
+                    fetch -L --fail-early --config - | jq -rs 'map([(.info.name
                     | ascii_downcase | gsub("[-_.]+"; "-")), "==\(.info.version)"
                     + ([.urls[] | select(.packagetype == "bdist_wheel")
                     | " --hash=sha256:" + .digests.sha256] | unique | add)])

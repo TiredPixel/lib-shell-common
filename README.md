@@ -189,6 +189,8 @@ An upgrade never edits these files, so a repository brings them into line by han
 - `# TRACK USES OWNER/REPO@REF`: each `uses:` of that repository's action, or of an action or reusable workflow in it, `OWNER/REPO` in any case, takes the commit the tag `REF` names now or, where there is no such tag, the commit its branch `REF` holds, dropping any comment after it, which would go stale; any other line holding `uses:` that names `OWNER/REPO`, such as a quoted one, fails the run
 - `# TRACK LOCK NAME [from=IMAGE:TAG] KIND:PACKAGE...`: the lock `NAME` (*Locking Python and npm tools*)
 
+`URL` and `SUMS` start `https://`, and curl and git fetch over https alone, redirects included.
+
 A `${VAR}` in a `# TRACK` line takes the value of `ARG VAR` in the file, after its own pin has moved it, so a `sha256:` pin keeps step with its version:
 
 ```dockerfile
@@ -354,7 +356,7 @@ git ls-files -z '*.yaml' | lib/shell-common/lint/kubernetes
 kubeconform reads its schemas from `/opt/kube-schemas/` in the image, one JSON file per kind, API group and version, as `KIND-GROUP-VERSION.json`, `GROUP` the first part of the group's name and absent for the core group, such as `deployment-apps-v1.json` and `service-v1.json`. A repository's Dockerfile writes them into the image that lints, so the lint needs no network: the schemas of its Kubernetes release from the `vVERSION-standalone-strict/` directory of [yannh/kubernetes-json-schema](https://github.com/yannh/kubernetes-json-schema), pinned to a commit, and those of the custom resource definitions its manifests use from kubeconform's `openapi2jsonschema.py`, with `FILENAME_FORMAT='{kind}-{fullgroup}-{version}'`, a name `lint/kubernetes` looks up first, so two whose groups share a first part never share a file:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/yannh/kubernetes-json-schema/COMMIT/vVERSION-standalone-strict/deployment-apps-v1.json -o /opt/kube-schemas/deployment-apps-v1.json
+curl -fsSL --proto =https --proto-redir =https https://raw.githubusercontent.com/yannh/kubernetes-json-schema/COMMIT/vVERSION-standalone-strict/deployment-apps-v1.json -o /opt/kube-schemas/deployment-apps-v1.json
 ```
 
 ## Checking a release version
@@ -642,7 +644,7 @@ lib/shell-common/ansible/inventory-ssh-known-hosts ~/.ssh/known_hosts example.co
 
 ## Installing Helm charts
 
-`helm/upgrade REPO URL CHART RELEASE NAMESPACE VERSION [HELM_ARG...]` adds the chart repository `URL` as `REPO`, updates it, then installs or upgrades `RELEASE` in `NAMESPACE`, creating the namespace where it is missing, at chart `VERSION`, passing each `HELM_ARG`, such as `--values FILE`, to `helm upgrade` before `--version`. `VERSION` is an exact chart version or a Helm semver constraint, such as `'^1'` for the newest stable 1.x. It names the kubeconfig's current context on stderr first and lists the release with `helm list` last, so a run shows which cluster it touched and the chart version it installed; a `HELM_ARG` such as `--kube-context` that aims `helm upgrade` at another cluster is not reflected in either. It passes `--wait` and `--rollback-on-failure`:
+`helm/upgrade REPO URL CHART RELEASE NAMESPACE VERSION [HELM_ARG...]` adds the chart repository `URL`, which starts `https://`, as `REPO`, updates it, then installs or upgrades `RELEASE` in `NAMESPACE`, creating the namespace where it is missing, at chart `VERSION`, passing each `HELM_ARG`, such as `--values FILE`, to `helm upgrade` before `--version`. `VERSION` is an exact chart version or a Helm semver constraint, such as `'^1'` for the newest stable 1.x. It names the kubeconfig's current context on stderr first and lists the release with `helm list` last, so a run shows which cluster it touched and the chart version it installed; a `HELM_ARG` such as `--kube-context` that aims `helm upgrade` at another cluster is not reflected in either. It passes `--wait` and `--rollback-on-failure`:
 
 ```sh
 lib/shell-common/helm/upgrade example https://charts.example.com app app apps 1.2.3 --values values.yml

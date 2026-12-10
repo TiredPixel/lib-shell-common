@@ -19,6 +19,10 @@ args=(repo https://charts.example.com chart release ns)
 test_usage few "$usage" "$script" "${args[@]}"
 test_usage empty "$usage" "$script" "${args[@]:0:4}" '' '^1'
 
+test_check http 1 '' 'helm/upgrade: http://charts.example.com: not an https:// URL' \
+    "$script" repo http://charts.example.com chart release ns '^1'
+test_calls http helm
+
 test_check upgrade 0 '' 'helm/upgrade: context example' \
     "$script" "${args[@]}" '^1' --set a=b
 upgrade='upgrade release repo/chart --install --namespace ns --create-namespace'

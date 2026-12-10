@@ -16,6 +16,10 @@ for arg in "${@:1:6}"; do
 done
 repo=$1 url=$2 chart=$3 release=$4 namespace=$5 version=$6
 shift 6
+if [[ $url != https://* ]]; then
+    echo "$prog: $url: not an https:// URL" >&2
+    exit 1
+fi
 
 context=$(kubectl config current-context)
 echo "$prog: context $context" >&2
