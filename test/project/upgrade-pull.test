@@ -59,25 +59,60 @@ topic() {
     printf 'lib\n' >"$w/app/.projects"
 }
 
-# On a feature branch, the parent follows that branch's upstream, and each
-# submodule its own default branch rather than one named for the parent's.
+# On a feature branch, each submodule follows its own default branch rather than
+# one named for the parent's.
 fixture
 topic
 rm -- "$w/app/.projects"
-upcommit app topic2
 upcommit lib lib2
 upcommit deep deep2
 run
 expect feature status "$rc" 0
 expect feature "app's branch" "$(branch_of "$w/app")" topic
-expect feature "app's commit" "$(head_of "$w/app")" \
-    "$(git -C "$w/app.git" rev-parse topic)"
 expect feature "lib's branch" "$(branch_of "$w/app/lib")" release/x
 expect feature "lib's commit" "$(head_of "$w/app/lib")" \
     "$(git -C "$w/lib.git" rev-parse release/x)"
 expect feature "deep's branch" "$(branch_of "$w/app/lib/deep")" trunk
 expect feature "deep's commit" "$(head_of "$w/app/lib/deep")" \
     "$(git -C "$w/deep.git" rev-parse trunk)"
+
+# On a feature branch, commits its upstream holds that it lacks are refused
+# before anything moves.
+fixture
+topic
+upcommit app topic2
+upcommit lib lib2
+before=$(head_of "$w/app")
+before_lib=$(head_of "$w/app/lib")
+run
+expect upstream-ahead status "$rc" 1
+expect upstream-ahead "app's commit" "$(head_of "$w/app")" "$before"
+expect upstream-ahead "lib's commit" "$(head_of "$w/app/lib")" "$before_lib"
+grep -qxF "project/upgrade-pull: @{upstream} holds commits topic lacks; pull \
+them once reviewed" "$w/err" ||
+    test_fail upstream-ahead "stderr lacks the refusal: $(output)"
+
+# A push landing on the upstream just after that check is left unmerged.
+fixture
+topic
+rm -- "$w/app/.projects"
+before=$(head_of "$w/app")
+mkdir "$w/late"
+cat >"$w/late/git" <<EOF
+#!/usr/bin/env bash
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+real=$(printf %q "$(command -v git)")
+if [[ " \$* " == *" merge-base --is-ancestor @{upstream} HEAD "* ]]; then
+    "\$real" -C $(printf %q "$w/app.up") commit -q --allow-empty -m late
+    "\$real" -C $(printf %q "$w/app.up") push -q
+fi
+exec "\$real" "\$@"
+EOF
+chmod +x "$w/late/git"
+PATH=$w/late:$PATH run
+expect late-push status "$rc" 0
+expect late-push "app's commit" "$(head_of "$w/app")" "$before"
 
 # On a feature branch, a listed project takes a new branch of the parent's name,
 # from origin's default branch and with no upstream, while a submodule not

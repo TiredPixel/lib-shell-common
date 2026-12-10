@@ -2,7 +2,8 @@
 #
 # Fast-forwards the repository, then moves every submodule, recursively, to the
 # head of its origin's current default branch. From a branch other than the
-# default, each listed project takes a branch of the same name instead.
+# default, each listed project takes a branch of the same name instead, and the
+# repository refuses commits its upstream holds that it lacks.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -26,8 +27,8 @@ dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 # Fetches leave submodules alone, whose URLs submodule-init has yet to sync. The
 # branch's own remote is fetched too, so an upstream there is seen. The prune
 # drops an upstream its remote has deleted, as a merged pull request's, so that
-# branch takes origin's default instead. --ff-only, whatever pull.rebase or
-# pull.ff say, so a diverged branch stops the sweep.
+# branch takes origin's default instead. Merges take only what was fetched here
+# and checked below, and --ff-only, so a diverged branch stops the sweep.
 branch=$(git symbolic-ref --short HEAD)
 remote=$(git config "branch.$branch.remote") || remote=origin
 git fetch -q --prune --no-recurse-submodules origin
@@ -37,7 +38,15 @@ git remote set-head origin --auto >&2
 default=$(git symbolic-ref refs/remotes/origin/HEAD)
 default=${default#refs/remotes/origin/}
 if git rev-parse -q --verify '@{upstream}' >/dev/null; then
-    git pull --ff-only --no-recurse-submodules
+    # A feature branch's upstream takes pushes no review has passed, which the
+    # upgrade would run.
+    if [ "$branch" != "$default" ] &&
+        ! git merge-base --is-ancestor '@{upstream}' HEAD; then
+        echo "$prog: @{upstream} holds commits $branch lacks;" \
+            "pull them once reviewed" >&2
+        exit 1
+    fi
+    git merge --ff-only '@{upstream}'
 else
     git merge --ff-only refs/remotes/origin/HEAD
 fi
