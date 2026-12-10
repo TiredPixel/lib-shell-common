@@ -7,6 +7,8 @@ if [ $# -ne 0 ]; then
     exit 2
 fi
 export CHECKPOINT_DISABLE=1
+dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+source "$dir/module-sources"
 
 # This script saves no plan, so one here is an earlier run's, removed before
 # terraform/deploy-cli can apply it.
@@ -14,6 +16,6 @@ rm -f .terraform.plan
 terraform fmt -recursive -check -diff
 # No backend, so no state or credentials are needed. The lock read-only, so only
 # terraform/upgrade moves a provider.
-terraform init -backend=false -input=false -lockfile=readonly
+module_init -backend=false -input=false -lockfile=readonly
 terraform validate
 terraform test

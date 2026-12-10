@@ -7,9 +7,11 @@ if [ $# -ne 0 ]; then
     exit 2
 fi
 export CHECKPOINT_DISABLE=1
+dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+source "$dir/module-sources"
 
 # Removed first, so a failed run leaves no plan for terraform/deploy-cli.
 rm -f .terraform.plan
 # The lock read-only, so no provider version nobody committed reaches the plan.
-terraform init -lockfile=readonly
+module_init -lockfile=readonly
 terraform plan -out .terraform.plan

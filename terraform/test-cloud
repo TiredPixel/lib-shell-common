@@ -7,10 +7,12 @@ if [ $# -ne 0 ]; then
     exit 2
 fi
 export CHECKPOINT_DISABLE=1
+dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+source "$dir/module-sources"
 
 terraform fmt -recursive -check -diff
 # The lock read-only, so only terraform/upgrade moves a provider.
-terraform init -lockfile=readonly
+module_init -lockfile=readonly
 # Unsaved, with no deploy-cloud to apply it. HCP Terraform saves a plan under
 # plan -out only from Terraform CLI v1.6.0 (HashiCorp's "CLI-driven run
 # workflow", developer.hashicorp.com, read 2026-11-20).

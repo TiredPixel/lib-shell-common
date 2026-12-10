@@ -653,7 +653,7 @@ lib/shell-common/helm/upgrade example https://charts.example.com app app apps '^
 
 ## Planning and applying Terraform
 
-Each `terraform/` script exports `CHECKPOINT_DISABLE=1` before running Terraform (*Turning off update checks and self-upgrades*).
+Each `terraform/` script exports `CHECKPOINT_DISABLE=1` before running Terraform (*Turning off update checks and self-upgrades*). Each that initialises has git refuse `http://` and `git://` module sources, then fails, naming it, where a module's source is still one of them, such as a plain `http://` source, fetched unencrypted by then. A registry module's download URL is not checked.
 
 `terraform/format` formats every Terraform file under the directory it is called from.
 

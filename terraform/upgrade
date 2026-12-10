@@ -7,8 +7,10 @@ if [ $# -eq 0 ]; then
     exit 2
 fi
 export CHECKPOINT_DISABLE=1
+dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+source "$dir/module-sources"
 
 # No backend, so no credentials are needed; each PLATFORM locked, so the lock
 # serves every platform named rather than only the running one.
-terraform init -upgrade -backend=false -input=false
+module_init -upgrade -backend=false -input=false
 terraform providers lock "${@/#/-platform=}"

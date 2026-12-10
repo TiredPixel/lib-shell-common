@@ -21,4 +21,12 @@ test_check fmt-fails 1 '' '' env FAKE_FAIL=fmt "$script"
 test_calls fmt-fails terraform "$fmt"
 test_usage argument terraform/test-cloud "$script" x
 
+# A module source still unencrypted after init is refused before the plan.
+mkdir -p "$test_tmp/data/modules"
+echo '{"Modules":[{"Key":"a","Source":"http://example.com/a.zip"}]}' \
+    >"$test_tmp/data/modules/modules.json"
+test_check module-http 1 '' 'terraform/test-cloud: refusing modules fetched unencrypted:
+"Source":"http://example.com/a.zip"' env TF_DATA_DIR="$test_tmp/data" "$script"
+test_calls module-http terraform "$fmt" 'init -lockfile=readonly'
+
 test_finish

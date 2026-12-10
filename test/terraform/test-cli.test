@@ -9,11 +9,14 @@ source "$root/testing/harness"
 script=$root/terraform/test-cli
 fmt='fmt -recursive -check -diff'
 
-# Exits 2 unless CHECKPOINT_DISABLE is 1, and fails where its first argument is
-# FAKE_FAIL.
+# Exits 2 unless CHECKPOINT_DISABLE is 1, fails where its first argument is
+# FAKE_FAIL, and on init lists the refs at FAKE_GIT_URL, if set.
 # shellcheck disable=SC2016 # The fake expands it.
 test_stub terraform '[ "${CHECKPOINT_DISABLE-}" = 1 ] || exit 2
-[ "$1" != "${FAKE_FAIL-}" ] || exit 1'
+[ "$1" != "${FAKE_FAIL-}" ] || exit 1
+if [ "$1" = init ] && [ -n "${FAKE_GIT_URL-}" ]; then
+    git ls-remote "$FAKE_GIT_URL"
+fi'
 cd -- "$test_tmp"
 
 test_check order 0 '' '' "$script"
@@ -31,5 +34,25 @@ test_calls fmt-fails terraform "$fmt"
 echo stale >.terraform.plan
 test_usage argument terraform/test-cli "$script" x
 [ -e .terraform.plan ] || test_fail argument 'the earlier plan was removed'
+
+# Init's git refuses http:// and git:// module sources before any fetch.
+init='init -backend=false -input=false -lockfile=readonly'
+test_check git-http 128 '' "fatal: transport 'http' not allowed" \
+    env FAKE_GIT_URL=http://127.0.0.1:9/a.git "$script"
+test_calls git-http terraform "$fmt" "$init"
+test_check git-git 128 '' "fatal: transport 'git' not allowed" \
+    env FAKE_GIT_URL=git://127.0.0.1:9/a.git "$script"
+test_calls git-git terraform "$fmt" "$init"
+
+# A module source still unencrypted after init, as a plain http:// one, is
+# refused, naming it; an https one is not.
+mkdir -p data/modules
+echo '{"Modules":[{"Key":"","Source":"","Dir":"."},
+{"Key":"a","Source":"http://example.com/a.zip","Dir":"a"},
+{"Key":"b","Source":"git::https://example.com/b.git","Dir":"b"}]}' \
+    >data/modules/modules.json
+test_check module-http 1 '' 'terraform/test-cli: refusing modules fetched unencrypted:
+"Source":"http://example.com/a.zip"' env TF_DATA_DIR=data "$script"
+test_calls module-http terraform "$fmt" "$init"
 
 test_finish

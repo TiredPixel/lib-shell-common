@@ -22,4 +22,13 @@ test_check init-fails 1 '' '' env FAKE_FAIL=init "$script" linux_amd64
 test_calls init-fails terraform "$init"
 test_usage no-platform "terraform/upgrade PLATFORM..." "$script"
 
+# A module source still unencrypted after init is refused before the lock.
+mkdir -p "$test_tmp/data/modules"
+echo '{"Modules":[{"Key":"a","Source":"http://example.com/a.zip"}]}' \
+    >"$test_tmp/data/modules/modules.json"
+test_check module-http 1 '' 'terraform/upgrade: refusing modules fetched unencrypted:
+"Source":"http://example.com/a.zip"' \
+    env TF_DATA_DIR="$test_tmp/data" "$script" linux_amd64
+test_calls module-http terraform "$init"
+
 test_finish

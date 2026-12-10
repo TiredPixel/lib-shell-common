@@ -1,0 +1,26 @@
+# shellcheck shell=bash
+#
+# Sourced by the terraform/ scripts that initialise, which run terraform init
+# through module_init.
+
+# Runs terraform init with the arguments given, its git refusing http:// and
+# git:// module sources before any fetch, then fails, naming each, where
+# Terraform's record of the sources holds one, such as a plain http:// source,
+# already fetched by then.
+module_init() {
+    local n=${GIT_CONFIG_COUNT:-0} sources
+    env "GIT_CONFIG_COUNT=$((n + 2))" \
+        "GIT_CONFIG_KEY_$n=protocol.http.allow" "GIT_CONFIG_VALUE_$n=never" \
+        "GIT_CONFIG_KEY_$((n + 1))=protocol.git.allow" \
+        "GIT_CONFIG_VALUE_$((n + 1))=never" terraform init "$@"
+    sources=${TF_DATA_DIR:-.terraform}/modules/modules.json
+    if [ -e "$sources" ]; then
+        sources=$(grep -Eio '"Source": *"([^"]*::)?(http|git)://[^"]*"' \
+            "$sources") || [ $? -eq 1 ]
+        if [ -n "$sources" ]; then
+            echo "terraform/${0##*/}: refusing modules fetched unencrypted:" >&2
+            echo "$sources" >&2
+            exit 1
+        fi
+    fi
+}

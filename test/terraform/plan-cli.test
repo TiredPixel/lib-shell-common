@@ -32,4 +32,12 @@ echo stale >.terraform.plan
 test_usage argument terraform/plan-cli "$script" -target=x
 [ -e .terraform.plan ] || test_fail argument 'the earlier plan was removed'
 
+# A module source still unencrypted after init is refused before the plan.
+mkdir -p data/modules
+echo '{"Modules":[{"Key":"a","Source":"http://example.com/a.zip"}]}' \
+    >data/modules/modules.json
+test_check module-http 1 '' 'terraform/plan-cli: refusing modules fetched unencrypted:
+"Source":"http://example.com/a.zip"' env TF_DATA_DIR=data "$script"
+test_calls module-http terraform "$init"
+
 test_finish
