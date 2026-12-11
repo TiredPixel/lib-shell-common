@@ -29,8 +29,8 @@ yq_args=(-P 'sort_keys(..)')
 yq_unsorted_args=(-P .)
 # shellcheck disable=SC2034 # Read by the scripts that source this file.
 yamllint_args=(--strict)
-# GitHub documents concurrency's queue key, which .github/workflows/review.yml
-# sets, but the actionlint the Dockerfile pins rejects it
+# GitHub documents concurrency's queue key, which the review template
+# github/review.yml sets, but the actionlint the Dockerfile pins rejects it
 # (rhysd/actionlint#654). The ignore also leaves a queue key unchecked anywhere
 # else.
 # shellcheck disable=SC2034 # Read by the scripts that source this file.
