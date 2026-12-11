@@ -281,6 +281,7 @@ An upgrade never edits these files, so a repository brings them into line by han
 - `.dockerignore` lets `lib/shell-common` and `.github` into the image, since `make lint` and `make test` run in it, and keeps out every dot path at any depth, those below a directory it lets in included (*Building and pushing images*)
 - the Compose service `bin/format` runs in has no network, mounts `.github` where the repository has workflows, and mounts each make file inside a mounted directory again read-only (*Linting and formatting a repository*)
 - `.hadolint.yaml` ignores none of DL3013, DL3016 and DL3028 (*Locking Python and npm tools*)
+- a locked npm tool installs with no network from a stage that downloads it (*Installing a locked npm tool*)
 
 ## Pinning versions
 
@@ -390,19 +391,33 @@ RUN dnf install -y --setopt=install_weak_deps=False --setopt='*.countme=0' \
 
 ## Installing a locked npm tool
 
-An npm tool installs with `npm ci`. The mount is read-only, so the lock files are linked into a directory of their own:
+A locked npm tool takes two stages, each installing npm. The first downloads the locked packages into npm's cache with `npm ci`, each checked against the hash its lock gives. The mount is read-only, so the lock files are linked into a directory of their own:
 
 ```dockerfile
+FROM docker.io/library/debian@sha256:DIGEST AS npm
+
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         npm \
     && rm -rf /var/lib/apt/lists/*
 
 RUN --mount=type=bind,source=Dockerfile.lock,target=/lock \
+    mkdir /tmp/js \
+    && ln -s /lock/js/package.json /lock/js/package-lock.json /tmp/js/ \
+    && npm ci --prefix /tmp/js --cache /npm --ignore-scripts --no-audit \
+        --no-fund --no-update-notifier
+```
+
+The second installs from that cache with no network, so npm can take only what the first stage checked, and fails where the cache lacks a package:
+
+```dockerfile
+RUN --network=none \
+    --mount=type=bind,from=npm,source=/npm,target=/npm \
+    --mount=type=bind,source=Dockerfile.lock,target=/lock \
     mkdir /opt/js \
     && ln -s /lock/js/package.json /lock/js/package-lock.json /opt/js/ \
-    && npm ci --prefix /opt/js --engine-strict --ignore-scripts --no-audit \
-        --no-fund --no-update-notifier
+    && npm ci --prefix /opt/js --cache /npm --offline --engine-strict \
+        --ignore-scripts --no-audit --no-fund --no-update-notifier
 
 ENV PATH=/opt/js/node_modules/.bin:$PATH
 ```
