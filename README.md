@@ -255,7 +255,7 @@ These checks are new or stricter:
 - `project/release BRANCH` given no `TAG` refuses a `HEAD` already released, or part-way, with nothing moved since, naming the tag that finishes it (*Releasing*)
 - the `project/` scripts refuse a submodule URL or fetch over `http://` or `git://`, the `terraform/` scripts a module source over either, and `helm/upgrade` a chart repository URL not starting `https://`
 - `docker/upgrade` refuses a named file, or its `FILE.lock`, that is a symbolic link, a `FROM` continued over lines in a file with a `# TRACK FROM`, and a lock whose image lacks pip or npm and has neither apt-get nor dnf to install it, as an Alpine or UBI minimal image may
-- the review gate fails a head Codex submitted a findings review on until a new commit, whatever Codex posts after, fails until Codex's next review once Codex posts its failure comment or a comment the gate does not know, and fails a pull request for good once a Codex comment is deleted, or edited by anyone else, so the change moves to a new pull request, the old one closed; once one of two open pull requests on a head closes, the other's checks move only at its next event, such as a comment
+- the review gate fails a head Codex submitted a findings review on until a new commit, whatever Codex posts after, fails until Codex's next review once Codex posts its failure comment or a comment the gate does not know, and fails a pull request for good once a Codex comment other than a review comment is deleted, or a Codex comment, review or review comment is edited by anyone else, so the change moves to a new pull request, the old one closed; once one of two open pull requests on a head closes, the other's checks move only at its next event, such as a comment
 - `github/workflows-approve` refuses a proposal pinning an action, under a `# TRACK USES OWNER/REPO@REF` line, to a commit outside `REF`'s history, as a fork's commit GitHub serves under its parent's name
 
 A build takes its cache from the branch's own images and, in a pull request, its base branch's (*Building and pushing images*), not from the `latest`, `testing` and `stable` images whatever the branch, so the first CI builds after upgrading run colder.
@@ -507,7 +507,7 @@ TRUSTED/github/workflows-approve
 
 - until a new commit, once Codex submits a review with findings on the head, whatever it posts after
 - until Codex's next review, once Codex posts its failure comment or a comment the gate does not know
-- for good, once anyone deletes a Codex comment or someone else edits one, since Codex's comments are the review's record, or once the pull request's base changes, since a review read the diff against the base of its time; a new pull request is the remedy
+- for good, once anyone deletes a Codex comment other than a review comment, whose deletion GitHub does not show, or someone else edits a Codex comment, review or review comment, since what Codex posts is the review's record, or once the pull request's base changes, since a review read the diff against the base of its time; a new pull request is the remedy
 
 The details, and the windows the gate cannot close, are at the top of `github/review-gate`.
 

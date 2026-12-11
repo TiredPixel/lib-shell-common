@@ -18,9 +18,9 @@
 # - fails where any Codex comment was ever deleted, by anyone, since Codex's
 #   comments are the review's record; a deleted comment whose author GitHub does
 #   not name counts as Codex's;
-# - fails where any Codex comment has a version in its edit history by someone
-#   else, or deleted, since an edit can forge any of them and Codex's own later
-#   edit can carry the forgery on;
+# - fails where any Codex comment, review or review comment has a version in its
+#   edit history by someone else, or deleted, since an edit can forge any of
+#   them and Codex's own later edit can carry the forgery on;
 # - fails where the base has ever changed, since a review read the diff against
 #   the base of its time: a retargeted pull request needs a new one;
 # - waits while another open pull request has the same head, since check runs
@@ -52,17 +52,23 @@
 #   a form the gate does not know never passes.
 #
 # A submitted review cannot be deleted, and a deleted Codex comment fails the
-# checks for good, so a pass rests on Codex's whole record of the pull request.
+# checks for good, so a pass rests on Codex's whole record of the pull request
+# but its review comments: GitHub documents no event or field showing a deleted
+# one (GitHub's GraphQL and REST API docs, read 2026-12-11), so the gate cannot
+# see it, though the review that held it still fails the head it names.
+#
 # A run failing once it has read the head, as where its token cannot read the
 # pull request's deleted comments, posts both checks failed, or those required
 # once it has read the rules, so an earlier pass on that head does not stand.
 #
 # The gate cannot close three windows, each lasting until a later run posts. A
-# pull request opened on a head that already passes carries that pass until its
-# own run posts the wait. A change of base leaves the head's checks as they were
-# until the run for that change posts the failure. The workflow runs on comments
-# and pull request events, not on a review's submission, so a findings review
-# Codex submits with nothing after it is read only at the next such event.
+# pull request whose head becomes a commit that already passes, as one opened on
+# it or pushed back to it, carries that pass until its own run posts the wait or
+# failure. A change of base leaves the head's checks as they were until the run
+# for that change posts the failure. The workflow runs on comments and pull
+# request events, not on reviews or review comments, so a findings review Codex
+# submits, or an edit of a review or review comment, with nothing after it is
+# read only at the next such event.
 #
 # Each check posted is named on stderr. Needs gh and jq.
 set -Eeuo pipefail
@@ -177,11 +183,33 @@ query='query($owner: String!, $name: String!, $number: Int!,
 }'
 gh api graphql --paginate -f owner="${repo%/*}" -f name="${repo#*/}" \
     -F number="$number" -f query="$query" >"$work/deleted"
+gh api --paginate "repos/$repo/pulls/$number/reviews?per_page=100" \
+    >"$work/reviews"
+# Codex's reviews and the review comments in them.
 # shellcheck disable=SC2016 # GraphQL's own $variables, not the shell's
 query='query($id: ID!, $endCursor: String) {
     node(id: $id) {
-        ... on IssueComment {
-            databaseId
+        ... on PullRequestReview {
+            id lastEditedAt
+            comments(first: 100, after: $endCursor) {
+                nodes { id lastEditedAt }
+                pageInfo { hasNextPage endCursor }
+            }
+        }
+    }
+}'
+ids=$(jq -r --argjson codex "$codex" '.[] | select(.user.id == $codex)
+    | .node_id' "$work/reviews")
+for id in $ids; do
+    gh api graphql --paginate -f id="$id" -f query="$query"
+done >"$work/reviewed"
+# shellcheck disable=SC2016 # GraphQL's own $variables, not the shell's
+query='query($id: ID!, $endCursor: String) {
+    node(id: $id) {
+        ... on IssueComment { url }
+        ... on PullRequestReview { url }
+        ... on PullRequestReviewComment { url }
+        ... on Comment {
             userContentEdits(first: 100, after: $endCursor) {
                 nodes { deletedAt editor { ... on Bot { databaseId } } }
                 pageInfo { hasNextPage endCursor }
@@ -189,14 +217,16 @@ query='query($id: ID!, $endCursor: String) {
         }
     }
 }'
-ids=$(jq -r --argjson codex "$codex" '.data.repository.pullRequest.comments
-    .nodes[] | select(.author.databaseId == $codex and .lastEditedAt) | .id' \
-    "$work/pages")
+ids=$(
+    jq -r --argjson codex "$codex" '.data.repository.pullRequest.comments
+        .nodes[] | select(.author.databaseId == $codex and .lastEditedAt)
+        | .id' "$work/pages"
+    jq -rs '[.[].data.node | ., .comments.nodes[] | select(.lastEditedAt)
+        | .id] | unique[]' "$work/reviewed"
+)
 for id in $ids; do
     gh api graphql --paginate -f id="$id" -f query="$query"
 done >"$work/edits"
-gh api --paginate "repos/$repo/pulls/$number/reviews?per_page=100" \
-    >"$work/reviews"
 
 # shellcheck disable=SC2016 # jq's own $variables, not the shell's
 runs=$(jq -cn --arg head "$head" --argjson codex "$codex" \
@@ -260,7 +290,7 @@ runs=$(jq -cn --arg head "$head" --argjson codex "$codex" \
     | (if $erased then
         ["failure", "comment deleted", "A comment by Codex on this pull request was deleted, so Codex\u0027s record of its review is incomplete. Open a new pull request."]
       elif $edited != null then
-        ["failure", "edited by someone else", "Codex\u0027s comment \($edited.databaseId) has a version by someone else, or deleted. Open a new pull request."]
+        ["failure", "edited by someone else", "Codex\u0027s comment or review \($edited.url) has a version by someone else, or deleted. Open a new pull request."]
       elif $based > 0 then
         ["failure", "base changed", "The base of this pull request has changed, so a review of it may not cover its diff against the current base. Open a new pull request."]
       elif $shared != "" then
