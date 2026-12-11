@@ -41,25 +41,25 @@ mkdir -p "$r/.github/workflows.new/dir"
 test_check pending 1 '' "github/workflows-pending: .hidden
 github/workflows-pending: build.yml
 github/workflows-pending: dir
-github/workflows-pending: proposals pending in .github/workflows.new; approve them as lib-shell-common's README says under Approving workflows" \
+github/workflows-pending: workflow proposals in .github/workflows.new; move them into .github/workflows or remove them" \
     env -C "$r/sub" "$pending"
 
-# A file in place of the directory is pending too.
+# A file in place of the directory fails too.
 fixture
 mkdir "$r/.github"
 : >"$r/.github/workflows.new"
 test_check file 1 '' "github/workflows-pending: .github/workflows.new
-github/workflows-pending: proposals pending in .github/workflows.new; approve them as lib-shell-common's README says under Approving workflows" \
+github/workflows-pending: workflow proposals in .github/workflows.new; move them into .github/workflows or remove them" \
     env -C "$r" "$pending"
 
-# Any argument is a usage error, even with proposals pending.
+# Any argument is a usage error, even with workflow proposals.
 fixture
 mkdir -p "$r/.github/workflows.new"
 : >"$r/.github/workflows.new/build.yml"
 test_usage usage github/workflows-pending env -C "$r" "$pending" x
 
 # Outside a repository, git's failure stops the run, even where the directory
-# holds a pending proposal.
+# holds a workflow proposal.
 mkdir -p "$test_tmp/plain/.github/workflows.new"
 : >"$test_tmp/plain/.github/workflows.new/build.yml"
 test_check outside-repository 128 '' \

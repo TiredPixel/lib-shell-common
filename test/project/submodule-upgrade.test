@@ -141,12 +141,62 @@ env -C "$w/app" "$upgrade" lib >/dev/null 2>&1 || rc=$?
 [ "$(git -C "$w/app/lib/deep" remote get-url origin)" = "$w/deep.git" ] ||
     test_fail http-url "deep's remote changed"
 
-# An http:// remote is refused rather than fetched unencrypted.
+# A remote rewritten to http:// is refused rather than fetched unencrypted.
 fixture
-git -C "$w/app/lib" remote set-url origin http://127.0.0.1:9/lib.git
+git -C "$w/app/lib" config url.http://127.0.0.1:9/lib.git.insteadOf \
+    "$w/lib.git"
 env -C "$w/app" "$upgrade" lib >/dev/null 2>"$test_tmp/err" || :
 grep -qF "transport 'http' not allowed" "$test_tmp/err" ||
     test_fail http-fetch "http allowed: $(<"$test_tmp/err")"
+
+# A remote not at the URL the parent records from .gitmodules, which a sync can
+# leave so, is refused before anything is fetched from it.
+fixture
+git clone -q --bare "$w/lib.git" "$w/elsewhere.git"
+git -C "$w/lib.up" commit -q --allow-empty -m elsewhere
+git -C "$w/lib.up" push -q "$w/elsewhere.git" HEAD:main
+git -C "$w/app/lib" remote set-url origin "$w/elsewhere.git"
+test_check remote-moved 1 '' "$prog: lib: remote origin is not at the URL \
+.gitmodules names; set it there with git remote set-url origin URL or, where \
+the remote has another name, git remote rename NAME origin" \
+    env -C "$w/app" "$upgrade" lib
+if git -C "$w/app/lib" cat-file -e \
+    "$(git -C "$w/elsewhere.git" rev-parse main)^{commit}" 2>/dev/null; then
+    test_fail remote-moved "lib fetched from elsewhere"
+fi
+
+# A remote with a second URL, the one .gitmodules names, is refused, since git
+# fetches from its first.
+fixture
+git clone -q --bare "$w/lib.git" "$w/elsewhere.git"
+git -C "$w/app/lib" remote set-url origin "$w/elsewhere.git"
+git -C "$w/app/lib" remote set-url --add origin "$w/lib.git"
+test_check remote-added 1 '' "$prog: lib: remote origin is not at the URL \
+.gitmodules names; set it there with git remote set-url origin URL or, where \
+the remote has another name, git remote rename NAME origin" \
+    env -C "$w/app" "$upgrade" lib
+
+# A submodule with no remote of the name clone.defaultRemoteName gives, as in a
+# clone made before the key was set, is refused.
+fixture
+git -C "$w/app/lib" config clone.defaultRemoteName up
+test_check remote-unnamed 1 '' "$prog: lib: remote up is not at the URL \
+.gitmodules names; set it there with git remote set-url up URL or, where the \
+remote has another name, git remote rename NAME up" \
+    env -C "$w/app" "$upgrade" lib
+
+# A submodule cloned under clone.defaultRemoteName moves from the remote of that
+# name.
+test_git_sandbox clone.defaultRemoteName=up
+fixture
+upgrades remote-named lib
+if [ "$(git -C "$w/app/lib" rev-parse HEAD)" != \
+    "$(git -C "$w/lib.git" rev-parse main)" ] ||
+    [ "$(git -C "$w/app/lib" remote)" != up ]; then
+    test_fail remote-named "lib did not move from up alone"
+fi
+# shellcheck disable=SC2119 # No key beyond its defaults.
+test_git_sandbox
 
 test_usage usage "$prog PATH..." "$upgrade"
 

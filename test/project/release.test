@@ -78,12 +78,13 @@ expect_refused() {
     expect "$1" "app's HEAD" "$(git -C "$w/app" rev-parse HEAD)" "$init"
 }
 
-usage='project/release BRANCH [TAG]'
+usage='project/release [--check] BRANCH [TAG]'
 test_usage none "$usage" "$release"
 test_usage three "$usage" "$release" latest 1.2 1.3
 test_usage empty-branch "$usage" "$release" '' 1.2
 test_usage empty-tag "$usage" "$release" latest ''
 test_usage option "$usage" "$release" latest --help
+test_usage check-alone "$usage" "$release" --check
 
 fixture
 run latest 1.2
@@ -91,13 +92,76 @@ expect_release release
 grep -qxF 'project/release: dep' "$w/err" ||
     test_fail release "stderr lacks dep: $(output)"
 
-# With no TAG, project/tag-next's.
+# With no TAG, project/tag-next's, though HEAD has a tag, since a pointer has
+# moved.
 fixture
 git -C "$w/app" tag 1.1 "$init"
 run latest
 expect_release next
 grep -qxF 'project/release: releasing 1.2' "$w/err" ||
     test_fail next "stderr lacks the tag: $(output)"
+
+# With no TAG and nothing moved, a HEAD with a MAJOR.MINOR tag or a "Release X"
+# subject is released, or part-way, so the release is refused, naming X, rather
+# than tagging the same commits anew. lib's HEAD~ is the commit app records.
+fixture
+git -C "$w/app/lib" checkout -q --detach HEAD~
+git -C "$w/app" tag 1.1
+run latest
+expect_refused released-tag 'project/release latest 1.1'
+
+fixture
+git -C "$w/app/lib" checkout -q --detach HEAD~
+git -C "$w/app" tag 1.1
+run --check latest
+expect_refused released-check 'project/release --check latest 1.1'
+
+fixture
+git -C "$w/app/lib" checkout -q --detach HEAD~
+git -C "$w/app" commit -q --allow-empty -m 'Release 1.1.1'
+init=$(git -C "$w/app" rev-parse HEAD)
+run latest
+expect_refused released-subject 'project/release latest 1.1.1'
+
+# Where only one of two listed projects has moved since both were released as
+# 1.1, a release with no TAG releases 1.2, tagging the other's unchanged commit
+# too.
+fresh
+mkrepo a latest
+mkrepo b latest
+mkrepo app latest
+printf '%s\n' a b >"$w/app.up/.projects"
+git -C "$w/app.up" add .projects
+upadd app a
+upadd app b
+git clone -q --recurse-submodules "$w/app.git" "$w/app"
+upcommit a two
+git -C "$w/app/a" fetch -q
+git -C "$w/app/a" checkout -q --detach origin/latest
+run latest 1.1
+expect partial status "$rc" 0
+expect partial "app's subject" "$(git -C "$w/app" log -1 --format=%s)" \
+    "Release 1.1"
+b=$(git -C "$w/app/b" rev-parse HEAD)
+upcommit a three
+git -C "$w/app/a" fetch -q
+git -C "$w/app/a" checkout -q --detach origin/latest
+run latest
+expect partial status "$rc" 0
+grep -qxF 'project/release: releasing 1.2' "$w/err" ||
+    test_fail partial "stderr lacks the tag: $(output)"
+expect partial "app's subject" "$(git -C "$w/app" log -1 --format=%s)" \
+    "Release 1.2"
+for r in app app/a app/b; do
+    expect partial "$r's 1.2" \
+        "$(git -C "$w/$r" rev-parse -q --verify '1.2^{commit}')" \
+        "$(git -C "$w/$r" rev-parse HEAD)"
+    expect partial "$r's origin's 1.2" \
+        "$(git -C "$w/${r#*/}.git" rev-parse -q --verify refs/tags/1.2)" \
+        "$(git -C "$w/$r" rev-parse 1.2)"
+done
+expect partial "a's 1.2" "$(git -C "$w/app/a" log -1 --format=%s 1.2)" three
+expect partial "b's 1.2" "$(git -C "$w/app/b" rev-parse '1.2^{commit}')" "$b"
 
 # A pointer submodule.<name>.ignore hides is committed all the same.
 fixture
@@ -112,6 +176,35 @@ mkdir "$w/app/docs"
 git -C "$w/app" config diff.relative true
 sub=docs run latest 1.2
 expect_release subdirectory
+
+# A check stops after the push's dry run, having committed, signed and pushed
+# nothing.
+fixture
+run --check latest 1.2
+expect check status "$rc" 0
+expect check "app's HEAD" "$(git -C "$w/app" rev-parse HEAD)" "$init"
+for r in app app/lib app.git lib.git; do
+    expect check "$r's 1.2" "$(git -C "$w/$r" tag -l 1.2)" ''
+done
+expect check "app's origin's latest" "$(git -C "$w/app.git" rev-parse latest)" \
+    "$init"
+
+# A check with no TAG names project/tag-next's as checked, not released.
+fixture
+git -C "$w/app" tag 1.1 "$init"
+run --check latest
+expect check-next status "$rc" 0
+grep -qxF 'project/release: checking 1.2' "$w/err" ||
+    test_fail check-next "stderr lacks the tag: $(output)"
+if grep -qF releasing "$w/err"; then
+    test_fail check-next "stderr says releasing: $(output)"
+fi
+
+# The dry run is part of the check.
+fixture
+upcommit app ahead
+run --check latest 1.2
+expect_refused check-origin-ahead '[rejected]'
 
 fixture
 touch "$w/app/lib/stray"
@@ -182,14 +275,45 @@ git -C "$w/app" tag -s -m 1.2 1.2
 run latest 1.2
 expect_refused moved "project/release: $w/app: tag 1.2 is not on the"
 
-# A release whose push origin declines is finished by running it again.
+# push.followTags sends no tag but the release's: an annotated tag on each
+# project's HEAD that was never pushed stays local.
 fixture
-printf '#!/bin/sh\nexit 1\n' >"$w/app.git/hooks/pre-receive"
-chmod +x "$w/app.git/hooks/pre-receive"
+for r in app app/lib; do
+    git -C "$w/$r" tag -a -m local local
+    git -C "$w/$r" config push.followTags true
+done
+run latest 1.2
+expect_release follow-tags
+for r in app lib; do
+    expect follow-tags "$r's origin's local" \
+        "$(git -C "$w/$r.git" tag -l local)" ''
+done
+
+# A release whose push origin declines is finished by running it again. app's
+# origin refuses latest alone, so the atomic push leaves it without 1.2 too,
+# while lib, pushed before it, has both.
+fixture
+cat >"$w/app.git/hooks/update" <<'EOF'
+#!/bin/sh
+[ "$1" != refs/heads/latest ]
+EOF
+chmod +x "$w/app.git/hooks/update"
 run latest 1.2
 expect declined status "$rc" 1
-rm "$w/app.git/hooks/pre-receive"
+expect declined "app's origin's 1.2" "$(git -C "$w/app.git" tag -l 1.2)" ''
+expect declined "lib's origin's 1.2" "$(git -C "$w/lib.git" tag -l 1.2)" 1.2
+rm "$w/app.git/hooks/update"
 run latest 1.2
 expect_release resumed
+
+# Each project releases to the remote clone.defaultRemoteName names there, set
+# here in app and lib alone.
+fixture
+for r in app app/lib; do
+    git -C "$w/$r" remote rename origin up
+    git -C "$w/$r" config clone.defaultRemoteName up
+done
+run latest 1.2
+expect_release remote-named
 
 test_finish

@@ -7,7 +7,12 @@ root=$(readlink -f "$(dirname "$0")/../..")
 source "$root/testing/harness"
 
 # shellcheck disable=SC2016 # The fake expands it.
-test_stub git '[ "$*" = "remote get-url origin" ] || exit 2; echo "$FAKE_ORIGIN"'
+test_stub git 'case $* in
+"config --get --default origin clone.defaultRemoteName")
+    echo "${FAKE_REMOTE:-origin}" ;;
+"remote get-url ${FAKE_REMOTE:-origin}") echo "$FAKE_ORIGIN" ;;
+*) exit 2 ;;
+esac'
 
 # A script in a file rather than a -c string, as a caller is, so $0 names it.
 cat >"$test_tmp/sourcing" <<'EOF'
@@ -36,5 +41,12 @@ done
 for origin in https://user:secret@github.com/o/r.git https://github.com/o/r/; do
     test_check "refused-$origin" 1 '' "$refused" sourced "$origin"
 done
+
+# The URL is read from the remote clone.defaultRemoteName names, which a refusal
+# names.
+FAKE_REMOTE=up test_check remote-named 0 https://github.com/o/r '' \
+    sourced https://github.com/o/r
+FAKE_REMOTE=up test_check remote-named-refused 1 '' \
+    "sourcing: IMAGE_SOURCE: up is no GitHub repository" sourced http://x/o/r
 
 test_finish

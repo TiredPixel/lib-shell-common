@@ -1,9 +1,12 @@
 # shellcheck shell=bash
 #
-# Sourced from the root of the repository served. bin/settings is sourced last,
-# so an override there wins.
+# Sourced from the root of the repository served by a runner run as DIR/NAME,
+# such as bin/lint, through a link or found on PATH. DIR/settings is sourced
+# last, so an override there wins, and a repository can run another library's
+# runners with that library's settings.
 
 prog=${0##*/}
+settings=$(dirname "$0")/settings
 lib=$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")
 failed=()
 
@@ -19,15 +22,37 @@ dockerfmt_args=(--newline)
 # shellcheck disable=SC2034 # Read by the scripts that source this file.
 jq_args=(--sort-keys .)
 # shellcheck disable=SC2034 # Read by the scripts that source this file.
+jq_ordered_args=(.)
+# shellcheck disable=SC2034 # Read by the scripts that source this file.
 yq_args=(-P 'sort_keys(..)')
 # shellcheck disable=SC2034 # Read by the scripts that source this file.
+yq_unsorted_args=(-P .)
+# shellcheck disable=SC2034 # Read by the scripts that source this file.
 yamllint_args=(--strict)
+# GitHub documents concurrency's queue key, which the review template
+# github/review.yml sets, but the actionlint the Dockerfile pins rejects it
+# (rhysd/actionlint#654). The ignore also leaves a queue key unchecked anywhere
+# else.
+# shellcheck disable=SC2034 # Read by the scripts that source this file.
+actionlint_args=(-ignore '^unexpected key "queue" for "concurrency" section\.')
+if [ -e .github/actionlint.yaml ]; then
+    # Named, since actionlint finds its config only beside .git, which the
+    # image's copy of the tree leaves out.
+    actionlint_args+=(-config-file .github/actionlint.yaml)
+fi
 # Standalone, since the Debian and Ubuntu images carry Compose without the
 # docker CLI.
 # shellcheck disable=SC2034 # Read by the scripts that source this file.
 compose_cmd=(docker-compose)
 # shellcheck disable=SC2034 # Read by the scripts that source this file.
 ansible_env=()
+# Empty, so lint/kubernetes gives kubeconform its own defaults.
+# shellcheck disable=SC2034 # Read by the scripts that source this file.
+kubeconform_args=()
+# lib/ holds submodules, linted in their own repositories, and vault files are
+# encrypted.
+# shellcheck disable=SC2034 # Read by the scripts that source this file.
+ansible_lint_args=(--strict --exclude lib/ --exclude 'group_vars/*/*vault.yml')
 
 usage() {
     echo "Usage: $prog" >&2
@@ -115,5 +140,22 @@ workflow_files() {
     workflow_files_found
 }
 
+# Every test/**/*.test, dot paths included: the tests runner/test runs. A
+# subshell, so the glob options stay its own; failglob, which every runner sets,
+# fails a run that finds none.
+test_files() (
+    shopt -s globstar dotglob
+    printf '%s\0' test/**/*.test
+)
+
 # shellcheck source=/dev/null # An override would mark its default unreachable.
-source bin/settings
+source "$settings"
+
+# A repository defining either expects a link check or a hook the library does
+# not run, so the run fails until its settings drop it.
+for f in md_links_files format_before; do
+    if defines "$f"; then
+        echo "$prog: $settings defines $f, which nothing runs; remove it" >&2
+        exit 1
+    fi
+done

@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+#
+# runner/lint.test checks a runner's calls; this checks the options ansible/test
+# fixes and the usage it refuses.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+root=$(readlink -f "$(dirname "$0")/../..")
+# shellcheck source=testing/harness
+source "$root/testing/harness"
+
+test_stub ansible-lint
+
+test_check passes 0 '' '' "$root/ansible/test" --strict -- site.yml
+test_calls passes ansible-lint '--offline --project-dir . --strict -- site.yml'
+
+# --exclude takes every word after it, so paths need a -- before them.
+test_usage usage 'ansible/test [OPTION...] -- [PATH...]' \
+    "$root/ansible/test" --exclude lib/ site.yml
+test_usage bare 'ansible/test [OPTION...] -- [PATH...]' "$root/ansible/test"
+
+test_finish

@@ -13,8 +13,7 @@ test:
 # lets upgrade-post commit, and upgrade-discard remove untracked files, only
 # once an upgrade has begun.
 upgrade-pre:
-	test -z "$$(git status --porcelain)"
-	github/workflows-pending
+	test -z "$$(git status --porcelain --untracked-files=normal)"
 	mkdir -p tmp && touch tmp/upgrading
 	docker/upgrade Dockerfile .github/workflows/*.yml github/review.yml
 # One step at a time even under -j, since each needs the one before it done.
@@ -31,16 +30,15 @@ upgrade-post:
 # a credential.
 upgrade-check:
 	test -e tmp/upgrading
-	! git ls-files -o --exclude-standard -- Dockerfile.lock .github/workflows.new \
-		| grep -Ev -e '^Dockerfile\.lock/[^/]+/(package(-lock)?\.json|requirements\.txt)$$' \
-		-e '^\.github/workflows\.new/[^/.][^/]*\.ya?ml$$'
+	! git ls-files -o --exclude-standard -- Dockerfile.lock \
+		| grep -Ev '^Dockerfile\.lock/[^/]+/(package(-lock)?\.json|requirements\.txt)$$'
 upgrade-commit:
-	git add -A -- Dockerfile.lock $(wildcard .github/workflows.new)
+	git add -A -- Dockerfile.lock
 	git diff --quiet HEAD || git commit -a -m 'Upgrade pins'
 	rm tmp/upgrading
 upgrade-discard:
 	git reset --hard
-	test ! -e tmp/upgrading || git clean -fd -- Dockerfile.lock .github/workflows.new
+	test ! -e tmp/upgrading || git clean -fd -- Dockerfile.lock
 	rm -f tmp/upgrading
 .PHONY: build format lint test upgrade-pre upgrade upgrade-post \
 	upgrade-check upgrade-commit upgrade-discard

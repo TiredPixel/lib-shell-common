@@ -42,11 +42,11 @@ branch_of() {
     fi
 }
 
-# Runs project/upgrade-pull in app, keeping its status in rc, its stdout in
-# $w/out and its stderr in $w/err.
+# Runs project/upgrade-pull in app with the arguments given, keeping its status
+# in rc, its stdout in $w/out and its stderr in $w/err.
 run() {
     rc=0
-    (cd "$w/app" && "$pull") >"$w/out" 2>"$w/err" || rc=$?
+    (cd "$w/app" && "$pull" "$@") >"$w/out" 2>"$w/err" || rc=$?
 }
 
 # Puts app on branch topic, pushed with its upstream, and lists lib in its
@@ -423,7 +423,103 @@ expect_failure http-fetch
 grep -qF "transport 'http' not allowed" "$w/err" ||
     test_fail http-fetch "http allowed: $(output)"
 
-# Any argument is a usage error.
-test_usage argument project/upgrade-pull "$pull" x
+# A held submodule, and each inside it, stays where it is while the repository
+# moves.
+fixture
+upcommit app app2
+upcommit lib lib2
+upcommit deep deep2
+before_lib=$(head_of "$w/app/lib")
+before_deep=$(head_of "$w/app/lib/deep")
+run --hold lib
+expect hold status "$rc" 0
+expect hold "app's commit" "$(head_of "$w/app")" \
+    "$(git -C "$w/app.git" rev-parse main)"
+expect hold "lib's commit" "$(head_of "$w/app/lib")" "$before_lib"
+expect hold "deep's commit" "$(head_of "$w/app/lib/deep")" "$before_deep"
+
+# A nested submodule is held by its path from the top, its parent moving.
+fixture
+upcommit lib lib2
+upcommit deep deep2
+before_deep=$(head_of "$w/app/lib/deep")
+run --hold lib/deep
+expect hold-nested status "$rc" 0
+expect hold-nested "lib's commit" "$(head_of "$w/app/lib")" \
+    "$(git -C "$w/lib.git" rev-parse release/x)"
+expect hold-nested "deep's commit" "$(head_of "$w/app/lib/deep")" \
+    "$before_deep"
+
+# A PATH that is not a checked-out submodule's root, written exactly, or that
+# .projects lists, stops the run before anything moves.
+for p in lib/ . lib/missing listed; do
+    fixture
+    message="$p: not a checked-out submodule"
+    if [ "$p" = listed ]; then
+        topic
+        p=lib
+        message="lib: listed in .projects, whose release moves it"
+    fi
+    upcommit app app2
+    upcommit lib lib2
+    before=$(head_of "$w/app")
+    before_lib=$(head_of "$w/app/lib")
+    run --hold "$p"
+    expect_failure "hold-path-$p"
+    expect "hold-path-$p" "app's commit" "$(head_of "$w/app")" "$before"
+    expect "hold-path-$p" "lib's commit" "$(head_of "$w/app/lib")" \
+        "$before_lib"
+    grep -qxF "project/upgrade-pull: $message" "$w/err" ||
+        test_fail "hold-path-$p" "stderr lacks the refusal: $(output)"
+done
+
+# Under clone.defaultRemoteName, the clones and their submodules take that name
+# for their remote, and the sweep follows it.
+test_git_sandbox clone.defaultRemoteName=up
+fixture
+upcommit app app2
+upcommit lib lib2
+upcommit deep deep2
+run
+expect remote-named status "$rc" 0
+expect remote-named "app's commit" "$(head_of "$w/app")" \
+    "$(git -C "$w/app.git" rev-parse main)"
+expect remote-named "lib's commit" "$(head_of "$w/app/lib")" \
+    "$(git -C "$w/lib.git" rev-parse release/x)"
+expect remote-named "deep's commit" "$(head_of "$w/app/lib/deep")" \
+    "$(git -C "$w/deep.git" rev-parse trunk)"
+
+# A URL .gitmodules drops is never fetched from, whichever remote the sync
+# writes the new one to: the sweep moves lib from the new URL, or refuses it.
+fixture
+git clone -q --bare "$w/lib.git" "$w/lib2.git"
+git -C "$w/lib.up" commit -q --allow-empty -m new
+git -C "$w/lib.up" push -q "$w/lib2.git" HEAD:release/x
+upcommit lib old
+git -C "$w/app.up" config -f .gitmodules submodule.lib.url "$w/lib2.git"
+git -C "$w/app.up" commit -q -am "move lib"
+git -C "$w/app.up" push -q
+run
+if [ "$rc" -eq 0 ]; then
+    expect url-dropped "lib's commit" "$(head_of "$w/app/lib")" \
+        "$(git -C "$w/lib2.git" rev-parse release/x)"
+elif ! grep -qxF "project/submodule-init: $w/app/lib: remote up is not at \
+the URL .gitmodules names; set it there with git remote set-url up URL or, \
+where the remote has another name, git remote rename NAME up" \
+    "$w/err"; then
+    test_fail url-dropped "stderr lacks the refusal: $(output)"
+fi
+if git -C "$w/app/lib" cat-file -e \
+    "$(git -C "$w/lib.git" rev-parse release/x)^{commit}" 2>/dev/null; then
+    test_fail url-dropped "lib fetched from the URL dropped: $(output)"
+fi
+# shellcheck disable=SC2119 # No key beyond its defaults.
+test_git_sandbox
+
+# Anything but --hold PATH pairs is a usage error.
+usage="project/upgrade-pull [--hold PATH]..."
+test_usage argument "$usage" "$pull" x
+test_usage hold-alone "$usage" "$pull" --hold
+test_usage hold-empty "$usage" "$pull" --hold ''
 
 test_finish

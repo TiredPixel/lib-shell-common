@@ -4,30 +4,87 @@ shopt -s inherit_errexit failglob
 
 prog=docker/build-tags
 
-push=""
-if [ $# -eq 1 ] && [ "$1" = --push ]; then
-    push=1
-elif [ $# -ne 0 ]; then
-    echo "Usage: $prog [--push]" >&2
+usage() {
+    echo "Usage: $prog [--file FILE] [--context DIR] [--repo REPO]" \
+        "[--cache-stage STAGE]... [--build-arg NAME=VALUE]..." \
+        "[--image-source URL] --push | --no-push" >&2
     exit 2
+}
+
+# Refuses build argument $1, giving reason $2.
+refuse_build_arg() {
+    echo "$prog: refusing --build-arg $1, since $2" >&2
+    exit 2
+}
+
+file=
+context=.
+repo=
+cache_stages=()
+build_args=()
+image_source=
+# A value is neither empty nor -, which docker reads as stdin, getting round the
+# push checks.
+while [[ $# -gt 1 && $1 == --* && -n $2 && $2 != -* ]]; do
+    case $1 in
+    --file) file=$2 ;;
+    --context) context=$2 ;;
+    --repo) repo=$2 ;;
+    --cache-stage) cache_stages+=("$2") ;;
+    --build-arg)
+        case ${2%%=*} in
+        GIT_DESCRIBE)
+            refuse_build_arg GIT_DESCRIBE "the stamp comes from git"
+            ;;
+        IMAGE_SOURCE)
+            refuse_build_arg IMAGE_SOURCE "the source comes from --image-source"
+            ;;
+        # BUILDKIT_SYNTAX would take a frontend image by tag past
+        # lint/dockerfile-pins, and BUILDKIT_INLINE_CACHE would leave out the
+        # cache later builds read.
+        BUILDKIT_*)
+            refuse_build_arg "${2%%=*}" "BuildKit reads it"
+            ;;
+        esac
+        build_args+=(--build-arg "$2")
+        ;;
+    --image-source) image_source=$2 ;;
+    *) usage ;;
+    esac
+    shift 2
+done
+if ! [[ $# -eq 1 && ($1 == --push || $1 == --no-push) ]]; then
+    usage
+fi
+push=""
+if [ "$1" = --push ]; then
+    push=1
+fi
+if [ ${#cache_stages[@]} -eq 0 ]; then
+    cache_stages=(dev prd)
 fi
 
 dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 
 # A pushed image takes no change or untracked file its commit lacks, such as a
-# stray credential the build context would otherwise take.
+# stray credential the build context would otherwise take, a submodule's
+# included whatever its ignore setting.
 if [ -n "$push" ]; then
-    changes=$(git status --porcelain)
+    changes=$(git status --porcelain --untracked-files=normal \
+        --ignore-submodules=none)
     if [ -n "$changes" ]; then
         printf '%s\n' "$prog: refusing to push, since the tree has changes:" \
             "$changes" >&2
         exit 1
     fi
-    source "$dir/init"
+    source "$dir/tracked"
+    init_repo=$repo init_detached='' source "$dir/init"
 else
-    init_detached=commit source "$dir/init"
+    init_repo=$repo init_detached=commit source "$dir/init"
 fi
-source "$dir/image-source"
+if [ -z "$image_source" ]; then
+    source "$dir/image-source"
+fi
 source "$dir/describe"
 
 # On a tag push init takes the release as TAG, the one tag that can repeat.
@@ -56,12 +113,17 @@ if [ -n "$push" ] || [ -n "$describe" ]; then
     fi
 fi
 
-# Cache comes from the branch's own images and, in a pull request, its base's,
-# named as docker/build and this script name them.
-args=(--cache-from="$REPO:${TAG:0:124}."{dev,prd})
+# Cache comes from the branch's own image of each cache stage, named as
+# docker/build names them, and, in a pull request, from its base's such images
+# and the base's plain image.
+args=()
+for branch in "$TAG" ${BASE:+"$BASE"}; do
+    for s in "${cache_stages[@]}"; do
+        args+=(--cache-from="$REPO:${branch:0:127-${#s}}.$s")
+    done
+done
 if [ -n "$BASE" ]; then
-    args+=(--cache-from="$REPO:${BASE:0:124}."{dev,prd}
-        --cache-from="$REPO:$BASE")
+    args+=(--cache-from="$REPO:$BASE")
 fi
 for tag in "${tags[@]}"; do
     args+=(--cache-from="$REPO:$tag" -t "$REPO:$tag")
@@ -70,7 +132,8 @@ done
 docker build "${args[@]}" \
     --build-arg BUILDKIT_INLINE_CACHE=1 \
     --build-arg GIT_DESCRIBE="$describe" \
-    --build-arg IMAGE_SOURCE="$image_source" . >&2
+    --build-arg IMAGE_SOURCE="$image_source" "${build_args[@]}" \
+    ${file:+-f "$file"} "$context" >&2
 
 if [ -n "$push" ]; then
     for tag in "${tags[@]}"; do

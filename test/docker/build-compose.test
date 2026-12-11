@@ -19,6 +19,7 @@ describe*)
     fi
     echo "$FAKE_DESCRIBE"
     ;;
+"config --get --default origin clone.defaultRemoteName") echo origin ;;
 "remote get-url origin") echo git@github.com:o/r.git ;;
 *) exit 2 ;;
 esac'
@@ -46,5 +47,17 @@ check arguments 0 "compose -f a\\ b.yml build $args" "fake docker: built" \
 
 # A failure of git's stops the build before docker is called.
 FAKE_DESCRIBE=broken check describe-fails 128 "" "" "fatal: bad object HEAD"
+
+# --image-source first names IMAGE_SOURCE in place of the origin, unchecked.
+check image-source 0 \
+    "compose -f a.yml build ${args%=*}=https://example.com/o/r" \
+    "fake docker: built" "fake docker: building" \
+    --image-source https://example.com/o/r -f a.yml
+
+usage="docker/build-compose [--image-source URL] [COMPOSE_OPTION...]"
+test_usage image-source-no-value "$usage" "$root/docker/build-compose" \
+    --image-source
+test_usage image-source-dash "$usage" "$root/docker/build-compose" \
+    --image-source -f a.yml
 
 test_finish

@@ -4,48 +4,107 @@ shopt -s inherit_errexit failglob
 
 prog=docker/build
 
+usage() {
+    echo "Usage: $prog [--file FILE] [--context DIR] [--repo REPO]" \
+        "[--cache-stage STAGE]... [--build-arg NAME=VALUE]..." \
+        "[--image-source URL] STAGE [--push]" >&2
+    exit 2
+}
+
+# Refuses build argument $1, giving reason $2.
+refuse_build_arg() {
+    echo "$prog: refusing --build-arg $1, since $2" >&2
+    exit 2
+}
+
+file=
+context=.
+repo=
+cache_stages=()
+build_args=()
+image_source=
+# A value is neither empty nor -, which docker reads as stdin, getting round the
+# push checks.
+while [[ $# -gt 1 && $1 == --* && -n $2 && $2 != -* ]]; do
+    case $1 in
+    --file) file=$2 ;;
+    --context) context=$2 ;;
+    --repo) repo=$2 ;;
+    --cache-stage) cache_stages+=("$2") ;;
+    --build-arg)
+        case ${2%%=*} in
+        GIT_DESCRIBE)
+            refuse_build_arg GIT_DESCRIBE "the stamp comes from git"
+            ;;
+        IMAGE_SOURCE)
+            refuse_build_arg IMAGE_SOURCE "the source comes from --image-source"
+            ;;
+        # BUILDKIT_SYNTAX would take a frontend image by tag past
+        # lint/dockerfile-pins, and BUILDKIT_INLINE_CACHE would leave out the
+        # cache later builds read.
+        BUILDKIT_*)
+            refuse_build_arg "${2%%=*}" "BuildKit reads it"
+            ;;
+        esac
+        build_args+=(--build-arg "$2")
+        ;;
+    --image-source) image_source=$2 ;;
+    *) usage ;;
+    esac
+    shift 2
+done
 if [ $# -eq 0 ] || [ $# -gt 2 ] || [ -z "$1" ] || [ "${1:0:1}" = - ] ||
     { [ $# -eq 2 ] && [ "$2" != --push ]; }; then
-    echo "Usage: $prog STAGE [--push]" >&2
-    exit 2
+    usage
 fi
 stage=$1
 push=${2:-}
+if [ ${#cache_stages[@]} -eq 0 ]; then
+    cache_stages=(dev)
+fi
+if [[ " ${cache_stages[*]} " != *" $stage "* ]]; then
+    cache_stages+=("$stage")
+fi
 
 dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 
 # A pushed image takes no change or untracked file its commit lacks, such as a
-# stray credential the build context would otherwise take.
+# stray credential the build context would otherwise take, a submodule's
+# included whatever its ignore setting.
 if [ -n "$push" ]; then
-    changes=$(git status --porcelain)
+    changes=$(git status --porcelain --untracked-files=normal \
+        --ignore-submodules=none)
     if [ -n "$changes" ]; then
         printf '%s\n' "$prog: refusing to push, since the tree has changes:" \
             "$changes" >&2
         exit 1
     fi
-    source "$dir/init"
+    source "$dir/tracked"
+    init_repo=$repo init_detached='' source "$dir/init"
 else
-    init_detached=commit source "$dir/init"
+    init_repo=$repo init_detached=commit source "$dir/init"
 fi
 source "$dir/describe"
-source "$dir/image-source"
+if [ -z "$image_source" ]; then
+    source "$dir/image-source"
+fi
 
-# Cache comes from the branch's own images and, in a pull request, its base's.
-# Room for the .STAGE suffix within Docker's 128-character tag, so a .dev
-# image's branch is cut to 124.
+# Cache comes from the branch's own images of each cache stage and this one and,
+# in a pull request, its base's. Each branch is cut to leave room for the .STAGE
+# suffix within Docker's 128-character tag.
 cache=()
 for branch in "$TAG" ${BASE:+"$BASE"}; do
-    cache+=(--cache-from="$REPO:${branch:0:124}.dev")
-    if [ "$stage" != dev ]; then
-        cache+=(--cache-from="$REPO:${branch:0:127-${#stage}}.$stage")
-    fi
+    for s in "${cache_stages[@]}"; do
+        cache+=(--cache-from="$REPO:${branch:0:127-${#s}}.$s")
+    done
 done
 TAG=${TAG:0:127-${#stage}}
 
 docker build --target "$stage" "${cache[@]}" \
     --build-arg BUILDKIT_INLINE_CACHE=1 \
     --build-arg GIT_DESCRIBE="$describe" \
-    --build-arg IMAGE_SOURCE="$image_source" -t "$REPO:$TAG.$stage" .
+    --build-arg IMAGE_SOURCE="$image_source" "${build_args[@]}" \
+    -t "$REPO:$TAG.$stage" ${file:+-f "$file"} "$context"
 
 if [ -n "$push" ]; then
     docker push "$REPO:$TAG.$stage"

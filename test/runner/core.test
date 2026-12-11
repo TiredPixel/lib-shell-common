@@ -11,21 +11,23 @@ root=$(readlink -f "$(dirname "$0")/../..")
 source "$root/testing/harness"
 
 export CORE=$root/runner/core
-driver=$test_tmp/lint
-cat >"$driver" <<'EOF'
+cat >"$test_tmp/lint" <<'EOF'
 #!/usr/bin/env bash
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 source "$CORE"
 "$@" | tr '\0' '\n'
 EOF
-chmod +x -- "$driver"
+chmod +x -- "$test_tmp/lint"
+driver=bin/lint
 
-# Makes a tree at $test_tmp/$1 and prints its path; each case writes the tree's
+# Makes a tree at $test_tmp/$1 with the driver linked as bin/lint, as a
+# repository links its runners, and prints its path; each case writes the tree's
 # bin/settings.
 tree() {
     local t=$test_tmp/$1
     mkdir -p -- "$t/bin"
+    ln -s -- "$test_tmp/lint" "$t/bin/lint"
     echo "$t"
 }
 
@@ -98,5 +100,46 @@ mkdir -p -- "$t/.github/workflows.new/sub"
 test_check workflows-new 0 \
     $'.github/workflows.new/a.yml\n.github/workflows/b.yml\n.github/workflows/c.yaml' \
     '' env -C "$t" "$driver" workflow_files
+
+# test_files finds every test/**/*.test at any depth, dot paths and links
+# included, a dangling one too, so that it fails, and nothing else.
+t=$(tree tests)
+echo '# shellcheck shell=bash' >"$t/bin/settings"
+mkdir -p -- "$t/test/.a" "$t/test/b/d" "$t/a"
+touch -- "$t/test/.a/one.test" "$t/test/b/.c.test" "$t/test/b/d/e.test" \
+    "$t/test/b/f.tests" "$t/a/g.test"
+ln -s -- missing.test "$t/test/b/h.test"
+test_check test-files 0 \
+    $'test/.a/one.test\ntest/b/.c.test\ntest/b/d/e.test\ntest/b/h.test' '' \
+    env -C "$t" "$driver" test_files
+
+# Finding none fails with bash's message, which carries a line number.
+t=$(tree no-tests)
+echo '# shellcheck shell=bash' >"$t/bin/settings"
+rc=0
+env -C "$t" "$driver" test_files 2>"$test_tmp/err" >/dev/null || rc=$?
+if [ "$rc" != 1 ] ||
+    [[ $(<"$test_tmp/err") != *': no match: test/**/*.test' ]]; then
+    test_fail no-tests "exit $rc: $(<"$test_tmp/err")"
+fi
+
+# A setting the library does not run fails the run, naming it, before the
+# caller's own work runs.
+for f in md_links_files format_before; do
+    t=$(tree "$f")
+    printf '# shellcheck shell=bash\n%s() { :; }\n' "$f" >"$t/bin/settings"
+    test_check "$f" 1 '' \
+        "lint: bin/settings defines $f, which nothing runs; remove it" \
+        env -C "$t" "$driver" echo ran
+done
+
+# A runner run as DIR/lint, here found on PATH, reads DIR/settings, whatever the
+# repository's own bin/settings holds.
+t=$(tree beside)
+echo 'echo root' >"$t/bin/settings"
+mkdir -p -- "$t/lib/bin"
+ln -s -- "$test_tmp/lint" "$t/lib/bin/lint"
+echo 'echo lib' >"$t/lib/bin/settings"
+test_check beside 0 lib '' env -C "$t" PATH="$t/lib/bin:$PATH" lint true
 
 test_finish

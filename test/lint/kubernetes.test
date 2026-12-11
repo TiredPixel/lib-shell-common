@@ -57,6 +57,11 @@ lint/kubernetes: checked 2 file(s)" \
     bash -c "printf 'a.yaml\0b.yaml' | $(printf %q "$script")"
 test_calls no-trailing-nul kubeconform "$call" "$call"
 
-test_usage argument 'lint/kubernetes < PATHS' "$script" a.yaml
+# Any argument replaces the defaults.
+printf -v given '%q ' -strict=false -schema-location 'k/{{.ResourceKind}}.json'
+given+=-
+test_check args 0 'fake kubeconform: good' 'lint/kubernetes: checked 1 file(s)' \
+    bash -c "printf 'a.yaml\0' | $(printf %q "$script") -strict=false -schema-location 'k/{{.ResourceKind}}.json'"
+test_calls args kubeconform "$given"
 
 test_finish

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 #
-# Runs in a scratch tree whose bin/lint is a fake exiting with FAKE_LINT's
-# status, and whose one test prints "said"; testing/run runs for real.
+# Runs in a scratch tree whose bin/test is linked to the runner, as a repository
+# links it, beside a bin/settings of the case's own, whose bin/lint is a fake
+# exiting with FAKE_LINT's status, and whose one test prints "said"; testing/run
+# runs for real.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -9,7 +11,7 @@ root=$(readlink -f "$(dirname "$0")/../..")
 # shellcheck source=testing/harness
 source "$root/testing/harness"
 
-script=$root/runner/test
+script=bin/test
 
 # shellcheck disable=SC2016 # The fake expands it.
 test_stub lint 'exit "${FAKE_LINT:-0}"'
@@ -17,7 +19,9 @@ test_stub ran
 
 t=$test_tmp/tree
 mkdir -p "$t/bin" "$t/test/a"
+ln -s -- "$root/runner/test" "$t/bin/test"
 ln -s -- "$test_tmp/path/lint" "$t/bin/lint"
+echo '# shellcheck shell=bash' >"$t/bin/settings"
 cat >"$t/test/a/one.test" <<'EOF'
 #!/usr/bin/env bash
 set -Eeuo pipefail
@@ -38,15 +42,48 @@ test_check named 0 '' "$ran"$'\ntest: 1 of 1 passed' \
 test_calls named lint
 test_calls named ran ./test/a/one.test
 
-# Anything named but an existing test/PATH.test file is refused, and nothing
-# runs.
-for a in bin/lint test/a/missing.test; do
-    test_usage "refused $a" 'test [test/PATH.test...]' env -C "$t" "$script" "$a"
+# Anything named but a test test_files lists is refused, and nothing runs.
+for a in bin/lint test/a/missing.test ''; do
+    test_usage "refused $a" 'test [TEST...]' env -C "$t" "$script" "$a"
 done
 
 # A failed lint ends the run before the tests.
 test_check lint-fails 5 '' '' env -C "$t" FAKE_LINT=5 "$script"
 test_calls lint-fails lint ''
 test_calls lint-fails ran
+
+# A test_files of the repository's own picks the tests, and a named test must be
+# one it lists.
+mkdir -p -- "$t/spec"
+cp -- "$t/test/a/one.test" "$t/spec/two.sh"
+cat >"$t/bin/settings" <<'EOF'
+# shellcheck shell=bash
+test_files() { printf '%s\0' spec/two.sh; }
+EOF
+spec=$'test: running 1 shell test(s)\ntest: spec/two.sh\nsaid\ntest: 1 of 1 passed'
+test_check set 0 '' "$spec" env -C "$t" "$script"
+test_calls set lint ''
+test_calls set ran ./spec/two.sh
+test_check set-named 0 '' "$spec" env -C "$t" "$script" spec/two.sh
+test_calls set-named ran ./spec/two.sh
+test_usage set-refused 'test [TEST...]' env -C "$t" "$script" test/a/one.test
+
+# A set naming nothing fails before the lint.
+echo 'test_files() { :; }' >>"$t/bin/settings"
+test_check set-empty 1 '' 'test: bin/settings: test_files names nothing' \
+    env -C "$t" "$script"
+test_calls set-empty lint
+echo '# shellcheck shell=bash' >"$t/bin/settings"
+
+# A runner run as DIR/test runs DIR/lint, not the tree's bin/lint.
+test_stub lib-lint
+mkdir -p "$t/lib"
+ln -s -- "$root/runner/test" "$t/lib/test"
+ln -s -- "$test_tmp/path/lib-lint" "$t/lib/lint"
+echo '# shellcheck shell=bash' >"$t/lib/settings"
+test_check beside 0 '' "$ran"$'\ntest: 1 of 1 passed' env -C "$t" lib/test
+test_calls beside lib-lint ''
+test_calls beside lint
+test_calls beside ran ./test/a/one.test
 
 test_finish

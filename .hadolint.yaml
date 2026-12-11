@@ -1,10 +1,9 @@
 ---
-# Distribution packages and gems are left unpinned and taken current at each
-# uncached build.
+# Distribution packages are left unpinned and taken current at each uncached
+# build; a language's packages come from a lock, so an install names none.
 ignored:
   - DL3008
   - DL3018
-  - DL3028
   - DL3033
   - DL3037
   - DL3041

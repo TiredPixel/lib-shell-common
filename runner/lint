@@ -57,7 +57,7 @@ fi
 
 if defines yaml_unsorted_files; then
     take yaml_unsorted 'checking %d unsorted YAML file(s)'
-    check yaml-layout "$lib/lint/form-diff" yq -P . \
+    check yaml-layout "$lib/lint/form-diff" yq "${yq_unsorted_args[@]}" \
         < <(printf '%s\0' "${yaml_unsorted[@]}")
     check yamllint yamllint "${yamllint_args[@]}" -- "${yaml_unsorted[@]}"
 fi
@@ -67,16 +67,6 @@ if defines yaml_lint_files; then
     check yamllint yamllint "${yamllint_args[@]}" -- "${yaml_lint[@]}"
 fi
 
-# GitHub documents concurrency's queue key, which .github/workflows/review.yml
-# sets, but the actionlint the Dockerfile pins rejects it
-# (rhysd/actionlint#654). The ignore also leaves a queue key unchecked anywhere
-# else.
-actionlint_args=(-ignore '^unexpected key "queue" for "concurrency" section\.')
-if [ -e .github/actionlint.yaml ]; then
-    # Named, since actionlint finds its config only beside .git, which the
-    # image's copy of the tree leaves out.
-    actionlint_args+=(-config-file .github/actionlint.yaml)
-fi
 # A tool given no path fails or reads something else, so an empty list skips it.
 collect workflow --may-be-empty workflow_files
 echo "$prog: checking ${#workflow[@]} workflow(s)" >&2
@@ -89,7 +79,8 @@ fi
 
 if defines kube_files; then
     take kube 'checking %d Kubernetes manifest(s)'
-    check kubeconform "$lib/lint/kubernetes" < <(printf '%s\0' "${kube[@]}")
+    check kubeconform "$lib/lint/kubernetes" "${kubeconform_args[@]}" \
+        < <(printf '%s\0' "${kube[@]}")
 fi
 
 if defines json_files; then
@@ -100,7 +91,7 @@ fi
 
 if defines json_ordered_files; then
     take json_ordered 'checking %d ordered JSON file(s)'
-    check json-layout "$lib/lint/form-diff" jq . \
+    check json-layout "$lib/lint/form-diff" jq "${jq_ordered_args[@]}" \
         < <(printf '%s\0' "${json_ordered[@]}")
 fi
 
@@ -146,7 +137,7 @@ if defines ansible_files; then
     collect ansible --may-be-empty ansible_files
     echo "$prog: checking Ansible" >&2
     check ansible-lint env "${ansible_env[@]}" "$lib/ansible/test" \
-        "${ansible[@]}"
+        "${ansible_lint_args[@]}" -- "${ansible[@]}"
 fi
 
 if defines lint_extra; then

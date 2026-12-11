@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # runner/format.test checks the calls; this checks the status ansible/format
-# makes of ansible-lint's.
+# makes of ansible-lint's, and the usage it refuses.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -13,7 +13,11 @@ source "$root/testing/harness"
 test_stub ansible-lint 'exit "$FAKE_STATUS"'
 
 # 8 is FIXED_VIOLATIONS: files rewritten, nothing left to report.
-test_check fixed 0 '' '' env FAKE_STATUS=8 "$root/ansible/format"
-test_check fails 2 '' '' env FAKE_STATUS=2 "$root/ansible/format"
+test_check fixed 0 '' '' env FAKE_STATUS=8 "$root/ansible/format" --
+test_check fails 2 '' '' env FAKE_STATUS=2 "$root/ansible/format" --
+
+# --exclude takes every word after it, so paths need a -- before them.
+test_usage usage 'ansible/format [OPTION...] -- [PATH...]' \
+    env FAKE_STATUS=0 "$root/ansible/format" --strict site.yml
 
 test_finish

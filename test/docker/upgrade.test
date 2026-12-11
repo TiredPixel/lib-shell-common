@@ -60,7 +60,9 @@ case $* in
 "$https -o /dev/null -w %{redirect_url} --url https://github.com/o/none/releases/latest") ;;
 "$https -L --url https://dl.test/v1.2/SUMS")
     echo "AA  dist/x-tool.tgz" && echo "BB *dist/tool.tgz"
-    echo "SHA256 (bsd.tgz) = CC" ;;
+    echo "SHA256 (bsd.tgz) = CC"
+    # More than a pipe holds, so a reader that stops at its line fails curl.
+    seq -f "%g  pad" 100000 ;;
 "$https -L --url https://dl.test/1.0/raw.gz") printf raw ;;
 "$https -L --fail-early --config -")
     [ "$(cat)" = "url = https://pypi.org/pypi/mdformat/1.0/json
@@ -126,10 +128,9 @@ holds npm-lock Dockerfile.lock/js/package.json <<EOF
 EOF
 
 # A peeled tag before the tag, and a branch where there is no tag, never a ref
-# merely ending in its name; only the proposal changes.
+# merely ending in its name; a live workflow is re-pinned in place.
 test_check workflow 0 "" "" "$upgrade" --workflows .github/workflows/ci.yml
-holds workflow .github/workflows/ci.yml <"$fixtures/workflow.yml"
-holds workflow .github/workflows.new/ci.yml <<EOF
+holds workflow .github/workflows/ci.yml <<EOF
 $(sed -n '1,/^jobs:/p' "$fixtures/workflow.yml")
   x:
     uses: o/b/.github/workflows/w.yml@4
@@ -140,11 +141,7 @@ $(sed -n '1,/^jobs:/p' "$fixtures/workflow.yml")
       - uses: o/ab@v0
       - uses: ./local
 EOF
-
-echo edited >.github/workflows.new/ci.yml
-test_check pending 1 "" "docker/upgrade: .github/workflows.new/ci.yml: already pending; approve or remove it first" \
-    "$upgrade" .github/workflows/ci.yml
-holds pending .github/workflows.new/ci.yml <<<edited
+[ ! -e .github/workflows.new ] || test_fail workflow "a proposal was written"
 
 printf '%s\n' "# TRACK USES o/a@v1" "- uses: o/a@v0" "- uses: \"o/a@v0\"" >a.yml
 test_check uses-quoted 1 "" \
@@ -208,6 +205,17 @@ test_check sha256-alone 0 "" "" "$upgrade"
 holds sha256-alone Dockerfile <<<"# TRACK ARG RAW sha256:https://dl.test/1.0/raw.gz
 ARG RAW=${hash%% *}"
 
+# An ARG a TRACK line names, near the top of a file far more than a pipe and
+# awk's buffer hold, so a lookup that stops at its line fails.
+{
+    printf '%s\n' "# TRACK ARG RAW sha256:https://dl.test/\${V}/raw.gz" \
+        "ARG V=1.0" "ARG RAW=old"
+    seq -f '# %g' 200000
+} >Dockerfile
+test_check large 0 "" "" "$upgrade"
+grep -qxF "ARG RAW=${hash%% *}" Dockerfile ||
+    test_fail large "RAW is not re-pinned: $(head -n 3 Dockerfile)"
+
 # A name or version pip reports never adds a line to curl's config.
 printf '%s\n' "# TRACK FROM docker.io/library/debian:13" \
     "# TRACK LOCK md pypi:newline" "FROM docker.io/library/debian:13" >Dockerfile
@@ -221,9 +229,26 @@ printf '%s\n' "# TRACK ARG N github:o/none" "ARG N=1" >Dockerfile
 test_check found-nothing 1 "" \
     "docker/upgrade: Dockerfile: # TRACK ARG N github:o/none found nothing" "$upgrade"
 
+printf '%s\n' "# TRACK ARG X sha256:https://dl.test/v1.2/none.tgz https://dl.test/v1.2/SUMS" \
+    "ARG X=1" >Dockerfile
+test_check sums-missing 1 "" \
+    "docker/upgrade: Dockerfile: # TRACK ARG X sha256:https://dl.test/v1.2/none.tgz https://dl.test/v1.2/SUMS found nothing" \
+    "$upgrade"
+
 printf '%s\n' "# TRACK USES o/b@main" "- uses: o/b@4" >.github/workflows/b.yml
 test_check unmoved 0 "" "" "$upgrade" --workflows .github/workflows/b.yml
-[ ! -e .github/workflows.new/b.yml ] || test_fail unmoved "a proposal was written"
+holds unmoved .github/workflows/b.yml <<EOF
+# TRACK USES o/b@main
+- uses: o/b@4
+EOF
+
+# A Dockerfile that is a symbolic link would carry the write out of the file.
+mv Dockerfile real
+ln -s real Dockerfile
+test_check linked-file 1 "" \
+    "docker/upgrade: Dockerfile: it or its .lock is a symbolic link" "$upgrade"
+rm Dockerfile
+mv real Dockerfile
 
 rm -r Dockerfile.lock
 ln -s .. Dockerfile.lock

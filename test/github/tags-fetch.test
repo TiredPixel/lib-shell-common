@@ -7,19 +7,22 @@ root=$(readlink -f "$(dirname "$0")/../..")
 source "$root/testing/harness"
 
 script=$root/github/tags-fetch
+config='config --get --default origin clone.defaultRemoteName'
 fetch='fetch --tags --force --no-recurse-submodules'
 
-# describe prints FAKE_DESCRIBE, remote origin's URL, and fetch logs the
-# configuration it is given in the environment to $test_tmp/git.env.
+# config prints FAKE_REMOTE, else origin, describe FAKE_DESCRIBE, remote the
+# remote's URL, and fetch logs the configuration it is given in the environment
+# to $test_tmp/git.env.
 # shellcheck disable=SC2016 # The fake expands it.
 test_stub git 'case $1 in
+config) echo "${FAKE_REMOTE:-origin}" ;;
 describe) echo "$FAKE_DESCRIBE" ;;
 remote) echo https://github.com/o/r ;;
 fetch) env | grep -E "^GIT_CONFIG_(COUNT|KEY_|VALUE_)" | sort >>'"$(printf %q "$test_tmp/git.env")"' ;;
 esac'
 
-# Fails case $1 unless the fetch was given, after the configuration $2...,
-# origin's header for the token $1.
+# Fails case $1 unless the fetch was given, after the configuration $3..., the
+# remote's header for the token $2.
 given() {
     local auth n=$((($# - 2) / 2)) want
     auth=$(printf 'x-access-token:%s' "$2" | base64 -w 0)
@@ -38,19 +41,26 @@ test_usage argument github/tags-fetch "$script" x
 long=$(printf 't%.0s' {1..80})
 GH_TOKEN=$long GITHUB_REF_TYPE=branch GITHUB_REF_NAME=main \
     test_check branch 0 '' '' "$script"
-test_calls branch git 'remote get-url origin' "$fetch"
+test_calls branch git "$config" 'remote get-url origin' "$fetch origin"
 given branch "$long"
 
 # The caller's own configuration in the environment is kept.
 GH_TOKEN=token GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v1.2 FAKE_DESCRIBE=v1.2 \
     GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=a.b GIT_CONFIG_VALUE_0=c \
     test_check tag 0 '' '' "$script"
-test_calls tag git 'remote get-url origin' "$fetch" describe
+test_calls tag git "$config" 'remote get-url origin' "$fetch origin" describe
 given tag token GIT_CONFIG_KEY_0=a.b GIT_CONFIG_VALUE_0=c
+
+# The header and the fetch go to the remote clone.defaultRemoteName names.
+FAKE_REMOTE=up GH_TOKEN=token GITHUB_REF_TYPE=branch GITHUB_REF_NAME=main \
+    test_check remote-named 0 '' '' "$script"
+test_calls remote-named git "$config" 'remote get-url up' "$fetch up"
+given remote-named token
 
 GH_TOKEN=token GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v1.2 \
     FAKE_DESCRIBE=v1.1-2-gabcdef0 test_check tag-other 1 '' \
     "github/tags-fetch: describe says 'v1.1-2-gabcdef0' on tag 'v1.2'" "$script"
-test_calls tag-other git 'remote get-url origin' "$fetch" describe
+test_calls tag-other git "$config" 'remote get-url origin' "$fetch origin" \
+    describe
 
 test_finish

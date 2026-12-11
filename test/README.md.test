@@ -39,16 +39,22 @@ ok() {
 # upgrade-pre passes over a submodule a sweep has moved.
 fresh
 mkrepo lib
-for fake in github/workflows-pending project/submodule-upgrade docker/upgrade; do
+for fake in project/submodule-upgrade docker/upgrade; do
     mkdir -p "$w/lib.up/${fake%/*}"
     printf '#!/bin/sh\n' >"$w/lib.up/$fake"
     chmod +x "$w/lib.up/$fake"
 done
+# Writes a file new to the tree, as a first lock would be.
+mkdir "$w/lib.up/terraform"
+printf '#!/bin/sh\necho lock >.terraform.lock.hcl\n' >"$w/lib.up/terraform/upgrade"
+chmod +x "$w/lib.up/terraform/upgrade"
 git -C "$w/lib.up" add -A
 git -C "$w/lib.up" commit -q -m fakes
 git -C "$w/lib.up" push -q
 git init -q "$w/app"
 git -C "$w/app" submodule add -q "$w/lib.git" lib/shell-common
+mkdir -p "$w/app/Dockerfile.lock/x"
+echo x >"$w/app/Dockerfile.lock/x/requirements.txt"
 makefile upgrade-providers: "$w/app"
 upcommit lib on
 git -C "$w/app/lib/shell-common" pull -q
@@ -62,6 +68,24 @@ ok discard "$w/app" upgrade-discard
     test_fail discard "status is $(git -C "$w/app" status --porcelain)"
 [ "$(git -C "$w/app/lib/shell-common" rev-parse HEAD)" = "$recorded" ] ||
     test_fail discard "lib is not at $recorded"
+
+# upgrade-pre refuses changes in the library's own checkout, which the tree's
+# check passes over, before marking an upgrade begun.
+echo x >"$w/app/lib/shell-common/stray"
+if make -s -C "$w/app" upgrade-pre >"$test_tmp/out" 2>&1; then
+    test_fail edited-lib "upgrade-pre passed"
+fi
+[ ! -e "$w/app/tmp/upgrading" ] || test_fail edited-lib "the mark is left"
+rm "$w/app/lib/shell-common/stray"
+
+# A file a step of the repository's own writes is committed with the pins.
+for target in upgrade-pre upgrade-providers upgrade-post; do
+    ok step "$w/app" "$target"
+done
+[ "$(git -C "$w/app" log -1 --format=%s)" = 'Upgrade pins' ] ||
+    test_fail step "no commit"
+[ -z "$(git -C "$w/app" status --porcelain)" ] ||
+    test_fail step "status is $(git -C "$w/app" status --porcelain)"
 
 # A sweep's upgrade-post leaves the listed projects' pointers for a release to
 # commit.

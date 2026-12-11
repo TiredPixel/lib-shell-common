@@ -2,17 +2,40 @@
 description: Posts a pull request's review checks with github/review-gate.
 # The caller mints the review app's token in its own workflow, where the key
 # stays. A copy of github/review.yml calls this action pinned by full SHA, so
-# only a workflow approval moves the code holding the token; this repository's
+# only a change to that copy moves the code holding the token; this repository's
 # own workflow runs it from its default branch, where a change to it shows in
 # the diff. It takes only the short-lived token, never the key, and reads no
 # secrets or vars itself.
 inputs:
+  # Declared only so that a workflow still passing either stops at once, since
+  # an undeclared input only warns.
+  app:
+    description: Removed; the action fails when it is given.
+    required: false
+  checks:
+    description: Removed; the action fails when it is given.
+    required: false
   token:
     description: An installation token of the review app.
     required: true
 name: Review gate
 runs:
   steps:
+    - env:
+        APP: ${{ inputs.app }}
+        CHECKS: ${{ inputs.checks }}
+      name: Refuse removed inputs
+      run: |
+        if [ -n "$APP$CHECKS" ]; then
+            echo "github/review: the app and checks inputs are removed:" \
+                "copy github/review.yml again, its key moving to the review" \
+                "environment, then delete the repository secret" \
+                "REVIEW_APP_PRIVATE_KEY and the REVIEW_GATE_CHECKS variable" \
+                "(lib-shell-common README, Replacing removed scripts and" \
+                "settings)" >&2
+            exit 1
+        fi
+      shell: bash -Eeuo pipefail -O inherit_errexit -O failglob {0}
     - env:
         GH_TOKEN: ${{ inputs.token }}
         NUMBER: ${{ github.event.number || github.event.issue.number }}

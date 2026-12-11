@@ -25,6 +25,7 @@ check release 14.655
 check parts-2 14.655 --parts 2
 check parts-3 14.655.4 --parts 3
 check placeholder refused 0.0
+check placeholder-3 refused 0.0.0 --parts 3
 check describe refused 14.654.4-gdd8f39ac
 check two-of-3 refused 14.655 --parts 3
 check largest 209999.9999
@@ -33,6 +34,7 @@ check leading-zeros 01.00009999
 check minor-carries refused 1.10000
 check major-too-large refused 210000.0
 check minor-carries-3 refused 1.1000.0 --parts 3
+check patch-carries-3 refused 1.0.1000 --parts 3
 check second-line refused $'14.655\nx'
 # [0-9] matches other scripts' digits in this locale, which the image holds.
 LC_ALL=en_US.UTF-8 check arabic-indic refused $'1.\xd9\xa2'

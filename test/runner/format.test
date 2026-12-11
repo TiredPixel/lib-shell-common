@@ -13,10 +13,12 @@ source "$root/testing/harness"
 # shellcheck source=test/helpers
 source "$root/test/helpers"
 
-script=$root/runner/format
+script=bin/format
 
 test_runner_fakes dockerfmt taplo mdformat dotenv-linter ruff semistandard \
     prettier extra
+# Passed to ansible-lint in every tree but one setting ansible_lint_args.
+ansible_defaults='--strict --exclude lib/ --exclude group_vars/\*/\*vault.yml'
 for tool in shfmt yq jq; do
     # shellcheck disable=SC2016 # The fake expands it.
     test_runner_fake "$tool" 'cat
@@ -82,7 +84,8 @@ test_calls full dotenv-linter 'fix --no-backup .env.example'
 test_calls full ruff 'check --fix-only a.py' 'format a.py'
 test_calls full semistandard '--fix a.js'
 test_calls full prettier '--write a.css' '--write a.html'
-test_calls full ansible "--fix -- play p\\ q" ANSIBLE_CONFIG=play/ansible.cfg
+test_calls full ansible "--fix=all $ansible_defaults -- play p\\ q" \
+    ANSIBLE_CONFIG=play/ansible.cfg
 test_calls full extra ''
 
 test_check rewrite 0 '' "$progress" env -C "$t" FAKE_REWRITE=1 "$script"
@@ -98,6 +101,29 @@ test_calls fails order "${passes[@]}"
 
 test_usage usage format env -C "$t" "$script" x
 
+# The settings' arguments reach each pass.
+t=$(test_runner_tree overrides)
+for f in u.yml o.json; do
+    echo "$f" >"$t/$f"
+done
+cat >"$t/bin/settings" <<'EOF'
+# shellcheck shell=bash
+yq_unsorted_args=(-P -I4 .)
+jq_ordered_args=(--indent 4 .)
+ansible_lint_args=(--exclude lib/)
+yaml_unsorted_files() { printf '%s\0' u.yml; }
+json_ordered_files() { printf '%s\0' o.json; }
+ansible_files() { :; }
+EOF
+test_check overrides 0 '' 'format: formatting 1 unsorted YAML file(s)
+format: formatting 1 workflow(s)
+format: formatting 1 ordered JSON file(s)
+format: formatting Ansible' env -C "$t" "$script"
+test_calls overrides order yq yq jq ansible-lint
+test_calls overrides yq '-P -I4 .' "-P sort_keys\\(..\\)"
+test_calls overrides jq '--indent 4 .'
+test_calls overrides ansible '--fix=all --exclude lib/ --' ANSIBLE_CONFIG=
+
 # With only an Ansible set, printing nothing, ansible-lint gets no path, and the
 # workflows are still formatted.
 t=$(test_runner_tree bare)
@@ -108,7 +134,7 @@ EOF
 test_check bare 0 '' $'format: formatting 1 workflow(s)\nformat: formatting Ansible' \
     env -C "$t" "$script"
 test_calls bare order yq ansible-lint
-test_calls bare ansible '--fix --' ANSIBLE_CONFIG=
+test_calls bare ansible "--fix=all $ansible_defaults --" ANSIBLE_CONFIG=
 
 t=$(test_runner_tree no-workflow)
 echo '# shellcheck shell=bash' >"$t/bin/settings"
