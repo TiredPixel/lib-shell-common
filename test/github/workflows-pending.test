@@ -32,26 +32,24 @@ fixture
 mkdir -p "$r/.github/workflows.new"
 test_check empty 0 '' '' env -C "$r" "$pending"
 
-# Every entry is listed, a dot file and a directory included, and the pointer to
-# workflows-approve sits beside the path workflows-pending was run as, here a
-# relative one from a subdirectory.
+# Every entry is listed, a dot file and a directory included, run from a
+# subdirectory.
 fixture
 mkdir -p "$r/.github/workflows.new/dir"
 : >"$r/.github/workflows.new/build.yml"
 : >"$r/.github/workflows.new/.hidden"
-rel=$(realpath --relative-to="$r/sub" "$root/github")
 test_check pending 1 '' "github/workflows-pending: .hidden
 github/workflows-pending: build.yml
 github/workflows-pending: dir
-github/workflows-pending: proposals pending in .github/workflows.new; approve them with $rel/workflows-approve" \
-    env -C "$r/sub" "$rel/workflows-pending"
+github/workflows-pending: proposals pending in .github/workflows.new; approve them as lib-shell-common's README says under Approving workflows" \
+    env -C "$r/sub" "$pending"
 
 # A file in place of the directory is pending too.
 fixture
 mkdir "$r/.github"
 : >"$r/.github/workflows.new"
 test_check file 1 '' "github/workflows-pending: .github/workflows.new
-github/workflows-pending: proposals pending in .github/workflows.new; approve them with $root/github/workflows-approve" \
+github/workflows-pending: proposals pending in .github/workflows.new; approve them as lib-shell-common's README says under Approving workflows" \
     env -C "$r" "$pending"
 
 # Any argument is a usage error, even with proposals pending.

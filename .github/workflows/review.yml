@@ -12,8 +12,8 @@ concurrency:
   queue: max
 jobs:
   review:
-    # Holds the review app's key, readable only on the branches pull requests
-    # target.
+    # Holds the review app's key, readable only on the default branch, which
+    # GitHub checks the environment against for both events.
     environment: review
     # A comment on a plain issue has no checks to post, and the gate fails on a
     # number naming no pull request.

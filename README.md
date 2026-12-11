@@ -424,7 +424,7 @@ A repository adopting the gate needs a review app to post the checks, Codex revi
 
 Create a GitHub App, owned by the account or organisation owning the repository, with only the repository permissions Checks: Read & write, Pull requests: Read-only and Metadata: Read-only, and no webhook, its Active box cleared. Install it on the repository.
 
-Create an environment named `review` in the repository's settings, its deployment branches limited to the branches pull requests target, since a workflow any branch carries can read a repository secret on a push. Generate a private key for the app and store it as that environment's secret `REVIEW_APP_PRIVATE_KEY`, and the client id its settings page shows as the Actions variable `REVIEW_APP_CLIENT_ID`, the repository's own, as here, or an organisation's that reaches the repository:
+Create an environment named `review` in the repository's settings, its deployment branches limited to the default branch, the one the gate's `pull_request_target` and `issue_comment` runs are checked against (GitHub's changelog *Actions pull_request_target and environment branch protections changes* and docs *Deployments and environments*, read 2026-12-11), since a workflow any branch carries can read a repository secret on a push. Generate a private key for the app and store it as that environment's secret `REVIEW_APP_PRIVATE_KEY`, and the client id its settings page shows as the Actions variable `REVIEW_APP_CLIENT_ID`, the repository's own, as here, or an organisation's that reaches the repository:
 
 ```sh
 gh secret set REVIEW_APP_PRIVATE_KEY --env review < PRIVATE_KEY.pem
@@ -698,7 +698,7 @@ Working on this repository needs:
 - Docker Engine or Docker Desktop with Compose v2
 - `git`
 - GNU make 3.82 or newer, whose recipes run under Bash 4.4 or newer
-- for `make upgrade` and `make workflows-approve`, which run on the host, the tools *Adding the library to a repository* lists for `docker/` and `github/`
+- for `make upgrade`, which runs on the host, the tools *Adding the library to a repository* lists for `docker/` and `github/`
 
 ```sh
 git clone https://github.com/TiredPixel/lib-shell-common.git

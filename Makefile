@@ -42,9 +42,5 @@ upgrade-discard:
 	git reset --hard
 	test ! -e tmp/upgrading || git clean -fd -- Dockerfile.lock .github/workflows.new
 	rm -f tmp/upgrading
-# On the host rather than in the image, since it asks on the terminal and
-# pushes.
-workflows-approve:
-	github/workflows-approve
 .PHONY: build format lint test upgrade-pre upgrade upgrade-post \
-	upgrade-check upgrade-commit upgrade-discard workflows-approve
+	upgrade-check upgrade-commit upgrade-discard
