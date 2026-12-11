@@ -65,7 +65,7 @@ reset() {
         >"$api/rules"
     jq -cn --arg head "$head" '[{number: 7, head: {sha: $head}}]' >"$api/open"
     jq -cn '{data: {repository: {pullRequest: {
-        timelineItems: {totalCount: 0}, comments: {nodes: []}}}}}' \
+        timelineItems: {nodes: []}, comments: {nodes: []}}}}}' \
         >"$api/comments"
     jq -cn '{data: {repository: {pullRequest: {timelineItems: {nodes: []}}}}}' \
         >"$api/deleted"
@@ -207,7 +207,8 @@ expect "a deleted comment by an author GitHub does not name fails" 0 \
     "security failure comment deleted"
 
 comment "$codex" "$clean" 2000-01-02T00:00:00Z
-amend comments '.data.repository.pullRequest.timelineItems.totalCount = 1'
+amend comments '.data.repository.pullRequest.timelineItems.nodes =
+    [{__typename: "BaseRefChangedEvent"}]'
 expect "a change of base fails" 0 \
     "code failure base changed" \
     "security failure base changed"
