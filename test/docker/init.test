@@ -46,6 +46,8 @@ a129=${a129// /a}
 a128=${a129:0:128}
 
 check branch 0 "r/x a-b 1" FAKE_BRANCH=a/b
+# The caller's init_repo names the repository in place of .dockerrepo.
+check repo 0 "r/y a-b 1" FAKE_BRANCH=a/b init_repo=r/y
 check circle 0 "r/x c-d 1" FAKE_BRANCH=HEAD CIRCLE_BRANCH=c/d CIRCLE_TAG=x \
     GITHUB_HEAD_REF=e GITHUB_REF_NAME=f
 check circle-tag 0 "r/x 1.2 1" FAKE_BRANCH=HEAD CIRCLE_TAG=1.2 \

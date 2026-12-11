@@ -1,8 +1,9 @@
 # shellcheck shell=bash
 #
 # Sourced by the docker/ scripts that build or push $REPO:$TAG images to export
-# DOCKER_BUILDKIT=1, REPO, from .dockerrepo, TAG, from the branch, and BASE,
-# from a GitHub pull request's base branch, empty elsewhere.
+# DOCKER_BUILDKIT=1, REPO, the caller's init_repo or else from .dockerrepo, TAG,
+# from the branch, and BASE, from a GitHub pull request's base branch, empty
+# elsewhere.
 
 # Prints $1 fitted to Docker's tag grammar, [A-Za-z0-9_][A-Za-z0-9_.-]{0,127}.
 # The letters are written out, since a bracket range can match others under some
@@ -18,7 +19,7 @@ init_tag() {
 }
 
 export DOCKER_BUILDKIT=1
-REPO=$(<.dockerrepo)
+REPO=${init_repo:-$(<.dockerrepo)}
 
 # A pull request or a tag push checks out a detached HEAD, so TAG then comes
 # from the CI's branch or tag variable.

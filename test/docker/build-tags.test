@@ -21,10 +21,16 @@ esac'
 # HEAD is on branch FAKE_BRANCH, "HEAD" where that is the detached state at
 # 1a2b3c4, with status FAKE_STATUS, and described as FAKE_DESCRIBE, its latest
 # annotated tag being FAKE_RELEASE; where that is empty, both fail as with no
-# annotated tag.
+# annotated tag. Every path but FAKE_UNTRACKED is tracked.
 # shellcheck disable=SC2016 # The fake expands it.
 test_stub git 'case $* in
 *status*) printf %s "${FAKE_STATUS:-}" ;;
+"ls-files --recurse-submodules -- "*)
+    shift 3
+    for p; do
+        [ "$p" = "${FAKE_UNTRACKED-}" ] || echo "$p"
+    done
+    ;;
 "rev-parse --abbrev-ref HEAD") echo "$FAKE_BRANCH" ;;
 "rev-parse --short HEAD" | "describe --always") echo 1a2b3c4 ;;
 "describe --abbrev=0" | describe)
@@ -41,49 +47,64 @@ test_stub git 'case $* in
 *) exit 2 ;;
 esac'
 
-mkdir -- "$test_tmp/project"
+mkdir -- "$test_tmp/project" "$test_tmp/project/sub"
 echo r/x >"$test_tmp/project/.dockerrepo"
+: >"$test_tmp/project/Dockerfile"
+: >"$test_tmp/project/sub/Dockerfile"
+: >"$test_tmp/project/sub/app.Dockerfile"
 cd "$test_tmp/project"
+project=$(realpath .)
 
-# Runs docker/build-tags with argument push, HEAD on branch $3, described as $4
-# with latest annotated tag $5, and the environment after $6, and checks its
-# status is $2, docker was called as $6 has it, a line to a call, and its stdout
-# and stderr are want_out and want_err.
+# Runs docker/build-tags with the options in opts and argument push, HEAD on
+# branch $3, described as $4 with latest annotated tag $5, and the environment
+# after $6, and checks its status is $2, docker was called as $6 has it, a line
+# to a call, and its stdout and stderr are want_out and want_err.
+opts=()
 check() {
     local calls=$6
     test_check "$1" "$2" "$want_out" "$want_err" env -u CIRCLE_BRANCH \
         -u CIRCLE_TAG -u GITHUB_HEAD_REF -u GITHUB_REF_NAME -u GITHUB_REF_TYPE -u GITHUB_BASE_REF \
         -u FAKE_BUILD \
         FAKE_BRANCH="$3" FAKE_DESCRIBE="$4" FAKE_RELEASE="$5" "${@:7}" \
-        "$dir/build-tags" "$push"
+        "$dir/build-tags" "${opts[@]}" "$push"
     test_calls "$1" docker ${calls:+"$calls"}
 }
 
 # Sets calls to the docker calls for a build stamped $1 and tagged with the tags
-# after it, in order, cached from base's images too where base is set, each
-# pushed in turn where push is --push, and want_out and want_err to what a run
-# that goes through prints.
+# after it, in order, cached from the images of each of stages and from base's
+# too where base is set, each pushed in turn where push is --push, and want_out
+# and want_err to what a run that goes through prints. The image repository is
+# repo, IMAGE_SOURCE source, the Dockerfile file, if any, and the context
+# context.
+repo=r/x
+source=https://github.com/o/r
+file=
+context=.
+stages=(dev prd)
 expect() {
-    local version=$1 tag
+    local version=$1 tag branch s
     shift
-    calls="build --cache-from=r/x:${1:0:124}.dev"
-    calls+=" --cache-from=r/x:${1:0:124}.prd"
+    calls=build
+    for branch in "$1" ${base:+"$base"}; do
+        for s in "${stages[@]}"; do
+            calls+=" --cache-from=$repo:${branch:0:127-${#s}}.$s"
+        done
+    done
     if [ -n "$base" ]; then
-        calls+=" --cache-from=r/x:$base.dev --cache-from=r/x:$base.prd"
-        calls+=" --cache-from=r/x:$base"
+        calls+=" --cache-from=$repo:$base"
     fi
     for tag in "$@"; do
-        calls+=" --cache-from=r/x:$tag -t r/x:$tag"
+        calls+=" --cache-from=$repo:$tag -t $repo:$tag"
     done
     calls+=" --build-arg BUILDKIT_INLINE_CACHE=1"
     calls+=" --build-arg GIT_DESCRIBE=$version"
-    calls+=" --build-arg IMAGE_SOURCE=https://github.com/o/r ."
-    want_out=r/x:$1
+    calls+=" --build-arg IMAGE_SOURCE=$source ${file:+-f $file }$context"
+    want_out=$repo:$1
     want_err="fake docker: building"$'\n'"fake docker: built"
     if [ "$push" = --push ]; then
         for tag in "$@"; do
-            calls+=$'\n'"push r/x:$tag"
-            want_err+=$'\n'"fake docker: pushed r/x:$tag"
+            calls+=$'\n'"push $repo:$tag"
+            want_err+=$'\n'"fake docker: pushed $repo:$tag"
         done
     fi
 }
@@ -129,6 +150,32 @@ long=${long// /a}
 expect 1.2-3-gabcdef0 "$long"
 check long 0 "$long" 1.2-3-gabcdef0 1.2 "$calls"
 
+# A pushed image's Dockerfile and context, links resolved, are paths git tracks,
+# checked before docker is called.
+want_out=""
+opts=(--file sub/app.Dockerfile)
+want_err="docker/build-tags: refusing to push, since git tracks nothing at $project/sub/app.Dockerfile"
+check untracked-file 1 a/b 1.2 1.2 "" FAKE_UNTRACKED="$project/sub/app.Dockerfile"
+opts=(--context sub)
+want_err="docker/build-tags: refusing to push, since git tracks nothing at $project/sub"
+check untracked-context 1 a/b 1.2 1.2 "" FAKE_UNTRACKED="$project/sub"
+
+# Options name the Dockerfile, context, image repository, cache stages and
+# IMAGE_SOURCE; without --file, docker finds the context's Dockerfile.
+repo=r/y source=https://example.com/o/r context=sub
+stages=(base)
+opts=(--context sub --repo r/y --cache-stage base
+    --image-source https://example.com/o/r)
+expect 1.2 a-b 1.2 1
+check options 0 a/b 1.2 1.2 "$calls"
+file=sub/app.Dockerfile
+opts+=(--file sub/app.Dockerfile)
+expect 1.2 a-b 1.2 1
+check options-file 0 a/b 1.2 1.2 "$calls"
+repo=r/x source=https://github.com/o/r file='' context=.
+stages=(dev prd)
+opts=()
+
 # A detached HEAD with no CI branch or tag variable stops the run before docker
 # is called.
 want_out=""
@@ -168,9 +215,13 @@ check nopush-changed 0 a/b 1.2.3 1.2.3 "$calls" FAKE_STATUS="?? u"
 expect 1.2-3-gabcdef0 1a2b3c4
 check nopush-detached 0 HEAD 1.2-3-gabcdef0 1.2 "$calls"
 
-usage="docker/build-tags --push | --no-push"
+usage="docker/build-tags [--file FILE] [--context DIR] [--repo REPO]"
+usage+=" [--cache-stage STAGE]... [--image-source URL] --push | --no-push"
 test_usage bare "$usage" "$dir/build-tags"
 test_usage argument "$usage" "$dir/build-tags" --help
 test_usage push-twice "$usage" "$dir/build-tags" --push --push
+test_usage unknown-option "$usage" "$dir/build-tags" --target x --push
+test_usage option-dash "$usage" "$dir/build-tags" --context - --push
+test_usage option-last "$usage" "$dir/build-tags" --push --file x
 
 test_finish

@@ -18,7 +18,7 @@ The scripts also run these, which a repository needs wherever it runs them:
 - `helm/`: Helm 4 and kubectl
 - `terraform/`: Terraform
 
-The scripts assume POSIX utilities, and these forms beyond POSIX, some of them GNU's alone: `readlink -f`, `sort -V` and `sort -z`, `diff --label`, and `find`'s `-mindepth` and `-maxdepth`; and GNU's `nproc` and `truncate`. Of the scripts `make upgrade-pre` runs, `docker/upgrade` uses none of these forms, so it runs on macOS too, and `project/submodule-upgrade`, like `project/submodule-init`, uses only `readlink -f`.
+The scripts assume POSIX utilities, and these forms beyond POSIX, some of them GNU's alone: `readlink -f`, `realpath -e`, `sort -V` and `sort -z`, `diff --label`, and `find`'s `-mindepth` and `-maxdepth`; and GNU's `nproc` and `truncate`. Of the scripts `make upgrade-pre` runs, `docker/upgrade` uses none of these forms, so it runs on macOS too, and `project/submodule-upgrade`, like `project/submodule-init`, uses only `readlink -f`.
 
 `make upgrade-pre` runs on the host rather than in an image: `docker/upgrade` drives the Docker daemon, which a container would reach only through its socket, and the upgrade reads and writes the checkout's git state, which a repository's `.dockerignore` keeps out of its images.
 
@@ -266,7 +266,7 @@ A workflow changes to the new names through a proposal in `.github/workflows.new
 These checks are new or stricter:
 
 - `bin/lint`'s Dockerfile pass runs `lint/dockerfile-pins` (*Linting and formatting a repository*): pin each `FROM` by digest under a `# TRACK FROM` line, take a `COPY --from=` or mount's image through a stage so pinned, since `docker/upgrade` re-pins only `FROM` lines, and drop any `# syntax=` line for BuildKit's built-in frontend; a Dockerfile that must take an image by tag is left out of `docker_files`, with `lint_extra` and `format_extra` running dockerfmt and hadolint on it through `check`
-- `docker/build --push` and `docker/build-tags --push` refuse a tree with changes or untracked files `.gitignore` does not exclude, and a branch named like a release, such as `v1` or `1.2`, or starting with `.`, `+` or `-` (*Building and pushing images*)
+- `docker/build --push` and `docker/build-tags --push` refuse a tree with changes or untracked files `.gitignore` does not exclude, a Dockerfile, `Dockerfile.dockerignore` or context git does not track, and a branch named like a release, such as `v1` or `1.2`, or starting with `.`, `+` or `-` (*Building and pushing images*)
 - `project/release BRANCH` given no `TAG` refuses a `HEAD` already released, or part-way, with nothing moved since, naming the tag that finishes it (*Releasing*)
 - the `project/` scripts refuse a submodule URL or fetch over `http://` or `git://`, the `terraform/` scripts a module source over either, and `helm/upgrade` a chart repository URL not starting `https://`
 - `docker/upgrade` refuses a named file, or its `FILE.lock`, that is a symbolic link, a `FROM` continued over lines in a file with a `# TRACK FROM`, and a lock whose image lacks pip or npm and has neither apt-get nor dnf to install it, as an Alpine or UBI minimal image may
@@ -628,9 +628,9 @@ The workflow names the tag each action follows on comment lines at its top, wher
 
 ## Building and pushing images
 
-The `docker/` scripts that build or push tagged images, `docker/build` and `docker/build-tags`, read the image repository, such as `ghcr.io/OWNER/NAME`, from a `.dockerrepo` file at the calling repository's root.
+The `docker/` scripts that build or push tagged images, `docker/build` and `docker/build-tags`, read the image repository, such as `ghcr.io/OWNER/NAME`, from a `.dockerrepo` file at the calling repository's root, unless `--repo` names it.
 
-They run from that root, building the `Dockerfile` there, and tag each image from the branch checked out. On a detached HEAD, as in a pull request or a tag push, the tag is the first of CircleCI's `CIRCLE_BRANCH` and `CIRCLE_TAG`, then GitHub Actions' `GITHUB_HEAD_REF` and `GITHUB_REF_NAME`, that is set and not empty. With none, a run with `--push` fails before building, so a registry collects no image for every commit built, while one without tags the image by the short commit id, so a project's tests still build during a bisect or a rebase. A run with `--push` also fails before building, listing them, where the tree has changes or untracked files `.gitignore` does not exclude, so no pushed image takes a change or file its commit lacks. That check passes over a file `.gitignore` excludes, such as `.env`, which still enters the build context, so a repository's `.dockerignore` keeps every dot path out at any depth, lets back in by name each one its image needs and, since letting a directory in lets in all it holds, then keeps out again the dot paths below each directory it lets in, as `/lib/shell-common/**/.*` after any `!/lib/shell-common`:
+They run from that root, building the `Dockerfile` there unless `--file` or `--context` names another, and tag each image from the branch checked out. On a detached HEAD, as in a pull request or a tag push, the tag is the first of CircleCI's `CIRCLE_BRANCH` and `CIRCLE_TAG`, then GitHub Actions' `GITHUB_HEAD_REF` and `GITHUB_REF_NAME`, that is set and not empty. With none, a run with `--push` fails before building, so a registry collects no image for every commit built, while one without tags the image by the short commit id, so a project's tests still build during a bisect or a rebase. A run with `--push` also fails before building, listing them, where the tree has changes or untracked files `.gitignore` does not exclude, so no pushed image takes a change or file its commit lacks. For the same reason it fails unless git, counting a checked-out submodule's files, tracks the Dockerfile, which is `--file` or else the context's `Dockerfile`, or its `dockerfile` where that is missing, as docker picks; the `FILE.dockerignore` beside `--file`, or else the context's `Dockerfile.dockerignore`, which docker reads even where it builds `dockerfile`, where one exists, since it replaces the context's `.dockerignore`, which needs no check, as the tree check catches a change to a tracked one and an untracked one where none is tracked can only keep more out; and a path at or below the context; each with links resolved. That check passes over a file `.gitignore` excludes, such as `.env`, which still enters the build context, so a repository's `.dockerignore` keeps every dot path out at any depth, lets back in by name each one its image needs and, since letting a directory in lets in all it holds, then keeps out again the dot paths below each directory it lets in, as `/lib/shell-common/**/.*` after any `!/lib/shell-common`:
 
 ```text
 **/.*
@@ -664,27 +664,37 @@ VERSION = $(shell lib/shell-common/project/version)
 
 With `--exact-match`, only a tag on HEAD itself answers, for a store's version field, which takes no between-release form (*Checking a release version*), so an untagged build keeps the project's own default. Nor does a tag on HEAD where the tree has changes, a note on stderr saying so.
 
-Each build also passes the `IMAGE_SOURCE` build argument, the building checkout's own repository as `https://github.com/OWNER/REPO`, which a `Dockerfile` reads with `ARG IMAGE_SOURCE` for its `org.opencontainers.image.source` label, so an image built from a `Dockerfile` another repository wrote names the repository that built and pushed it. A default of the `Dockerfile`'s own repository, as in `ARG IMAGE_SOURCE=https://github.com/OWNER/REPO`, keeps the label on a build that passes nothing. Every script, `docker/build-compose` included, takes it from the remote `origin`, which must be `https://github.com/OWNER/REPO` or `git@github.com:OWNER/REPO`, with or without `.git`; any other, or none, fails the build without printing the URL, which can carry a credential.
+Each build also passes the `IMAGE_SOURCE` build argument, the building checkout's own repository as `https://github.com/OWNER/REPO`, which a `Dockerfile` reads with `ARG IMAGE_SOURCE` for its `org.opencontainers.image.source` label, so an image built from a `Dockerfile` another repository wrote names the repository that built and pushed it. A default of the `Dockerfile`'s own repository, as in `ARG IMAGE_SOURCE=https://github.com/OWNER/REPO`, keeps the label on a build that passes nothing. Every script, `docker/build-compose` included, takes it from the remote `origin`, which must be `https://github.com/OWNER/REPO` or `git@github.com:OWNER/REPO`, with or without `.git`; any other, or none, fails the build without printing the URL, which can carry a credential. `--image-source URL`, which `docker/build`, `docker/build-tags` and `docker/build-compose` each take, the last only as its first argument, passes `URL` instead, unchecked, as for a repository hosted elsewhere.
 
-`docker/build-compose` runs `docker compose build`, its arguments going before `build` as Compose's own options, and tags nothing itself, so it needs no `.dockerrepo`:
+`docker/build-compose [--image-source URL]` runs `docker compose build`, its other arguments going before `build` as Compose's own options, and tags nothing itself, so it needs no `.dockerrepo`:
 
 ```sh
 lib/shell-common/docker/build-compose --profile test
 ```
 
-`docker/build STAGE` builds the `Dockerfile`'s stage `STAGE` as `REPO:TAG.STAGE`, taking its build cache from the branch's own `.dev` and `.STAGE` images and, in a GitHub pull request, from those of its base branch, which GitHub Actions names in `GITHUB_BASE_REF`; `--push` then pushes it. Each image carries its cache inline, so a later build reads it from the registry.
+`docker/build STAGE` builds the `Dockerfile`'s stage `STAGE` as `REPO:TAG.STAGE`, taking its build cache from the branch's own `.STAGE` image and those of its cache stages, `dev` unless `--cache-stage` names others, and, in a GitHub pull request, from those of its base branch, which GitHub Actions names in `GITHUB_BASE_REF`; `--push` then pushes it. Each image carries its cache inline, so a later build reads it from the registry.
 
 ```sh
 lib/shell-common/docker/build prd --push
 ```
 
-`docker/build-tags` builds the `Dockerfile`'s last stage, tags it `REPO:TAG` and, where HEAD is exactly on an annotated tag and the tree has no changes, also with that release, taking its build cache from those tags, the branch's own `.dev` and `.prd` images and, in a GitHub pull request, its base branch's `.dev`, `.prd` and plain images. A release of digits and dots with an optional leading `v` adds each shorter prefix of it too, so `v1.2.3` adds `v1.2.3`, `v1.2` and `v1`; any other, such as the prerelease `v1.2.3-rc.1`, is added under its full tag alone. It takes exactly one of `--push`, which pushes each tag and fails before building where no annotated tag is reachable from HEAD, and `--no-push`, which pushes nothing. It prints `REPO:TAG` on stdout, with the build's and pushes' output on stderr, so a workflow can run the image it built.
+`docker/build-tags` builds the `Dockerfile`'s last stage, tags it `REPO:TAG` and, where HEAD is exactly on an annotated tag and the tree has no changes, also with that release, taking its build cache from those tags, the branch's own images of its cache stages, `dev` and `prd` unless `--cache-stage` names others, and, in a GitHub pull request, its base branch's images of those stages and its plain image. A release of digits and dots with an optional leading `v` adds each shorter prefix of it too, so `v1.2.3` adds `v1.2.3`, `v1.2` and `v1`; any other, such as the prerelease `v1.2.3-rc.1`, is added under its full tag alone. It takes exactly one of `--push`, which pushes each tag and fails before building where no annotated tag is reachable from HEAD, and `--no-push`, which pushes nothing. It prints `REPO:TAG` on stdout, with the build's and pushes' output on stderr, so a workflow can run the image it built.
 
 ```sh
 lib/shell-common/docker/build-tags --push
 ```
 
-Neither takes another `Dockerfile` or context, so a second image is built with `docker/build-compose`, its Compose file naming that image's `Dockerfile` and context.
+Both take these options before their other arguments, so a second image, or one whose stages have other names, is built by the same scripts:
+
+- `--file FILE`: the Dockerfile, by default the context's `Dockerfile`
+- `--context DIR`: the build context, by default `.`; a `FILE.dockerignore` beside `--file`, or else the context's `Dockerfile.dockerignore`, replaces the context's `.dockerignore`, so it repeats the dot-path rules above
+- `--repo REPO`: the image repository, in place of `.dockerrepo`'s
+- `--cache-stage STAGE`, repeatable: a stage whose branch images are cache, in place of the defaults above; `docker/build-tags` takes those `docker/build` pushes
+- `--image-source URL`: the `IMAGE_SOURCE` build argument, in place of the origin's, unchecked
+
+```sh
+lib/shell-common/docker/build --file docker/worker.Dockerfile --repo ghcr.io/OWNER/worker prd --push
+```
 
 Both take layers from the registry's images as build cache, so anyone able to push a tag under the image repository, which on GHCR includes any branch's workflow granted `packages: write`, controls what a cached step produces in a later build. Restrict who can push there: push with a credential only jobs on protected refs hold, such as an environment secret, never the workflow token's `packages: write`. `docker/build-tags` takes any annotated tag for a release, so a tag ruleset lets only the releaser create, move or delete release tags.
 

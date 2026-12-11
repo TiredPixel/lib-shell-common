@@ -4,10 +4,22 @@ shopt -s inherit_errexit failglob
 
 prog=docker/build-compose
 
+image_source=
+if [ "${1:-}" = --image-source ]; then
+    if [[ $# -lt 2 || -z $2 || $2 == -* ]]; then
+        echo "Usage: $prog [--image-source URL] [COMPOSE_OPTION...]" >&2
+        exit 2
+    fi
+    image_source=$2
+    shift 2
+fi
+
 dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 
 source "$dir/describe"
-source "$dir/image-source"
+if [ -z "$image_source" ]; then
+    source "$dir/image-source"
+fi
 
 docker compose "$@" build \
     --build-arg GIT_DESCRIBE="$describe" \

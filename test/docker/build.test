@@ -5,8 +5,11 @@ shopt -s inherit_errexit failglob
 root=$(readlink -f "$(dirname "$0")/../..")
 # shellcheck source=testing/harness
 source "$root/testing/harness"
+# shellcheck source=test/helpers
+source "$root/test/helpers"
 
 script=$root/docker/build
+real_git=$(command -v git)
 
 # shellcheck disable=SC2016 # The fakes expand it.
 test_stub docker 'case $1 in
@@ -19,10 +22,12 @@ push) echo "fake docker: pushed $2" ;;
 *) exit 2 ;;
 esac'
 # HEAD is on branch a/b, or FAKE_BRANCH, "HEAD" where that is the detached state
-# at 1a2b3c4, with status FAKE_STATUS, and described as FAKE_DESCRIBE.
+# at 1a2b3c4, with status FAKE_STATUS, and described as FAKE_DESCRIBE; the real
+# git lists the files it tracks.
 # shellcheck disable=SC2016 # The fake expands it.
 test_stub git 'case $* in
 *status*) printf %s "${FAKE_STATUS:-}" ;;
+"ls-files --recurse-submodules -- "*) exec '"$(printf %q "$real_git")"' "$@" ;;
 "rev-parse --abbrev-ref HEAD") echo "${FAKE_BRANCH:-a/b}" ;;
 "rev-parse --short HEAD") echo 1a2b3c4 ;;
 describe) echo "$FAKE_DESCRIBE" ;;
@@ -30,9 +35,24 @@ describe) echo "$FAKE_DESCRIBE" ;;
 *) exit 2 ;;
 esac'
 
+# The project's git tracks the files made before its init and the link, and none
+# made after.
+# shellcheck disable=SC2119 # No key beyond its defaults.
+test_git_sandbox
 mkdir -- "$test_tmp/project"
-echo r/x >"$test_tmp/project/.dockerrepo"
 cd "$test_tmp/project"
+project=$(realpath .)
+mkdir -- a fallback lower new sub
+echo r/x >.dockerrepo
+touch -- Dockerfile app.Dockerfile a/bx fallback/dockerfile lower/x \
+    sub/app.Dockerfile ignored.Dockerfile
+"$real_git" init -q
+"$real_git" add -- .
+touch -- 'a/[b]x' fallback/Dockerfile.dockerignore \
+    fallback/dockerfile.dockerignore ignored.Dockerfile.dockerignore \
+    lower/dockerfile new/x sub/Dockerfile untracked.Dockerfile
+ln -s -- new/x link
+"$real_git" add -- link
 
 export FAKE_DESCRIBE=v1.2-3-gabcdef0
 # A CI running these tests names its own branch, tag or base in them, which
@@ -48,17 +68,24 @@ check() {
     test_calls "$1" docker ${calls:+"$calls"}
 }
 
-# The docker build call for stage $1 tagged $2, cached from the tags after it.
+# The docker build call for stage $1 tagged $2, cached from the tags after it,
+# with image repository repo, IMAGE_SOURCE source, Dockerfile file, if any, and
+# context context.
+repo=r/x
+source=https://github.com/o/r
+file=
+context=.
 build() {
     local stage=$1 tag=$2 cache
     shift 2
     printf %s "build --target $stage"
     for cache in "$@"; do
-        printf %s " --cache-from=r/x:$cache"
+        printf %s " --cache-from=$repo:$cache"
     done
     echo " --build-arg BUILDKIT_INLINE_CACHE=1" \
         "--build-arg GIT_DESCRIBE=$FAKE_DESCRIBE" \
-        "--build-arg IMAGE_SOURCE=https://github.com/o/r -t r/x:$tag ."
+        "--build-arg IMAGE_SOURCE=$source -t $repo:$tag" \
+        "${file:+-f $file }$context"
 }
 
 dev=$(build dev a-b.dev a-b.dev)
@@ -117,10 +144,65 @@ FAKE_STATUS=$' M t\n?? u' check changed-push 1 "" "" \
     $'docker/build: refusing to push, since the tree has changes:\n M t\n?? u' \
     dev --push
 
-usage="docker/build STAGE [--push]"
+# A pushed image's Dockerfile, any FILE.dockerignore beside it and context,
+# links resolved, are paths git tracks, checked before docker is called. The
+# context's Dockerfile is the default, or its dockerfile where that is missing,
+# whose ignore file docker still reads as Dockerfile.dockerignore, and a glob
+# character in a path matches only itself.
+refused="docker/build: refusing to push, since git tracks nothing at $project"
+check untracked-file 1 "" "" "$refused/untracked.Dockerfile" \
+    --file untracked.Dockerfile prd --push
+check untracked-context 1 "" "" "$refused/new" \
+    --file app.Dockerfile --context new dev --push
+check untracked-default 1 "" "" "$refused/sub/Dockerfile" --context sub \
+    dev --push
+check untracked-lower 1 "" "" "$refused/lower/dockerfile" --context lower \
+    dev --push
+check untracked-lower-ignore 1 "" "" \
+    "$refused/fallback/Dockerfile.dockerignore" --context fallback dev --push
+check untracked-ignore 1 "" "" "$refused/ignored.Dockerfile.dockerignore" \
+    --file ignored.Dockerfile dev --push
+check link 1 "" "" "$refused/new/x" --file link dev --push
+check glob 1 "" "" "$refused/a/[b]x" --file 'a/[b]x' dev --push
+check missing 1 "" "" "realpath: nodir/x: No such file or directory" \
+    --file nodir/x dev --push
+
+# Options name the Dockerfile, context, image repository, cache stages and
+# IMAGE_SOURCE; without --file, docker finds the context's Dockerfile.
+repo=r/y source=https://example.com/o/r context=sub
+check options 0 "$(build prd a-b.prd a-b.base a-b.prd)" "fake docker: built" \
+    "fake docker: building" --context sub --repo r/y --cache-stage base \
+    --image-source https://example.com/o/r prd
+file=sub/app.Dockerfile
+check options-file 0 "$(build prd a-b.prd a-b.base a-b.prd)"$'\n'"push r/y:a-b.prd" \
+    "fake docker: built"$'\n'"fake docker: pushed r/y:a-b.prd" \
+    "fake docker: building" --file sub/app.Dockerfile --context sub \
+    --repo r/y --cache-stage base --image-source https://example.com/o/r \
+    prd --push
+
+# With --repo, no .dockerrepo is read.
+file='' context=. source=https://github.com/o/r
+mv .dockerrepo ../dockerrepo
+check repo 0 "$(build dev a-b.dev a-b.dev)" "fake docker: built" \
+    "fake docker: building" --repo r/y dev
+mv ../dockerrepo .dockerrepo
+repo=r/x
+
+# Cache stages replace dev, and STAGE is one of them only once.
+check cache-stages 0 "$(build prd a-b.prd a-b.prd a-b.base)" \
+    "fake docker: built" "fake docker: building" --cache-stage prd \
+    --cache-stage base prd
+
+usage="docker/build [--file FILE] [--context DIR] [--repo REPO]"
+usage+=" [--cache-stage STAGE]... [--image-source URL] STAGE [--push]"
 test_usage no-stage "$usage" "$script"
 test_usage empty-stage "$usage" "$script" ""
 test_usage option-stage "$usage" "$script" --push
 test_usage argument "$usage" "$script" dev --help
+test_usage unknown-option "$usage" "$script" --target x dev
+test_usage option-no-value "$usage" "$script" --file
+test_usage option-empty "$usage" "$script" --file "" dev
+test_usage option-dash "$usage" "$script" --file - dev
+test_usage option-last "$usage" "$script" dev --file x
 
 test_finish

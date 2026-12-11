@@ -1,0 +1,36 @@
+# shellcheck shell=bash
+#
+# Sourced by docker/build and docker/build-tags before a push, so a pushed image
+# takes no Dockerfile, or ignore file in place of its context's .dockerignore,
+# that its commit lacks: fails unless git tracks the caller's file, by default
+# its context's Dockerfile, or dockerfile where that is missing, as docker
+# picks; the FILE.dockerignore beside the caller's file, or else the context's
+# Dockerfile.dockerignore, which docker reads even where it builds dockerfile,
+# where one exists, since it replaces the context's .dockerignore; and a path at
+# or below its context; each with links resolved. The context's .dockerignore
+# needs no check: git status shows a change to a tracked one, and an untracked
+# one where none is tracked can only keep more out. --recurse-submodules lets a
+# path in a checked-out submodule pass, since the commit pins the submodule.
+# Paths are literal pathspecs, so a glob character matches only itself.
+
+dockerfile=${file:-$context/Dockerfile}
+ignore=$dockerfile.dockerignore
+if [ -z "$file" ] && [ ! -e "$dockerfile" ]; then
+    dockerfile=$context/dockerfile
+fi
+tracked_paths=("$dockerfile" "$context")
+if [ -e "$ignore" ]; then
+    tracked_paths+=("$ignore")
+fi
+for tracked_path in "${tracked_paths[@]}"; do
+    # Assignments, so a failure, such as git's for a path outside the
+    # repository, stops the run.
+    tracked_path=$(realpath -e -- "$tracked_path")
+    tracked=$(GIT_LITERAL_PATHSPECS=1 git ls-files --recurse-submodules -- \
+        "$tracked_path")
+    if [ -z "$tracked" ]; then
+        echo "${prog:-${0##*/}}: refusing to push, since git tracks nothing" \
+            "at $tracked_path" >&2
+        exit 1
+    fi
+done
