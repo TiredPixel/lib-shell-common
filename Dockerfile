@@ -21,16 +21,55 @@
 # TRACK ARG YQ_SHA256_AMD64 sha256:https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_amd64 https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/checksums-bsd
 # TRACK ARG YQ_SHA256_ARM64 sha256:https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_arm64 https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/checksums-bsd
 # TRACK ARG YQ_VERSION github:mikefarah/yq
+# TRACK LOCK dev debian:ca-certificates debian:curl debian:diffutils debian:docker-compose debian:git debian:git-lfs debian:jq debian:locales debian:make debian:python3-venv debian:shellcheck debian:shfmt debian:yamllint
 # TRACK LOCK mdformat pypi:mdformat pypi:mdformat-frontmatter pypi:mdformat-gfm
+# TRACK LOCK wheels debian:python3-pip
+#===============================================================================
+FROM docker.io/library/debian@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2 AS wheels-debs
+
+SHELL ["/bin/bash", "-Eeuo", "pipefail", "-O", "inherit_errexit", "-O", "failglob", "-c"]
+
+ARG TARGETARCH
+
+WORKDIR /debs
+
+RUN --mount=type=bind,source=Dockerfile.lock/wheels,target=/lock \
+    cp /lock/snapshot.sources /etc/apt/sources.list.d/ \
+    && apt-get update \
+    && chown _apt . \
+    && cut -d ' ' -f 1 "/lock/$TARGETARCH" | xargs apt-get download \
+    && rm -rf /var/lib/apt/lists/*
+#===============================================================================
+FROM docker.io/library/debian@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2 AS dev-debs
+
+SHELL ["/bin/bash", "-Eeuo", "pipefail", "-O", "inherit_errexit", "-O", "failglob", "-c"]
+
+ARG TARGETARCH
+
+WORKDIR /debs
+
+RUN --mount=type=bind,source=Dockerfile.lock/dev,target=/lock \
+    cp /lock/snapshot.sources /etc/apt/sources.list.d/ \
+    && apt-get update \
+    && chown _apt . \
+    && cut -d ' ' -f 1 "/lock/$TARGETARCH" | xargs apt-get download \
+    && rm -rf /var/lib/apt/lists/*
 #===============================================================================
 FROM docker.io/library/debian@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2 AS wheels
 
 SHELL ["/bin/bash", "-Eeuo", "pipefail", "-O", "inherit_errexit", "-O", "failglob", "-c"]
 
-RUN apt-get update \
+ARG TARGETARCH
+
+RUN --network=none \
+    --mount=type=bind,from=wheels-debs,source=/debs,target=/debs \
+    --mount=type=bind,source=Dockerfile.lock/wheels,target=/lock \
+    sha256sum /debs/*.deb | awk 'NR == FNR { want[$2]; n++; next } \
+        !($1 in want) || seen[$1]++ { print "not in the lock: " $2; bad = 1; next } \
+        { got++ } END { if (got != n) print n " locked, " got + 0 " here"; exit bad || got != n }' \
+        "/lock/$TARGETARCH" - \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        python3-pip \
-    && rm -rf /var/lib/apt/lists/*
+        /debs/*.deb
 
 RUN --mount=type=bind,source=Dockerfile.lock,target=/lock \
     python3 -m pip download --disable-pip-version-check --require-hashes \
@@ -41,22 +80,17 @@ FROM docker.io/library/debian@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d5
 
 SHELL ["/bin/bash", "-Eeuo", "pipefail", "-O", "inherit_errexit", "-O", "failglob", "-c"]
 
-RUN apt-get update \
+ARG TARGETARCH
+
+RUN --network=none \
+    --mount=type=bind,from=dev-debs,source=/debs,target=/debs \
+    --mount=type=bind,source=Dockerfile.lock/dev,target=/lock \
+    sha256sum /debs/*.deb | awk 'NR == FNR { want[$2]; n++; next } \
+        !($1 in want) || seen[$1]++ { print "not in the lock: " $2; bad = 1; next } \
+        { got++ } END { if (got != n) print n " locked, " got + 0 " here"; exit bad || got != n }' \
+        "/lock/$TARGETARCH" - \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        ca-certificates \
-        curl \
-        diffutils \
-        docker-compose \
-        git \
-        git-lfs \
-        jq \
-        locales \
-        make \
-        python3-venv \
-        shellcheck \
-        shfmt \
-        yamllint \
-    && rm -rf /var/lib/apt/lists/*
+        /debs/*.deb
 
 # So test/docker/init.test can run under en_US.UTF-8, which it names, and
 # test/lint/version-assert.test can see [0-9] match other scripts' digits.

@@ -8,7 +8,7 @@ Bash 4.4 or newer, for `inherit_errexit`, first on `PATH`; `testing/run`, which 
 
 The scripts also run these, which a repository needs wherever it runs them:
 
-- `docker/`: git, and the docker CLI with BuildKit and Compose v2; `docker/upgrade` also runs `curl` and `sha256sum`, and for a `# TRACK LOCK` line `jq` and a container of the image the lock resolves in, with network
+- `docker/`: git, and the docker CLI with BuildKit and Compose v2; `docker/upgrade` also runs `curl` and `sha256sum`, and for a `# TRACK LOCK` line `jq` and a container of the image the lock resolves in, with network, and for a `debian:` or `fedora:` one `tar` and that image's amd64 and arm64 variants
 - `github/`: git; `gh` and `jq` for `github/review-gate`; `base64` and `tr` for `github/tags-fetch`; git-lfs for `github/lfs-pointers`
 - `lint/`: `diff`, and the tool it is given, for `lint/form-diff`; kubeconform for `lint/kubernetes`
 - `project/`: git and `make`; the docker CLI with Compose v2 for `project/start` and `project/stop`, with a Compose whose `up` takes `--pull`, `--wait` and `--wait-timeout`, and whose `pull` takes `--ignore-buildable`, for `project/start`
@@ -187,7 +187,7 @@ upgrade-post:
 upgrade-check:
 	test -e tmp/upgrading
 	! git ls-files -o --exclude-standard -- Dockerfile.lock \
-		| grep -Ev '^Dockerfile\.lock/[^/]+/(package(-lock)?\.json|requirements\.txt)$$'
+		| grep -Ev '^Dockerfile\.lock/[^/]+/(package(-lock)?\.json|requirements\.txt|amd64|arm64|snapshot\.sources|archive\.repo)$$'
 upgrade-commit:
 	git add -A -- Dockerfile.lock
 	git diff --quiet HEAD || git commit -a -m 'Upgrade pins'
@@ -281,6 +281,7 @@ An upgrade never edits these files, so a repository brings them into line by han
 - `.dockerignore` lets `lib/shell-common` and `.github` into the image, since `make lint` and `make test` run in it, and keeps out every dot path at any depth, those below a directory it lets in included (*Building and pushing images*)
 - the Compose service `bin/format` runs in has no network, mounts `.github` where the repository has workflows, and mounts each make file inside a mounted directory again read-only (*Linting and formatting a repository*)
 - `.hadolint.yaml` ignores none of DL3013, DL3016 and DL3028 (*Locking Python and npm tools*)
+- each `apt-get` or `dnf` install of distribution packages installs a lock (*Locking distribution packages*), after which `.hadolint.yaml` ignores neither DL3008 nor DL3041
 - a locked npm tool installs with no network from a stage that downloads it (*Installing a locked npm tool*)
 
 ## Pinning versions
@@ -293,6 +294,7 @@ An upgrade never edits these files, so a repository brings them into line by han
 - `# TRACK ARG VAR sha256:URL SUMS`: `ARG VAR=` takes the hash the checksums file at `SUMS` gives for the file `URL` names, in `sha256sum`'s form or BSD's
 - `# TRACK USES OWNER/REPO@REF`: each `uses:` of that repository's action, or of an action or reusable workflow in it, `OWNER/REPO` in any case, takes the commit the tag `REF` names now or, where there is no such tag, the commit its branch `REF` holds, dropping any comment after it, which would go stale; any other line holding `uses:` that names `OWNER/REPO`, such as a quoted one, fails the run
 - `# TRACK LOCK NAME [from=IMAGE:TAG] pypi:PACKAGE[==VERSION]...` or `npm:PACKAGE[@VERSION]...`: the lock `NAME`, each `PACKAGE` a package's name, never an option or a URL (*Locking Python and npm tools*)
+- `# TRACK LOCK NAME [from=IMAGE:TAG] debian:PACKAGE[=VERSION]...` or `fedora:SPEC...`: the lock `NAME` of distribution packages, each `PACKAGE` a package's name and each `SPEC` one in dnf's own form, such as `jq` or `jq-1.8.1-2.fc44`, never an option (*Locking distribution packages*)
 
 `URL` and `SUMS` start `https://`, and curl and git fetch over https alone, redirects included.
 
@@ -344,15 +346,10 @@ The build reads the lock through a bind mount from the build context, so nothing
 
 ## Installing a locked Python tool
 
-A locked Python tool takes two stages. The first downloads the locked wheels, each checked against its hash:
+A locked Python tool takes two stages, each first installing its distribution packages from a lock (*Installing locked Debian packages*): `python3-pip` in the first and `python3-venv` in the second. The first downloads the locked wheels, each checked against its hash:
 
 ```dockerfile
 FROM docker.io/library/debian@sha256:DIGEST AS wheels
-
-RUN apt-get update \
-    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        python3-pip \
-    && rm -rf /var/lib/apt/lists/*
 
 RUN --mount=type=bind,source=Dockerfile.lock,target=/lock \
     python3 -m pip download --disable-pip-version-check --require-hashes \
@@ -365,11 +362,6 @@ The second installs from them into a venv with no network, so pip can take only 
 ```dockerfile
 FROM docker.io/library/debian@sha256:DIGEST AS dev
 
-RUN apt-get update \
-    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        python3-venv \
-    && rm -rf /var/lib/apt/lists/*
-
 RUN --network=none \
     --mount=type=bind,from=wheels,source=/wheels,target=/wheels \
     --mount=type=bind,source=Dockerfile.lock,target=/lock \
@@ -381,25 +373,12 @@ RUN --network=none \
 
 Under `--no-index`, pip finds nothing but the wheels the first stage checked, so the install needs no `--require-hashes` of its own.
 
-On Fedora, each `apt-get` install takes the `dnf` form:
-
-```dockerfile
-RUN dnf install -y --setopt=install_weak_deps=False --setopt='*.countme=0' \
-        python3-pip \
-    && dnf clean all
-```
-
 ## Installing a locked npm tool
 
-A locked npm tool takes two stages, each installing npm. The first downloads the locked packages into npm's cache with `npm ci`, each checked against the hash its lock gives. The mount is read-only, so the lock files are linked into a directory of their own:
+A locked npm tool takes two stages, each first installing `npm` from a lock (*Installing locked Debian packages*). The first downloads the locked packages into npm's cache with `npm ci`, each checked against the hash its lock gives. The mount is read-only, so the lock files are linked into a directory of their own:
 
 ```dockerfile
 FROM docker.io/library/debian@sha256:DIGEST AS npm
-
-RUN apt-get update \
-    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        npm \
-    && rm -rf /var/lib/apt/lists/*
 
 RUN --mount=type=bind,source=Dockerfile.lock,target=/lock \
     mkdir /tmp/js \
@@ -424,6 +403,110 @@ ENV PATH=/opt/js/node_modules/.bin:$PATH
 
 `--engine-strict` makes npm refuse a package whose `engines` the image's Node or npm do not meet, so the build fails on one as `docker/upgrade` does in resolving the lock. `--no-update-notifier` keeps npm from asking the registry for a newer npm (*Turning off update checks and self-upgrades*).
 
+## Locking distribution packages
+
+A Dockerfile installs Debian or Fedora packages from a lock committed beside it, as it does Python and npm tools, so an uncached build installs what the lock holds rather than what the distribution serves that day. A `# TRACK LOCK` line naming `debian:` or `fedora:` packages locks what installing them in the image would add or upgrade, dependencies included and recommended or weak ones left out:
+
+```dockerfile
+# TRACK FROM docker.io/library/debian:13
+# TRACK LOCK tools debian:git debian:jq
+```
+
+At each upgrade, `docker/upgrade` rebuilds the lock whole into `FILE.lock/NAME/amd64` and `FILE.lock/NAME/arm64`, named as Docker's `TARGETARCH` names them, each line a package's exact version and the SHA-256 of its file:
+
+```text
+git=1:2.47.3-0+deb13u1 8c6b1e96b226211260d7814472215a8a1ed38ee37400c421d454391c1807cb5a
+```
+
+Each architecture's package database is copied out of that variant of the image without running it, and resolved in a container of the variant the Docker daemon runs, so neither needs emulation.
+
+A Debian lock resolves against the newest runs of snapshot.debian.org at least an hour old, of both `debian` and `debian-security`, since snapshot can list a run before it serves it; `apt-get update` checks the signatures of their indices, which give each SHA-256. The lock's `snapshot.sources` names those runs, so a build still finds a version deb.debian.org has since replaced.
+
+A Fedora lock resolves against the image's `fedora` and `updates` repositories, each package downloaded and its signature checked against a key the image trusts before it is hashed. The lock's `archive.repo` names Fedora's Updates Archive, which keeps every update Fedora has published, so a build still finds a version `updates` has since replaced.
+
+## Installing locked Debian packages
+
+Locked packages take two stages. The first downloads the locked versions, from deb.debian.org where it still serves them and from snapshot.debian.org where not, each checked against the signed indices:
+
+```dockerfile
+FROM docker.io/library/debian@sha256:DIGEST AS debs
+
+SHELL ["/bin/bash", "-Eeuo", "pipefail", "-c"]
+
+ARG TARGETARCH
+
+WORKDIR /debs
+
+RUN --mount=type=bind,source=Dockerfile.lock/tools,target=/lock \
+    cp /lock/snapshot.sources /etc/apt/sources.list.d/ \
+    && apt-get update \
+    && chown _apt . \
+    && cut -d ' ' -f 1 "/lock/$TARGETARCH" | xargs apt-get download \
+    && rm -rf /var/lib/apt/lists/*
+```
+
+The second installs them with no network, refusing a file whose SHA-256 the lock lacks and a locked file missing. `apt-get` checks no signature or hash of a file it is given, so the lock's hashes alone stop a file changed since the first stage, such as by a build cache taken from a registry (*Building and pushing images*):
+
+```dockerfile
+FROM docker.io/library/debian@sha256:DIGEST AS dev
+
+SHELL ["/bin/bash", "-Eeuo", "pipefail", "-c"]
+
+ARG TARGETARCH
+
+RUN --network=none \
+    --mount=type=bind,from=debs,source=/debs,target=/debs \
+    --mount=type=bind,source=Dockerfile.lock/tools,target=/lock \
+    sha256sum /debs/*.deb | awk 'NR == FNR { want[$2]; n++; next } \
+        !($1 in want) || seen[$1]++ { print "not in the lock: " $2; bad = 1; next } \
+        { got++ } END { if (got != n) print n " locked, " got + 0 " here"; exit bad || got != n }' \
+        "/lock/$TARGETARCH" - \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        /debs/*.deb
+```
+
+`_apt` owns the download directory so that apt downloads as `_apt`, not as root. Bash with `pipefail` fails a step where any command in a pipe fails, as hadolint's DL4006 asks.
+
+## Installing locked Fedora packages
+
+Fedora takes the same two stages. The first downloads the locked versions, from Fedora's mirrors where `updates` still serves them and from the Updates Archive where not:
+
+```dockerfile
+FROM docker.io/library/fedora@sha256:DIGEST AS rpms
+
+SHELL ["/bin/bash", "-Eeuo", "pipefail", "-c"]
+
+ARG TARGETARCH
+
+WORKDIR /rpms
+
+RUN --mount=type=bind,source=Dockerfile.lock/tools,target=/lock \
+    cp /lock/archive.repo /etc/yum.repos.d/ \
+    && cut -d ' ' -f 1 "/lock/$TARGETARCH" | xargs dnf download --setopt='*.countme=0' \
+    && dnf clean all
+```
+
+The second installs them with no network, checking the lock's hashes as for Debian, and each package's signature against a key the image trusts:
+
+```dockerfile
+FROM docker.io/library/fedora@sha256:DIGEST AS dev
+
+SHELL ["/bin/bash", "-Eeuo", "pipefail", "-c"]
+
+ARG TARGETARCH
+
+RUN --network=none \
+    --mount=type=bind,from=rpms,source=/rpms,target=/rpms \
+    --mount=type=bind,source=Dockerfile.lock/tools,target=/lock \
+    sha256sum /rpms/*.rpm | awk 'NR == FNR { want[$2]; n++; next } \
+        !($1 in want) || seen[$1]++ { print "not in the lock: " $2; bad = 1; next } \
+        { got++ } END { if (got != n) print n " locked, " got + 0 " here"; exit bad || got != n }' \
+        "/lock/$TARGETARCH" - \
+    && rpm -Uvh --excludedocs --define '_pkgverify_level all' /rpms/*.rpm
+```
+
+`_pkgverify_level all` makes rpm refuse a package without a valid signature, which Fedora 44's rpm otherwise only warns of; `--excludedocs` leaves out documentation, as the image's dnf does.
+
 ## Turning off update checks and self-upgrades
 
 Each entry gives the switch that turns off an automatic behaviour of a tool the library's scripts and patterns run, and ends with the documentation or source it was read from:
@@ -434,7 +517,7 @@ Each entry gives the switch that turns off an automatic behaviour of a tool the 
 - ansible-lint: `--offline`, which `ansible/test` and `ansible/format` pass (*Checking Ansible*), from 24.9.0 also stops its check for a newer ansible-lint (ansible-lint's `config.py`, read 2026-11-20).
 - gh: `GH_TELEMETRY=false` and `GH_NO_UPDATE_NOTIFIER=1`, which `github/review-gate` exports (*Gating merges on reviews*), stop the telemetry gh sends from 2.91 and its check for a newer gh (gh's *environment* manual and `internal/update/update.go`, read 2026-11-20).
 - taplo: `[schema]` with `enabled = false` in `.taplo.toml` or the file `TAPLO_CONFIG` names stops taplo fetching the schema a file names, which `--no-schema` does not (taplo's *Configuration File* page and `crates/taplo-cli/src/lib.rs`, read 2026-11-20).
-- dnf: `--setopt='*.countme=0'` on each `dnf install` (*Installing a locked Python tool*), which `docker/upgrade` passes, stops dnf flagging metadata requests to be counted. Fedora's repository files set `countme=1`, which `countme=0` under `[main]` does not override; the glob covers every repository, since dnf 5 refuses an id matching nothing (libdnf's `Repo.cpp` and dnf5's `dnf5.conf(5)`, read 2026-11-20).
+- dnf: `--setopt='*.countme=0'` on each `dnf download` (*Installing locked Fedora packages*) and each `dnf` run `docker/upgrade` makes, with `countme=0` in the `archive.repo` it writes, stops dnf flagging metadata requests to be counted. Fedora's repository files set `countme=1`, which `countme=0` under `[main]` does not override; the glob covers every repository, since dnf 5 refuses an id matching nothing (libdnf's `Repo.cpp` and dnf5's `dnf5.conf(5)`, read 2026-11-20).
 
 ## Holding a pin back
 
@@ -446,12 +529,16 @@ A version is held back by removing its `# TRACK ARG` line and writing a comment 
 
 An action is held back by removing its `# TRACK USES` line, which frees every `uses:` of it in that file, and writing a comment above saying why.
 
-A package is held back by `==VERSION` for PyPI or `@VERSION` for npm on its `# TRACK LOCK` line, with a comment above saying why:
+A package is held back by `==VERSION` for PyPI, `@VERSION` for npm, `=VERSION` for Debian or dnf's own `-VERSION-RELEASE` or a pattern such as `-1.8*` for Fedora on its `# TRACK LOCK` line, with a comment above saying why:
 
 ```dockerfile
 # snazzy held at 9.0.0: REASON.
 # TRACK LOCK js npm:semistandard npm:snazzy@9.0.0
+# jq held at 1.7.1-6+deb13u3: REASON.
+# TRACK LOCK tools debian:git debian:jq=1.7.1-6+deb13u3 debian:libjq1=1.7.1-6+deb13u3
 ```
+
+A held Debian version is one the newest runs list or one the lock already holds: a line holding a version resolves against the runs the lock's `snapshot.sources` named too, and the new `snapshot.sources` keeps an older run only while a locked file comes from it. A version is therefore held before an upgrade replaces it, or after `make upgrade-discard` undoes one that did (*Upgrading the library*). apt takes an older version of a dependency only where it is held too, so a held package's dependencies that require its exact version, such as `jq`'s `libjq1`, are held on the same line. A Fedora spec giving a version or pattern resolves against the Updates Archive too, so an older version is still found.
 
 A whole lock is held back by removing its `# TRACK LOCK` line and writing a comment beside its install saying why; `docker/upgrade` then neither reads nor writes its directory. That is also how a project keeps settings of its own in a lock, such as an npm `overrides` entry or a pip `--extra-index-url` line, since an upgrade rebuilds a tracked lock whole and keeps nothing else of it.
 
@@ -783,7 +870,7 @@ upgrade-post:
 upgrade-check:
 	test -e tmp/upgrading
 	! git ls-files -o --exclude-standard -- Dockerfile.lock \
-		| grep -Ev '^Dockerfile\.lock/[^/]+/(package(-lock)?\.json|requirements\.txt)$$'
+		| grep -Ev '^Dockerfile\.lock/[^/]+/(package(-lock)?\.json|requirements\.txt|amd64|arm64|snapshot\.sources|archive\.repo)$$'
 upgrade-commit:
 	git add -u -- . $(addprefix :!,$(shell cat .projects))
 	git add -A -- Dockerfile.lock

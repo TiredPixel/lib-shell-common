@@ -47,11 +47,208 @@ else
         "$@" >&2
     cat package-lock.json
 fi'
+# Run as root in a Debian image, with sources DEBIAN_RUNS SECURITY_RUNS, each a
+# space-separated list: prints the deb822 sources of those snapshot.debian.org
+# runs; with lock DEBIAN_RUNS SECURITY_RUNS ARCH SPEC... and an architecture's
+# dpkg status on stdin: prints "NAME=VERSION SHA256" for each package
+# installing SPEC... there would add or upgrade, from those runs alone, their
+# signatures checked by apt-get update, then "run ARCHIVE RUN" for each run
+# those files come from.
+resolve_debian=$(
+    cat <<'EOF'
+set -eu
+. /etc/os-release
+k=$(sed -n 's/^Signed-By: //p' /etc/apt/sources.list.d/debian.sources | head -n 1)
+mode=$1 debian=$2 security=$3
+shift 3
+uris() {
+    for r in $2; do
+        printf ' http://snapshot.debian.org/archive/%s/%s' "$1" "$r"
+    done
+}
+# Check-Valid-Until: no, since a run's Release files expire a week after it.
+sources() {
+    cat <<SOURCES
+Types: deb
+URIs:$(uris debian "$debian")
+Suites: $VERSION_CODENAME $VERSION_CODENAME-updates
+Components: main
+Signed-By: $k
+Check-Valid-Until: no
+
+Types: deb
+URIs:$(uris debian-security "$security")
+Suites: $VERSION_CODENAME-security
+Components: main
+Signed-By: $k
+Check-Valid-Until: no
+SOURCES
+}
+if [ "$mode" = sources ]; then
+    sources
+    exit
+fi
+arch=$1
+shift
+d=/tmp/apt
+mkdir -p $d/parts $d/lists/partial $d/cache/archives/partial
+chown _apt $d/lists/partial $d/cache/archives/partial
+sources >$d/parts/snapshot.sources
+cat >$d/status
+o="-o APT::Architecture=$arch -o APT::Architectures= -o APT::Architectures::=$arch
+    -o Dir::State::status=$d/status -o Dir::State::Lists=$d/lists
+    -o Dir::Cache=$d/cache -o Dir::Etc::SourceList=/dev/null
+    -o Dir::Etc::SourceParts=$d/parts -o APT::Install-Recommends=false
+    -o APT::Install-Suggests=false"
+apt-get -q $o update >&2
+apt-get -q $o install -s "$@" |
+    sed -n 's/^Inst \([^ ]*\) [^(]*(\([^ ]*\) .*/\1=\2/p' >$d/inst
+[ -s $d/inst ] || { echo "nothing to install" >&2; exit 1; }
+# A version in two suites is one file, its record repeated.
+apt-cache $o show $(cat $d/inst) | awk '/^Package: / { p = $2 }
+    /^Version: / { v = $2 } /^SHA256: / && !seen[p "=" v]++ { print p "=" v, $2 }' |
+    sort >$d/lock
+[ "$(wc -l <$d/lock)" -eq "$(wc -l <$d/inst)" ] || {
+    echo "apt-cache gives no SHA256 for some of: $(cat $d/inst)" >&2
+    exit 1
+}
+cat $d/lock
+# Each run a file comes from, apt taking the first source to list a version.
+apt-get -qq $o install --print-uris "$@" | sed -n \
+    "s|^'http://snapshot\.debian\.org/archive/\([a-z-]*\)/\([0-9TZ]*\)/.*|run \1 \2|p" |
+    sort -u
+EOF
+)
+# Run as root in a Fedora image, with ARCH REPO SPEC... and the rpmdb of the
+# image's variant for ARCH on stdin: prints "NAME-EPOCH:VERSION-RELEASE.ARCH
+# SHA256" for each package installing SPEC... there would add or upgrade, from
+# the fedora and updates repositories, and the repository file REPO defines
+# where not empty, each downloaded and its signature checked.
+resolve_fedora=$(
+    cat <<'EOF'
+set -eu
+arch=$1 repo=--repo=fedora
+shift
+if [ -n "$1" ]; then
+    printf '%s\n' "$1" >/etc/yum.repos.d/lock-archive.repo
+    repo="$repo --repo=$(sed -n '1s/^\[\(.*\)\]$/\1/p' /etc/yum.repos.d/lock-archive.repo)"
+fi
+shift
+r=/tmp/root
+mkdir -p $r/usr/lib/sysimage/rpm
+cat >$r/usr/lib/sysimage/rpm/rpmdb.sqlite
+dnf install -y -q --installroot=$r --use-host-config --forcearch="$arch" \
+    --releasever="$(rpm -E %fedora)" $repo --repo=updates \
+    --setopt=install_weak_deps=False --setopt='*.countme=0' --store=/tmp/st \
+    "$@" >&2
+cd /tmp/st/packages
+# A key the image does not trust reads "SIGNATURES NOT OK".
+rpm -K -- *.rpm | awk '!/: digests signatures OK$/ { print > "/dev/stderr"; bad = 1 }
+    END { exit bad }'
+for f in *.rpm; do
+    printf '%s %s\n' "$(rpm -qp --qf \
+        '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}' -- "$f")" \
+        "$(sha256sum <"$f" | cut -d ' ' -f 1)"
+done | sort
+EOF
+)
 
 # A lock's package by name, and version where held back, since pip and npm would
-# take an option or a URL in its place.
+# take an option or a URL in its place, and apt and dnf an option.
 pypi='pypi:[[:alnum:]]([[:alnum:]._-]*[[:alnum:]])?(==[0-9][[:alnum:]!.+_-]*)?'
 npm='npm:(@[[:alnum:]][[:alnum:]._~-]*/)?[[:alnum:]][[:alnum:]._~-]*(@[0-9][[:alnum:].+_-]*)?'
+debian='debian:[a-z0-9][a-z0-9+.-]+(=[0-9][[:alnum:].+~:-]*)?'
+fedora='fedora:[[:alnum:]_+]([[:alnum:]._+*~^-]*-[0-9]+:)?[[:alnum:]._+*~^-]*'
+# Fedora's Updates Archive, which keeps every update Fedora has published.
+# shellcheck disable=SC2016 # Expanded by dnf.
+archive_repo='[updates-archive]
+name=Fedora $releasever $basearch updates archive
+baseurl=https://fedoraproject-updates-archive.fedoraproject.org/fedora/$releasever/$basearch/
+cost=10000
+countme=0
+gpgcheck=1'
+
+# The newest run of snapshot.debian.org's ARCHIVE at least an hour old, since
+# snapshot can list a run before it serves it (Debian bug #979115).
+snapshot_run() {
+    local after run
+    after=$(jq -nr 'now - 7 * 86400 | strftime("%Y%m%d")')
+    run=$(fetch --url "https://snapshot.debian.org/mr/timestamp/?archive=$1&after=$after" |
+        jq -r --arg a "$1" '
+        [.result[$a][] | select(. < (now - 3600 | strftime("%Y%m%dT%H%M%SZ")))]
+        | last // empty')
+    [ -n "$run" ] || die "snapshot.debian.org lists no run of $1 for # TRACK $t"
+    echo "$run"
+}
+# Adds snapshot.debian.org's RUN of ARCHIVE to dist's sources, once.
+add_run() {
+    case $1 in
+    debian) [[ " $debian " == *" $2 "* ]] || debian+=" $2" ;;
+    debian-security) [[ " $security " == *" $2 "* ]] || security+=" $2" ;;
+    esac
+}
+# Writes $dir's lock of KIND SPEC... for each architecture, resolved in $image:
+# each variant's package database copied out unrun, since a foreign one's
+# binaries cannot run here, and resolved in the variant the daemon runs. $old
+# holds the URIs the lock's snapshot.sources named before.
+dist() {
+    local kind=$1 arch a cid out used="" u archive r
+    local db=/usr/lib/sysimage/rpm/rpmdb.sqlite script=$resolve_fedora repo=""
+    local debian security
+    shift
+    [ -n "${host:-}" ] || host=$(docker version -f '{{.Server.Arch}}')
+    local run=(docker run -i --rm --user 0 --platform "linux/$host"
+        --entrypoint sh "$image" -c)
+    if [ "$kind" = debian ]; then
+        db=/var/lib/dpkg/status script=$resolve_debian
+        # One pair of runs for every lock, so locks installed together agree.
+        if [ -z "${debian_run:-}" ]; then
+            debian_run=$(snapshot_run debian)
+            security_run=$(snapshot_run debian-security)
+        fi
+        debian=$debian_run security=$security_run
+        # A held version, which the newest runs may no longer list, from the
+        # runs the lock took it from, listed after the newest, so apt takes a
+        # version from an older run only where the newest lack it.
+        if [[ "$*" == *=* ]]; then
+            for u in $old; do
+                u=${u#http://snapshot.debian.org/archive/}
+                add_run "${u%/*}" "${u#*/}"
+            done
+        fi
+    else
+        printf '%s\n' "$archive_repo" >"$dir/archive.repo"
+        # A held version or pattern, which updates may no longer serve, from
+        # the archive too; a name such as java-21-openjdk reads as one, at no
+        # cost but time.
+        [[ ! "$*" =~ -[0-9]|[*:~^] ]] || repo=$archive_repo
+    fi
+    for arch in amd64 arm64; do
+        if [ "$kind" = debian ]; then
+            a=(lock "$debian" "$security" "$arch")
+        else
+            a=(x86_64 "$repo")
+            [ "$arch" = amd64 ] || a=(aarch64 "$repo")
+        fi
+        cid=$(docker create --platform "linux/$arch" "$image")
+        out=$(docker cp "$cid:$db" - | tar -xOf - |
+            "${run[@]}" "$script" sh "${a[@]}" "$@") || {
+            docker rm "$cid" >/dev/null
+            die "# TRACK $t failed to resolve for $arch"
+        }
+        docker rm "$cid" >/dev/null
+        grep -v '^run ' <<<"$out" >"$dir/$arch"
+        used+=$(sed -n 's/^run //p' <<<"$out")$'\n'
+    done
+    [ "$kind" = debian ] || return 0
+    # The newest runs, and an older one only while a held version comes from it.
+    debian=$debian_run security=$security_run
+    while read -r archive r; do
+        add_run "$archive" "$r"
+    done <<<"$used"
+    "${run[@]}" "$script" sh sources "$debian" "$security" \
+        </dev/null >"$dir/snapshot.sources"
+}
 
 usage() {
     echo "Usage: docker/upgrade [FILE... | --workflows FILE...]" >&2
@@ -73,7 +270,7 @@ for file; do
         "$file" | grep -vE \
         -e '^[0-9]+:# TRACK ((FROM|USES) [^[:space:]]+$|ARG [^[:space:]]+ github:)' \
         -e '^[0-9]+:# TRACK ARG [^[:space:]]+ sha256:https://[^[:space:]]+( https://[^[:space:]]+)?$' \
-        -e "^[0-9]+:# TRACK LOCK [[:alnum:]_][[:alnum:]_.-]*( from=[^[:space:]]+)?( ($pypi|$npm))+\$" |
+        -e "^[0-9]+:# TRACK LOCK [[:alnum:]_][[:alnum:]_.-]*( from=[^[:space:]]+)?( ($pypi|$npm|$debian|$fedora))+\$" |
         f=$file awk '{ print "docker/upgrade: " ENVIRON["f"] ":" $0 }' >&2 &&
         die "the TRACK line above is mistyped or fetches other than https://"
     mapfile -t lines <"$file"
@@ -158,8 +355,17 @@ for file; do
             links=$(git -C "$(dirname -- "$file")" ls-files -s -- \
                 "$(basename -- "$file").lock" | awk '$1 == 160000')
             [ -z "$links" ] || die "its .lock is or holds a submodule"
+            old=""
+            [ ! -e "$dir/snapshot.sources" ] ||
+                old=$(sed -n 's/^URIs://p' "$dir/snapshot.sources")
             rm -rf "$dir"
             mkdir -p "$dir"
+            case ${1%%:*} in
+            debian | fedora)
+                dist "${1%%:*}" "${@#*:}"
+                continue
+                ;;
+            esac
             # Run in a directory called NAME, which npm names its lock after.
             run=(docker run --rm --user 0 --entrypoint sh -w "/tmp/${w[1]}"
                 -e DEBIAN_FRONTEND=noninteractive "$image" -c "$resolve" sh
