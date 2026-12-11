@@ -46,6 +46,9 @@ fi
 compose_cmd=(docker-compose)
 # shellcheck disable=SC2034 # Read by the scripts that source this file.
 ansible_env=()
+# Empty, so lint/kubernetes gives kubeconform its own defaults.
+# shellcheck disable=SC2034 # Read by the scripts that source this file.
+kubeconform_args=()
 # lib/ holds submodules, linted in their own repositories, and vault files are
 # encrypted.
 # shellcheck disable=SC2034 # Read by the scripts that source this file.

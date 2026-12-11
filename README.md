@@ -100,9 +100,10 @@ actionlint_args=(-ignore '^unexpected key "queue" for "concurrency" section\.')
 compose_cmd=(docker-compose)
 ansible_env=()
 ansible_lint_args=(--strict --exclude lib/ --exclude 'group_vars/*/*vault.yml')
+kubeconform_args=()
 ```
 
-`jq_args` serves `json_files`, `jq_ordered_args` `json_ordered_files`, `yq_args` `yaml_files` and `workflow_files`, and `yq_unsorted_args` `yaml_unsorted_files`. `actionlint_args` ignores a `queue` key under `concurrency`, which GitHub documents and actionlint rejects (rhysd/actionlint#654), and also holds `-config-file .github/actionlint.yaml` where that file exists, since actionlint finds a config only beside `.git`, which the image leaves out; setting the array whole drops both. `compose_cmd` runs the standalone Compose, and `(docker compose)` the plugin. `ansible_env` holds `NAME=VALUE` words for ansible-lint's environment, such as `ANSIBLE_CONFIG=play/ansible.cfg`, and `ansible_lint_args` the options `ansible/test` and `ansible/format` give it before the paths: warnings failing, and `lib/` and `group_vars/*/*vault.yml` left out (*Checking Ansible*). Every other argument is fixed.
+`jq_args` serves `json_files`, `jq_ordered_args` `json_ordered_files`, `yq_args` `yaml_files` and `workflow_files`, and `yq_unsorted_args` `yaml_unsorted_files`. `actionlint_args` ignores a `queue` key under `concurrency`, which GitHub documents and actionlint rejects (rhysd/actionlint#654), and also holds `-config-file .github/actionlint.yaml` where that file exists, since actionlint finds a config only beside `.git`, which the image leaves out; setting the array whole drops both. `compose_cmd` runs the standalone Compose, and `(docker compose)` the plugin. `ansible_env` holds `NAME=VALUE` words for ansible-lint's environment, such as `ANSIBLE_CONFIG=play/ansible.cfg`, and `ansible_lint_args` the options `ansible/test` and `ansible/format` give it before the paths: warnings failing, and `lib/` and `group_vars/*/*vault.yml` left out (*Checking Ansible*). `kubeconform_args`, empty by default, is what `bin/lint` gives `lint/kubernetes`, any word of it replacing that script's defaults (*Checking Kubernetes manifests*). Every other argument is fixed.
 
 Any function `runner/core` defines may be defined again too; a `workflow_files` of the repository's own extends the default by calling `workflow_files_found`. To run a tool another way, leave its set undefined and run the tool through `check` from `lint_extra` and `format_extra`.
 
@@ -443,7 +444,7 @@ git ls-files -z '*.json' | lib/shell-common/lint/form-diff jq --sort-keys .
 
 ## Checking Kubernetes manifests
 
-`lint/kubernetes` reads NUL-separated manifest paths on stdin and gives each to kubeconform on its stdin, so a file with no `.yml`, `.yaml` or `.json` suffix, such as a secrets example, is checked too, under `-strict`, which refuses a duplicated key. It names each manifest kubeconform fails, and fails where any does.
+`lint/kubernetes [ARG...]` reads NUL-separated manifest paths on stdin and gives each to kubeconform on its stdin, so a file with no `.yml`, `.yaml` or `.json` suffix, such as a secrets example, is checked too. kubeconform takes each `ARG` or, where given none, `-strict`, which refuses a duplicated key, and the schemas in `/opt/kube-schemas/` below; `bin/lint` gives it `kubeconform_args`. It names each manifest kubeconform fails, and fails where any does.
 
 ```sh
 git ls-files -z '*.yaml' | lib/shell-common/lint/kubernetes
@@ -453,6 +454,14 @@ kubeconform reads its schemas from `/opt/kube-schemas/` in the image, one JSON f
 
 ```sh
 curl -fsSL --proto =https --proto-redir =https https://raw.githubusercontent.com/yannh/kubernetes-json-schema/COMMIT/vVERSION-standalone-strict/deployment-apps-v1.json -o /opt/kube-schemas/deployment-apps-v1.json
+```
+
+Schemas kept elsewhere, or other kubeconform options, take every argument in `kubeconform_args`, restating any default still wanted; with no `-schema-location`, kubeconform fetches its schemas over the network:
+
+```sh
+kubeconform_args=(-strict
+    -schema-location 'kube/schemas/{{.ResourceKind}}-{{.Group}}-{{.ResourceAPIVersion}}.json'
+    -schema-location 'kube/schemas/{{.ResourceKind}}{{.KindSuffix}}.json')
 ```
 
 ## Checking a release version

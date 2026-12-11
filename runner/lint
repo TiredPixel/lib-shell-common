@@ -79,7 +79,8 @@ fi
 
 if defines kube_files; then
     take kube 'checking %d Kubernetes manifest(s)'
-    check kubeconform "$lib/lint/kubernetes" < <(printf '%s\0' "${kube[@]}")
+    check kubeconform "$lib/lint/kubernetes" "${kubeconform_args[@]}" \
+        < <(printf '%s\0' "${kube[@]}")
 fi
 
 if defines json_files; then

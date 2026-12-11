@@ -1,30 +1,26 @@
 #!/usr/bin/env bash
 #
 # Gives kubeconform each manifest on stdin, since it passes over a named file
-# without a .yml, .yaml or .json suffix, such as a secrets example. -strict,
-# since only it rejects a duplicated key.
+# without a .yml, .yaml or .json suffix, such as a secrets example, with each
+# ARG, or where given none, -strict, since only it rejects a duplicated key, and
+# the schemas in /opt/kube-schemas/.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
 prog=lint/kubernetes
 
-usage() {
-    echo "Usage: $prog < PATHS" >&2
-    exit 2
-}
-
-[ $# -eq 0 ] || usage
-
 # A custom resource by its full group first, so two whose groups share a first
 # label never share a file, then a built-in by the yannh schemas' name.
 custom='/opt/kube-schemas/{{.ResourceKind}}-{{.Group}}-{{.ResourceAPIVersion}}.json'
 builtin='/opt/kube-schemas/{{.ResourceKind}}{{.KindSuffix}}.json'
+if [ $# -eq 0 ]; then
+    set -- -strict -schema-location "$custom" -schema-location "$builtin"
+fi
 invalid=0
 
 mapfile -d '' paths
 for f in "${paths[@]}"; do
-    if ! kubeconform -strict -schema-location "$custom" \
-        -schema-location "$builtin" - <"$f"; then
+    if ! kubeconform "$@" - <"$f"; then
         echo "$prog: $f: not valid" >&2
         invalid=1
     fi

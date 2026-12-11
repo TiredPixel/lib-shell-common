@@ -197,6 +197,21 @@ test_calls overrides jq '--indent 4 --sort-keys . a.json' '--indent 4 . o.json'
 test_calls overrides actionlint '-shellcheck= .github/workflows/build.yml'
 test_calls overrides ansible '--exclude lib/ --' ANSIBLE_CONFIG=
 
+# kubeconform's arguments are the repository's to change, replacing the
+# defaults.
+t=$(test_runner_tree kube-args)
+echo 'kind: Pod' >"$t/k.yaml"
+cat >"$t/bin/settings" <<'EOF'
+# shellcheck shell=bash
+kubeconform_args=(-schema-location 'k/{{.ResourceKind}}.json')
+kube_files() { printf '%s\0' k.yaml; }
+EOF
+test_check kube-args 0 '' 'lint: checking 1 workflow(s)
+lint: checking 1 Kubernetes manifest(s)
+lint/kubernetes: checked 1 file(s)' env -C "$t" "$script"
+test_calls kube-args kubeconform \
+    "-schema-location k/\\{\\{.ResourceKind\\}\\}.json -"
+
 # With no workflow directory, no tool is run, and a YAML file at the top of the
 # tree is not taken for a workflow.
 : >"$test_tmp/order.calls"
