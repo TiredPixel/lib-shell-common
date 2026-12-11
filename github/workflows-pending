@@ -28,6 +28,6 @@ pending=$(ls -A -- "$new")
 [ -n "$pending" ] || exit 0
 mapfile -t entries <<<"$pending"
 printf '%s\n' "${entries[@]/#/$prog: }" >&2
-echo "$prog: proposals pending in $new; approve them with" \
-    "$(dirname -- "$0")/workflows-approve" >&2
+echo "$prog: proposals pending in $new; approve them as lib-shell-common's" \
+    "README says under Approving workflows" >&2
 exit 1
