@@ -40,6 +40,22 @@ ok() {
     [ "$rc" -eq 0 ] || test_fail "$1" "exit $rc: $(<"$test_tmp/err")"
 }
 
+# Fails case $1 unless upgrade-pre refused, marking no upgrade begun.
+refused() {
+    run upgrade-pre
+    [ "$rc" -ne 0 ] || test_fail "$1" "upgrade-pre passed"
+    [ ! -e "$r/tmp/upgrading" ] || test_fail "$1" "the mark is left"
+}
+
+# upgrade-pre refuses a tracked edit, which upgrade-post would commit, and an
+# untracked file.
+echo '# edit' >>"$r/.github/workflows/build.yml"
+refused tracked
+git -C "$r" checkout -q -- .github/workflows/build.yml
+echo secret >"$r/.netrc"
+refused untracked
+rm "$r/.netrc"
+
 # Without upgrade-pre, upgrade-post commits nothing, and upgrade-discard reverts
 # a tracked edit but keeps an untracked proposal.
 head=$(git -C "$r" rev-parse HEAD)

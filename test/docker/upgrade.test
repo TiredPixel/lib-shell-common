@@ -225,6 +225,14 @@ printf '%s\n' "# TRACK USES o/b@main" "- uses: o/b@4" >.github/workflows/b.yml
 test_check unmoved 0 "" "" "$upgrade" --workflows .github/workflows/b.yml
 [ ! -e .github/workflows.new/b.yml ] || test_fail unmoved "a proposal was written"
 
+# A Dockerfile that is a symbolic link would carry the write out of the file.
+mv Dockerfile real
+ln -s real Dockerfile
+test_check linked-file 1 "" \
+    "docker/upgrade: Dockerfile: it or its .lock is a symbolic link" "$upgrade"
+rm Dockerfile
+mv real Dockerfile
+
 rm -r Dockerfile.lock
 ln -s .. Dockerfile.lock
 test_check linked-lock 1 "" \
