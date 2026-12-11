@@ -31,6 +31,11 @@
 #   head, headed ### and an emoji, then Codex Review for code or Codex Security
 #   Review for security, or neither for both, until a new commit, since nothing
 #   later on the same commit shows the findings resolved;
+# - fails where Codex posted a comment other than a summary, a receipt or its
+#   refusal of an account not linked to Codex and the summary has not changed
+#   since, from the same second on, such as its failure comment, which names no
+#   kind, or one of a form the gate does not know, until a new review changes
+#   the summary;
 # - waits where there is no summary, or line 2 of the newest one names another
 #   commit for the kind's review or gives it running;
 # - fails unless the summary's row for the kind, naming the head, gives the
@@ -217,6 +222,16 @@ runs=$(jq -cn --arg head "$head" --argjson codex "$codex" \
         | startswith("<!-- codex-pull-request-review-summary -->"))))
         as $summaries
     | ($summaries | last) as $latest
+    | ($latest.lastEditedAt // $latest.createdAt) as $changed
+    # A comment by Codex posted since the summary last changed, other than a
+    # summary, a receipt or its refusal of an account not linked to Codex, such
+    # as its failure comment, which names no kind. A time is greater than null,
+    # so with no summary every such comment counts.
+    | any($own[]; .createdAt >= $changed and (.body
+        | startswith("<!-- codex-pull-request-review-summary -->")
+          or startswith("<!-- codex-review-receipt:v1 -->\n")
+          or startswith("To use Codex here, [create a Codex account and connect to github](")
+        | not)) as $unknown
     | ($latest.body // "" | split("\n")) as $lines
     | ([try ($lines[1]
         | capture("^<!-- codex-review-state:v1 (?<j>.*) -->$").j | fromjson
@@ -253,6 +268,8 @@ runs=$(jq -cn --arg head "$head" --argjson codex "$codex" \
         ["failure", "several summaries", "Codex posted more than one review summary on this pull request, so the gate cannot tell which is its own. Open a new pull request."]
       elif $found then
         ["failure", "findings", "Codex reviewed \($short) with findings. Push a fix."]
+      elif $unknown then
+        ["failure", "unknown Codex comment", "Codex posted a failure, or a comment the gate does not know, and its summary has not changed since. Comment \($cmd) to try again."]
       elif $e.commit_sha != $head then
         [null, "waiting for Codex", "Codex has made no \($kind) review of \($short). Comment \($cmd) to start one."]
       elif $e.status == "running" then

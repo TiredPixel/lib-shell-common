@@ -3,7 +3,8 @@
 # gh is faked, answering each read from a file under $api and keeping each check
 # run posted. Each case starts from pull request 7 of o/p into main, whose rules
 # require both checks, open alone on $head, with no base change, comments or
-# reviews. The fixtures keep the form of Codex's summary and receipts.
+# reviews. The fixtures keep the form of Codex's summary, receipts and failure
+# comment.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -260,10 +261,30 @@ comment "$codex" "$(receipt code)" 2000-01-03T00:00:00Z
 comment "$codex" "$(receipt security "$old")" 2000-01-03T00:00:00Z
 receipt=$(receipt security)
 comment "$codex" "As asked:${receipt#'<!-- codex-review-receipt:v1 -->'}" \
-    2000-01-03T00:00:00Z
+    2000-01-01T00:00:00Z
 expect "a review requested by hand passes only with a clean receipt" 0 \
     "code success Codex review clean" \
     "security failure no clean receipt"
+
+comment "$codex" "$clean" 2000-01-02T00:00:00Z
+comment "$codex" "$(<"$fixtures/failure")" 2000-01-02T00:00:00Z
+expect "a failure by Codex from the second its summary changed fails" 0 \
+    "code failure unknown Codex comment" \
+    "security failure unknown Codex comment"
+
+comment "$codex" "$clean" 2000-01-02T00:00:00Z
+comment "$codex" "Looks fine." 2000-01-03T00:00:00Z
+expect "a comment by Codex of a form the gate does not know fails" 0 \
+    "code failure unknown Codex comment" \
+    "security failure unknown Codex comment"
+
+comment "$codex" "$(<"$fixtures/failure")" 2000-01-01T00:00:00Z
+comment "$codex" "$clean" 2000-01-02T00:00:00Z
+comment "$codex" "To use Codex here, [create a Codex account and connect to github](https://chatgpt.com/codex/cloud/settings/connectors)." \
+    2000-01-03T00:00:00Z
+expect "a failure before Codex's summary changed, or its refusal, passes" 0 \
+    "code success Codex review clean" \
+    "security success Codex review clean"
 
 odd=${clean/'false},"security'/'false,"has_blocking_findings":true},"security'}
 comment "$codex" "${odd/'"completed"} -->'/'"failed"} -->'}" \
