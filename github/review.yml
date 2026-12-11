@@ -53,7 +53,8 @@ name: Review
   # this event explicitly (lib-shell-common's README, Setting a repository up).
   pull_request_target:
     types:
-      # A change of base raises edited, which fails the checks.
+      # A change of base raises edited, which fails the checks for good: a new
+      # pull request is the remedy.
       - edited
       - opened
       - ready_for_review
