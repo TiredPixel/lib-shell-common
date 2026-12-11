@@ -162,7 +162,7 @@ UPGRADE_SUBMODULES = lib/shell-common
 # change and the upgrade runs the library. The mark lets upgrade-post commit,
 # and upgrade-discard remove untracked files, only once an upgrade has begun.
 upgrade-pre:
-	test -z "$$(git status --porcelain --ignore-submodules=all)"
+	test -z "$$(git status --porcelain --untracked-files=normal --ignore-submodules=all)"
 	git submodule sync $(UPGRADE_SUBMODULES) && git submodule update --init --checkout --recursive $(UPGRADE_SUBMODULES)
 	test -z "$$(git -C lib/shell-common status --porcelain --untracked-files=normal)"
 	mkdir -p tmp && touch tmp/upgrading
@@ -745,7 +745,7 @@ A repository that also pins a `Dockerfile` and workflows of its own (*Upgrading 
 UPGRADE_SUBMODULES = lib/shell-common
 
 upgrade-pre:
-	test -z "$$(git status --porcelain)"
+	test -z "$$(git status --porcelain --untracked-files=normal)"
 	git submodule sync $(UPGRADE_SUBMODULES) && git submodule update --init --checkout --recursive $(UPGRADE_SUBMODULES)
 	test -z "$$(git -C lib/shell-common status --porcelain --untracked-files=normal)"
 	mkdir -p tmp && touch tmp/upgrading

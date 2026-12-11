@@ -22,11 +22,16 @@ push) echo "fake docker: pushed $2" ;;
 *) exit 2 ;;
 esac'
 # HEAD is on branch a/b, or FAKE_BRANCH, "HEAD" where that is the detached state
-# at 1a2b3c4, with status FAKE_STATUS, and described as FAKE_DESCRIBE; the real
-# git lists the files it tracks.
+# at 1a2b3c4, with status FAKE_STATUS, or the real git's where REAL_STATUS is
+# set, and described as FAKE_DESCRIBE; the real git lists the files it tracks.
 # shellcheck disable=SC2016 # The fake expands it.
 test_stub git 'case $* in
-*status*) printf %s "${FAKE_STATUS:-}" ;;
+*status*)
+    if [ -n "${REAL_STATUS-}" ]; then
+        exec '"$(printf %q "$real_git")"' "$@"
+    fi
+    printf %s "${FAKE_STATUS:-}"
+    ;;
 "ls-files --recurse-submodules -- "*) exec '"$(printf %q "$real_git")"' "$@" ;;
 "rev-parse --abbrev-ref HEAD") echo "${FAKE_BRANCH:-a/b}" ;;
 "rev-parse --short HEAD") echo 1a2b3c4 ;;
@@ -146,6 +151,17 @@ FAKE_BRANCH=v1 init_detached=commit check release-push-env 1 "" "" \
 FAKE_STATUS=$' M t\n?? u' check changed-push 1 "" "" \
     $'docker/build: refusing to push, since the tree has changes:\n M t\n?? u' \
     dev --push
+
+# An untracked file is a change whatever status.showUntrackedFiles says.
+mkdir -- "$test_tmp/hidden"
+cd "$test_tmp/hidden"
+"$real_git" init -q
+"$real_git" config status.showUntrackedFiles no
+touch -- secret
+REAL_STATUS=1 check hidden-push 1 "" "" \
+    $'docker/build: refusing to push, since the tree has changes:\n?? secret' \
+    dev --push
+cd "$project"
 
 # A pushed image's Dockerfile, any FILE.dockerignore beside it and context,
 # links resolved, are paths git tracks, checked before docker is called. The

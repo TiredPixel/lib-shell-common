@@ -5,8 +5,13 @@ shopt -s inherit_errexit failglob
 root=$(readlink -f "$(dirname "$0")/../..")
 # shellcheck source=testing/harness
 source "$root/testing/harness"
+# shellcheck source=test/helpers
+source "$root/test/helpers"
 
 dir=$root/docker
+real_git=$(command -v git)
+# shellcheck disable=SC2119 # No key beyond its defaults.
+test_git_sandbox
 
 # shellcheck disable=SC2016 # The fake expands it.
 test_stub docker 'case $1 in
@@ -19,12 +24,18 @@ push) echo "fake docker: pushed $2" ;;
 *) exit 2 ;;
 esac'
 # HEAD is on branch FAKE_BRANCH, "HEAD" where that is the detached state at
-# 1a2b3c4, with status FAKE_STATUS, and described as FAKE_DESCRIBE, its latest
-# annotated tag being FAKE_RELEASE; where that is empty, both fail as with no
-# annotated tag. Every path but FAKE_UNTRACKED is tracked.
+# 1a2b3c4, with status FAKE_STATUS, or the real git's where REAL_STATUS is set,
+# and described as FAKE_DESCRIBE, its latest annotated tag being FAKE_RELEASE;
+# where that is empty, both fail as with no annotated tag. Every path but
+# FAKE_UNTRACKED is tracked.
 # shellcheck disable=SC2016 # The fake expands it.
 test_stub git 'case $* in
-*status*) printf %s "${FAKE_STATUS:-}" ;;
+*status*)
+    if [ -n "${REAL_STATUS-}" ]; then
+        exec '"$(printf %q "$real_git")"' "$@"
+    fi
+    printf %s "${FAKE_STATUS:-}"
+    ;;
 "ls-files --recurse-submodules -- "*)
     shift 3
     for p; do
@@ -135,6 +146,16 @@ check past-release 0 a/b 1.2.3-4-gabcdef0 1.2.3 "$calls"
 want_out=""
 want_err=$'docker/build-tags: refusing to push, since the tree has changes:\n M t\n?? u'
 check changed-push 1 a/b 1.2.3 1.2.3 "" FAKE_STATUS=$' M t\n?? u'
+
+# An untracked file is a change whatever status.showUntrackedFiles says.
+mkdir -- "$test_tmp/hidden"
+cd "$test_tmp/hidden"
+"$real_git" init -q
+"$real_git" config status.showUntrackedFiles no
+touch -- secret
+want_err=$'docker/build-tags: refusing to push, since the tree has changes:\n?? secret'
+check hidden-push 1 a/b 1.2.3 1.2.3 "" REAL_STATUS=1
+cd "$project"
 
 # On a tag push the branch tag is the release, so it is a tag once.
 expect 1.2 1.2 1

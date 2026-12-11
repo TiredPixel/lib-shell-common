@@ -13,7 +13,7 @@ test:
 # lets upgrade-post commit, and upgrade-discard remove untracked files, only
 # once an upgrade has begun.
 upgrade-pre:
-	test -z "$$(git status --porcelain)"
+	test -z "$$(git status --porcelain --untracked-files=normal)"
 	mkdir -p tmp && touch tmp/upgrading
 	docker/upgrade Dockerfile .github/workflows/*.yml github/review.yml
 # One step at a time even under -j, since each needs the one before it done.
