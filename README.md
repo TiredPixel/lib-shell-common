@@ -82,7 +82,7 @@ lint_extra() {
 }
 ```
 
-`bin/format` writes to the tree through the mounts of the Compose service it runs in; what it writes anywhere else stays in the container's copy. The service mounts each directory and top-level file the format passes write, `.github` among them where the repository has workflows. A formatter can read all a mount holds, so the service has no network:
+`bin/format` writes to the tree through the mounts of the Compose service it runs in; what it writes anywhere else stays in the container's copy. The service mounts each directory and top-level file the format passes write, `.github` among them where the repository has workflows. A formatter can read all a mount holds, so the service has no network and mounts no directory holding an untracked credential, and it mounts again read-only each make file inside a mounted directory, since the host's next `make` runs it:
 
 ```yaml
 services:
@@ -93,6 +93,7 @@ services:
       - ./Dockerfile:/home/x/r/Dockerfile
       - ./bin:/home/x/r/bin
       - ./src:/home/x/r/src
+      - ./src/Makefile:/home/x/r/src/Makefile:ro
 ```
 
 ```make
