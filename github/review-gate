@@ -15,11 +15,12 @@
 # has a line opening with the kind's clean text and one naming the head's first
 # 10 hex digits as the reviewed commit. Each check, in this order:
 #
-# - fails where any Codex comment was ever deleted, since that can bring back an
-#   older clean summary, or has a version in its edit history by someone else,
-#   or deleted, since an edit can forge any of them and Codex's own later edit
-#   can carry the forgery on; a deleted comment whose author GitHub does not
-#   name counts as Codex's;
+# - fails where any Codex comment was ever deleted, by anyone, since Codex's
+#   comments are the review's record; a deleted comment whose author GitHub does
+#   not name counts as Codex's;
+# - fails where any Codex comment has a version in its edit history by someone
+#   else, or deleted, since an edit can forge any of them and Codex's own later
+#   edit can carry the forgery on;
 # - fails where the base has ever changed, since a review read the diff against
 #   the base of its time: a retargeted pull request needs a new one;
 # - waits while another open pull request has the same head, since check runs
@@ -51,10 +52,10 @@
 #   a form the gate does not know never passes.
 #
 # A submitted review cannot be deleted, and a deleted Codex comment fails the
-# checks for good, so deleting cannot bring back an older clean result. A run
-# failing once it has read the head, as where its token cannot read the pull
-# request's deleted comments, posts both checks failed, or those required once
-# it has read the rules, so an earlier pass on that head does not stand.
+# checks for good, so a pass rests on Codex's whole record of the pull request.
+# A run failing once it has read the head, as where its token cannot read the
+# pull request's deleted comments, posts both checks failed, or those required
+# once it has read the rules, so an earlier pass on that head does not stand.
 #
 # The gate cannot close three windows, each lasting until a later run posts. A
 # pull request opened on a head that already passes carries that pass until its
@@ -257,7 +258,7 @@ runs=$(jq -cn --arg head "$head" --argjson codex "$codex" \
             and any(. == "**Reviewed commit:** `\($short)`"))) as $cleared
     | ([$state["\($kind)_review"] | objects] | first) as $e
     | (if $erased then
-        ["failure", "comment deleted", "A comment by Codex on this pull request was deleted, so an older result could stand for a newer one. Open a new pull request."]
+        ["failure", "comment deleted", "A comment by Codex on this pull request was deleted, so Codex\u0027s record of its review is incomplete. Open a new pull request."]
       elif $edited != null then
         ["failure", "edited by someone else", "Codex\u0027s comment \($edited.databaseId) has a version by someone else, or deleted. Open a new pull request."]
       elif $based > 0 then
