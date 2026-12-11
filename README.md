@@ -511,6 +511,8 @@ TRUSTED/github/workflows-approve
 
 The details, and the windows the gate cannot close, are at the top of `github/review-gate`.
 
+Codex reports a review by posting it on the pull request, and OpenAI's documentation of its GitHub integration describes no check, commit status or approving review from it (read 2026-12-11), so no ruleset can require a clean one; the gate reads what Codex posts and turns it into checks a ruleset can require, a clean review of each kind on the exact commit to be merged, lost with each new commit. What Codex posts is thus the review's record: a deletion by anyone, as far as GitHub shows it, or an edit by anyone but Codex, fails the checks for good. Should Codex offer code and security reviews that start unasked on every pull request, whoever opens it, bots included, report only as checks that block a merge as a failed build does, with no comments, and come within a subscription rather than billing by token, a ruleset could use those instead, and the gate would be retired with its workflow, the review app, and the `review` environment that holds the app's key.
+
 The gate starts no review: a person comments `@codex review` on the pull request, or `@codex security review` for the security review alone, as the check's summary says.
 
 A check run counts towards a required check only when it comes from the GitHub App the rule names, which a workflow's own token is not, so the checks are posted with a token of a review app allowed to write checks and read pull requests and metadata, and nothing else.
