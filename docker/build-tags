@@ -4,12 +4,13 @@ shopt -s inherit_errexit failglob
 
 prog=docker/build-tags
 
-push=""
-if [ $# -eq 1 ] && [ "$1" = --push ]; then
-    push=1
-elif [ $# -ne 0 ]; then
-    echo "Usage: $prog [--push]" >&2
+if ! [[ $# -eq 1 && ($1 == --push || $1 == --no-push) ]]; then
+    echo "Usage: $prog --push | --no-push" >&2
     exit 2
+fi
+push=""
+if [ "$1" = --push ]; then
+    push=1
 fi
 
 dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")

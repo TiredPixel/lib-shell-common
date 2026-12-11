@@ -45,24 +45,24 @@ mkdir -- "$test_tmp/project"
 echo r/x >"$test_tmp/project/.dockerrepo"
 cd "$test_tmp/project"
 
-# Runs docker/build-tags, with --push where push is set, HEAD on branch $3,
-# described as $4 with latest annotated tag $5, and the environment after $6,
-# and checks its status is $2, docker was called as $6 has it, a line to a call,
-# and its stdout and stderr are want_out and want_err.
+# Runs docker/build-tags with argument push, HEAD on branch $3, described as $4
+# with latest annotated tag $5, and the environment after $6, and checks its
+# status is $2, docker was called as $6 has it, a line to a call, and its stdout
+# and stderr are want_out and want_err.
 check() {
     local calls=$6
     test_check "$1" "$2" "$want_out" "$want_err" env -u CIRCLE_BRANCH \
         -u CIRCLE_TAG -u GITHUB_HEAD_REF -u GITHUB_REF_NAME -u GITHUB_REF_TYPE -u GITHUB_BASE_REF \
         -u FAKE_BUILD \
         FAKE_BRANCH="$3" FAKE_DESCRIBE="$4" FAKE_RELEASE="$5" "${@:7}" \
-        "$dir/build-tags" ${push:+--push}
+        "$dir/build-tags" "$push"
     test_calls "$1" docker ${calls:+"$calls"}
 }
 
 # Sets calls to the docker calls for a build stamped $1 and tagged with the tags
 # after it, in order, cached from base's images too where base is set, each
-# pushed in turn where push is set, and want_out and want_err to what a run that
-# goes through prints.
+# pushed in turn where push is --push, and want_out and want_err to what a run
+# that goes through prints.
 expect() {
     local version=$1 tag
     shift
@@ -80,7 +80,7 @@ expect() {
     calls+=" --build-arg IMAGE_SOURCE=https://github.com/o/r ."
     want_out=r/x:$1
     want_err="fake docker: building"$'\n'"fake docker: built"
-    if [ -n "$push" ]; then
+    if [ "$push" = --push ]; then
         for tag in "$@"; do
             calls+=$'\n'"push r/x:$tag"
             want_err+=$'\n'"fake docker: pushed r/x:$tag"
@@ -88,7 +88,7 @@ expect() {
     fi
 }
 
-push=1
+push=--push
 base=""
 
 # On a plain version release, the release and each shorter prefix are tags too,
@@ -146,9 +146,9 @@ want_out=""
 want_err="fake docker: building"$'\n'"fake docker: built"
 check build-fails 3 a/b 1.2 1.2 "${calls%%$'\n'*}" FAKE_BUILD=3
 
-push=""
+push=--no-push
 
-# Without --push, a release still adds its tags, and nothing is pushed.
+# With --no-push, a release still adds its tags, and nothing is pushed.
 expect 1.2 a-b 1.2 1
 check nopush-on-release 0 a/b 1.2 1.2 "$calls"
 
@@ -164,7 +164,8 @@ check nopush-changed 0 a/b 1.2.3 1.2.3 "$calls" FAKE_STATUS="?? u"
 expect 1.2-3-gabcdef0 1a2b3c4
 check nopush-detached 0 HEAD 1.2-3-gabcdef0 1.2 "$calls"
 
-usage="docker/build-tags [--push]"
+usage="docker/build-tags --push | --no-push"
+test_usage bare "$usage" "$dir/build-tags"
 test_usage argument "$usage" "$dir/build-tags" --help
 test_usage push-twice "$usage" "$dir/build-tags" --push --push
 
