@@ -44,11 +44,17 @@ for fake in project/submodule-upgrade docker/upgrade; do
     printf '#!/bin/sh\n' >"$w/lib.up/$fake"
     chmod +x "$w/lib.up/$fake"
 done
+# Writes a file new to the tree, as a first lock would be.
+mkdir "$w/lib.up/terraform"
+printf '#!/bin/sh\necho lock >.terraform.lock.hcl\n' >"$w/lib.up/terraform/upgrade"
+chmod +x "$w/lib.up/terraform/upgrade"
 git -C "$w/lib.up" add -A
 git -C "$w/lib.up" commit -q -m fakes
 git -C "$w/lib.up" push -q
 git init -q "$w/app"
 git -C "$w/app" submodule add -q "$w/lib.git" lib/shell-common
+mkdir -p "$w/app/Dockerfile.lock/x"
+echo x >"$w/app/Dockerfile.lock/x/requirements.txt"
 makefile upgrade-providers: "$w/app"
 upcommit lib on
 git -C "$w/app/lib/shell-common" pull -q
@@ -71,6 +77,15 @@ if make -s -C "$w/app" upgrade-pre >"$test_tmp/out" 2>&1; then
 fi
 [ ! -e "$w/app/tmp/upgrading" ] || test_fail edited-lib "the mark is left"
 rm "$w/app/lib/shell-common/stray"
+
+# A file a step of the repository's own writes is committed with the pins.
+for target in upgrade-pre upgrade-providers upgrade-post; do
+    ok step "$w/app" "$target"
+done
+[ "$(git -C "$w/app" log -1 --format=%s)" = 'Upgrade pins' ] ||
+    test_fail step "no commit"
+[ -z "$(git -C "$w/app" status --porcelain)" ] ||
+    test_fail step "status is $(git -C "$w/app" status --porcelain)"
 
 # A sweep's upgrade-post leaves the listed projects' pointers for a release to
 # commit.

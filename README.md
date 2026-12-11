@@ -120,6 +120,7 @@ upgrade-pre:
 	lib/shell-common/docker/upgrade Dockerfile .github/workflows/*.yml
 upgrade-providers:
 	lib/shell-common/terraform/upgrade linux_amd64 darwin_arm64
+	git add -A -- .terraform.lock.hcl
 # One step at a time even under -j, since each needs the one before it done.
 upgrade:
 	$(MAKE) upgrade-pre
@@ -151,7 +152,7 @@ upgrade-discard:
 
 `upgrade-pre` refuses a tree with changes, untracked files included. It passes over submodules, since a sweep from a repository holding this one moves them first (*Working across projects*), so a second check refuses changes inside `lib/shell-common`, which the upgrade runs, once the `git submodule` line has made it a repository. It marks the upgrade begun in `tmp/upgrading`, which the repository's `.gitignore` keeps out by naming `/tmp/`. The `git submodule` line checks each submodule out at the URL `.gitmodules` names, so a fresh clone has the library to run. `project/submodule-upgrade` moves each submodule, fast-forward only, to the head of its origin's default branch, and `docker/upgrade` re-pins the files named (*Pinning versions*).
 
-A repository with no lock drops `Dockerfile.lock` from the `git add` line, since `git add` refuses a path matching nothing, and a step of the repository's own that writes a new file adds it in its own recipe.
+A repository with no lock drops `Dockerfile.lock` from the `git add` line, since `git add` refuses a path matching nothing. A step of the repository's own ends by adding what it writes with `git add -A -- PATH...`, as `upgrade-providers` does, so a file it creates is committed with the pins and removed by `upgrade-discard`.
 
 Where a step of the repository's own stops, fix it, then rerun it and each step after it, then finish. Where the build or tests fail, fix them, then finish. To finish:
 
@@ -159,7 +160,7 @@ Where a step of the repository's own stops, fix it, then rerun it and each step 
 make upgrade-post
 ```
 
-To abandon the upgrade instead, which discards every change to a tracked file, returns each submodule to the commit the tree records and removes what `docker/upgrade` wrote:
+To abandon the upgrade instead, which discards every change to a tracked file, a file a step added included, returns each submodule to the commit the tree records and removes what `docker/upgrade` wrote:
 
 ```sh
 make upgrade-discard
