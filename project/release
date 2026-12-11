@@ -5,7 +5,9 @@
 # TAG", signs TAG where it is not on HEAD, and pushes it with HEAD as BRANCH,
 # atomically per project, once origin says the branch push fast-forwards, so
 # nothing is pulled in; --check stops there, having only fetched. Each step
-# passes over what is done, so running a failed release again finishes it.
+# passes over what is done, so running a failed release again finishes it. Given
+# no TAG, it refuses a HEAD released, or part-way, with nothing moved since,
+# naming the tag that finishes it.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -23,15 +25,39 @@ if [ $# -eq 0 ] || [ $# -gt 2 ] || [[ $1 == "" || $1 == -* ]] ||
     exit 2
 fi
 branch=$1
-if [ $# -eq 1 ]; then
-    tag=$("$dir/tag-next")
-    echo "$prog: releasing $tag" >&2
-else
-    tag=$2
-fi
 
 toplevel=$(git rev-parse --show-toplevel)
 cd "$toplevel"
+
+if [ $# -eq 2 ]; then
+    tag=$2
+else
+    # With nothing moved, a HEAD whose subject is "Release X", as a release that
+    # moved pointers commits, or carrying a MAJOR.MINOR tag is released, or
+    # part-way, and tag-next would tag the same commits again. git diff, unlike
+    # diff-index, refreshes the index, so a file only touched reads unchanged.
+    moved=$(git diff --name-only --ignore-submodules=dirty HEAD)
+    if [ -z "$moved" ]; then
+        subject=$(git log -1 --no-show-signature --format=%s)
+        released=$(git tag -l --no-column --points-at HEAD |
+            awk '/^[0-9]+\.[0-9]+$/' | sort -V | tail -n 1)
+        if [[ $subject =~ ^Release\ ([^ ]*[0-9][^ ]*)$ ]]; then
+            released=${BASH_REMATCH[1]}
+        fi
+        if [ -n "$released" ]; then
+            echo "$prog: HEAD is released as $released, or part-way, with" \
+                "nothing moved since, so give that tag:" \
+                "$prog ${check:+--check }$branch $released" >&2
+            exit 1
+        fi
+    fi
+    tag=$("$dir/tag-next")
+    if [ -n "$check" ]; then
+        echo "$prog: checking $tag" >&2
+    else
+        echo "$prog: releasing $tag" >&2
+    fi
+fi
 
 # Refuses work other than submodule pointers, printing it; a merge, cherry-pick,
 # revert, rebase, am or bisect in progress, which the release would complete or
