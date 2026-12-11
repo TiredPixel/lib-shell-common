@@ -153,10 +153,12 @@ done | sort
 EOF
 )
 
-# A lock's package by name, and version where held back, since pip and npm would
-# take an option or a URL in its place, and apt and dnf an option.
-pypi='pypi:[[:alnum:]]([[:alnum:]._-]*[[:alnum:]])?(==[0-9][[:alnum:]!.+_-]*)?'
-npm='npm:(@[[:alnum:]][[:alnum:]._~-]*/)?[[:alnum:]][[:alnum:]._~-]*(@[0-9][[:alnum:].+_-]*)?'
+# A lock's package in its registry's own syntax, held back by a version or range
+# there, with no space and never an option, a URL or a path, which its tool would
+# take in a package's place.
+pypi_version='(~=|===|==|!=|<=|>=|<|>)[[:alnum:]!.+*_-]+'
+pypi="pypi:[[:alnum:]]([[:alnum:]._-]*[[:alnum:]])?(\\[[[:alnum:]._,-]+\\])?($pypi_version(,$pypi_version)*)?"
+npm='npm:(@[[:alnum:]][[:alnum:]._~-]*/)?[[:alnum:]][[:alnum:]._~-]*(@[[:alnum:].+_~^<>=*|-]+)?'
 debian='debian:[a-z0-9][a-z0-9+.-]+(=[0-9][[:alnum:].+~:-]*)?'
 fedora='fedora:[[:alnum:]_+]([[:alnum:]._+*~^-]*-[0-9]+:)?[[:alnum:]._+*~^-]*'
 # Fedora's Updates Archive, which keeps every update Fedora has published.
@@ -268,7 +270,7 @@ for file; do
     fi
     grep -inE '^[[:space:]]*#[[:space:]]*track[-_[:space:]]*(from|arg|uses|lock)s?([^[:alnum:]_]|$)' \
         "$file" | grep -vE \
-        -e '^[0-9]+:# TRACK ((FROM|USES) [^[:space:]]+$|ARG [^[:space:]]+ github:)' \
+        -e '^[0-9]+:# TRACK ((FROM|USES) [^[:space:]]+|ARG [^[:space:]]+ github:[[:alnum:]._-]+/[[:alnum:]._-]+(@[0-9][0-9.]*)?)$' \
         -e '^[0-9]+:# TRACK ARG [^[:space:]]+ sha256:https://[^[:space:]]+( https://[^[:space:]]+)?$' \
         -e "^[0-9]+:# TRACK LOCK [[:alnum:]_][[:alnum:]_.-]*( from=[^[:space:]]+)?( ($pypi|$npm|$debian|$fedora))+\$" |
         f=$file awk '{ print "docker/upgrade: " ENVIRON["f"] ":" $0 }' >&2 &&
@@ -304,6 +306,15 @@ for file; do
             re="FROM[[:space:]]+(--[^[:space:]]+[[:space:]]+)*${w[1]%:*}"
             # Any other FROM of it, or any continued FROM, would keep its pin.
             named="^[[:space:]]*(${re//./\\.}([[:space:]:@]|$)|FROM[[:space:]].*\\\\$)"
+            ;;
+        "ARG github:"*@*)
+            # The highest plain version of the repository's tags that is the
+            # prefix or starts with it and a dot, a pre-release never.
+            ref=${w[2]#github:}
+            value=$(git ls-remote --tags --refs "https://github.com/${ref%@*}" |
+                awk -v p="${ref#*@}" '{ t = $2; sub(/^refs\/tags\/v?/, "", t) }
+                t ~ /^[0-9]+(\.[0-9]+)*$/ && (t == p || index(t, p ".") == 1) { print t }' |
+                sort -t . -k 1,1n -k 2,2n -k 3,3n -k 4,4n | tail -n 1)
             ;;
         "ARG github:"*)
             url=$(fetch -o /dev/null -w '%{redirect_url}' \

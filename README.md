@@ -289,12 +289,11 @@ An upgrade never edits these files, so a repository brings them into line by han
 `docker/upgrade [FILE...]` re-pins each `# TRACK` comment line of each file named, `Dockerfile` by default, and rewrites the file in place where a pin moved. `--workflows` before the files changes nothing. The run fails where a file named or its `FILE.lock` is a symbolic link, or `FILE.lock` is or holds a submodule, which would keep the lock it pins. A `# TRACK` line not of these forms, or a comment such as `# track from` that reads as a mistyped one, fails the run, as does one that finds nothing, matches no line or tracks what another already does:
 
 - `# TRACK FROM IMAGE:TAG`: each `FROM IMAGE`, in any case, with or without options such as `--platform` before it, takes `IMAGE@DIGEST`, the digest `docker pull IMAGE:TAG` gives now; any other `FROM` of `IMAGE`, such as one with no tag, and any `FROM` continued over lines fail the run
-- `# TRACK ARG VAR github:OWNER/REPO`: `ARG VAR=` takes the tag of the repository's latest GitHub release, its leading `v` dropped
+- `# TRACK ARG VAR github:OWNER/REPO[@VERSION]`: `ARG VAR=` takes the tag of the repository's latest GitHub release, its leading `v` dropped, or with `@VERSION` the highest of its tags that is `VERSION` or starts with it and a dot, a pre-release never (*Holding a pin back*)
 - `# TRACK ARG VAR sha256:URL`: `ARG VAR=` takes the SHA-256 of what `URL` serves
 - `# TRACK ARG VAR sha256:URL SUMS`: `ARG VAR=` takes the hash the checksums file at `SUMS` gives for the file `URL` names, in `sha256sum`'s form or BSD's
 - `# TRACK USES OWNER/REPO@REF`: each `uses:` of that repository's action, or of an action or reusable workflow in it, `OWNER/REPO` in any case, takes the commit the tag `REF` names now or, where there is no such tag, the commit its branch `REF` holds, dropping any comment after it, which would go stale; any other line holding `uses:` that names `OWNER/REPO`, such as a quoted one, fails the run
-- `# TRACK LOCK NAME [from=IMAGE:TAG] pypi:PACKAGE[==VERSION]...` or `npm:PACKAGE[@VERSION]...`: the lock `NAME`, each `PACKAGE` a package's name, never an option or a URL (*Locking Python and npm tools*)
-- `# TRACK LOCK NAME [from=IMAGE:TAG] debian:PACKAGE[=VERSION]...` or `fedora:SPEC...`: the lock `NAME` of distribution packages, each `PACKAGE` a package's name and each `SPEC` one in dnf's own form, such as `jq` or `jq-1.8.1-2.fc44`, never an option (*Locking distribution packages*)
+- `# TRACK LOCK NAME [from=IMAGE:TAG] REGISTRY:SPEC...`: the lock `NAME`, `REGISTRY` one of `pypi`, `npm`, `debian` and `fedora` on each line, and each `SPEC` a package in its tool's own syntax, held back there by a version or range (*Holding a pin back*), with no space and never an option, a URL or a path (*Locking Python and npm tools*, *Locking distribution packages*)
 
 `URL` and `SUMS` start `https://`, and curl and git fetch over https alone, redirects included.
 
@@ -334,7 +333,7 @@ A lock resolves in a container of the image that will install it, with that imag
 # TRACK LOCK mdformat from=docker.io/library/python:3.13-slim pypi:mdformat pypi:mdformat-gfm
 ```
 
-npm resolves with `--engine-strict`, so a lock is refused where a package it holds declares `engines` the image's Node or npm do not meet, as `npm ci --engine-strict` would refuse it at the build; the package, or the whole lock, is then held back (*Holding a pin back*), or the image moved to a newer Node or npm.
+npm resolves with `--engine-strict`, so a lock is refused where a package it holds declares `engines` the image's Node or npm do not meet, as `npm ci --engine-strict` would refuse it at the build; the package is then held back (*Holding a pin back*), or the image moved to a newer Node or npm.
 
 `docker/upgrade` writes the first lock, as it moves every other pin, and the lock is committed with the `Dockerfile`:
 
@@ -521,26 +520,23 @@ Each entry gives the switch that turns off an automatic behaviour of a tool the 
 
 ## Holding a pin back
 
-A value written by hand stays until the next upgrade moves it to what its `TRACK` line names then, unless it is held back; `make upgrade-pre` refuses a tree with changes, so a hand edit is committed first.
+A pin is held back by narrowing its `# TRACK` line, with a comment above saying why, and released by widening it again; the line stays, so the pin is still seen to be tracked, and each upgrade moves it within what the line allows:
 
-A `FROM` is held back by removing its `# TRACK FROM` line, which frees every `FROM` of that image, and writing a comment beside it saying why. A lock resolving in that image then stops the upgrade, so it is held back too, by removing its `# TRACK LOCK` line (below).
-
-A version is held back by removing its `# TRACK ARG` line and writing a comment beside its `ARG` saying why; each `sha256:` pin naming it as `${VAR}` then keeps to it.
-
-An action is held back by removing its `# TRACK USES` line, which frees every `uses:` of it in that file, and writing a comment above saying why.
-
-A package is held back by `==VERSION` for PyPI, `@VERSION` for npm, `=VERSION` for Debian or dnf's own `-VERSION-RELEASE` or a pattern such as `-1.8*` for Fedora on its `# TRACK LOCK` line, with a comment above saying why:
+- an image by a narrower tag, such as `# TRACK FROM docker.io/library/debian:13.2`
+- an action by a narrower tag, such as `# TRACK USES actions/checkout@v7.1.0`
+- a version by a version prefix, such as `# TRACK ARG ACTIONLINT_VERSION github:rhysd/actionlint@1.7`, each `sha256:` pin naming it as `${VAR}` keeping step
+- a lock's package by a version or range in its tool's own syntax: pip's `==`, `~=` or `>=0.7,<0.8`, npm's `@9.0.0` or `@^9`, apt's `=VERSION`, and dnf's `-VERSION-RELEASE` or a pattern such as `-1.8*`
 
 ```dockerfile
-# snazzy held at 9.0.0: REASON.
-# TRACK LOCK js npm:semistandard npm:snazzy@9.0.0
+# snazzy 10 breaks our config: REASON.
+# TRACK LOCK js npm:semistandard npm:snazzy@^9
 # jq held at 1.7.1-6+deb13u3: REASON.
 # TRACK LOCK tools debian:git debian:jq=1.7.1-6+deb13u3 debian:libjq1=1.7.1-6+deb13u3
 ```
 
 A held Debian version is one the newest runs list or one the lock already holds: a line holding a version resolves against the runs the lock's `snapshot.sources` named too, and the new `snapshot.sources` keeps an older run only while a locked file comes from it. A version is therefore held before an upgrade replaces it, or after `make upgrade-discard` undoes one that did (*Upgrading the library*). apt takes an older version of a dependency only where it is held too, so a held package's dependencies that require its exact version, such as `jq`'s `libjq1`, are held on the same line. A Fedora spec giving a version or pattern resolves against the Updates Archive too, so an older version is still found.
 
-A whole lock is held back by removing its `# TRACK LOCK` line and writing a comment beside its install saying why; `docker/upgrade` then neither reads nor writes its directory. That is also how a project keeps settings of its own in a lock, such as an npm `overrides` entry or a pip `--extra-index-url` line, since an upgrade rebuilds a tracked lock whole and keeps nothing else of it.
+A value edited by hand, in the file or its lock, builds as committed until the next upgrade rewrites it, which the upgrade's diff shows; `make upgrade-pre` refuses a tree with changes, so a hand edit is committed first. A lock with settings of its own, such as an npm `overrides` entry or a pip `--extra-index-url` line, has no `# TRACK LOCK` line, since an upgrade rebuilds a tracked lock whole and keeps nothing else of it; `docker/upgrade` then neither reads nor writes its directory.
 
 ## Checking a file's form
 
