@@ -200,6 +200,7 @@ An old `make upgrade` stops once it has moved the submodules, at `docker/upgrade
 - `project/release-branch-ready BRANCH`, `project/tag-create TAG` and `project/release-commit-submodules TAG`: `project/release BRANCH TAG`
 - `project/tag-create --no-push TAG`: `project/each git tag -s TAG -m TAG`, since `project/release` pushes
 - `project/tag-list-origin`: `git ls-remote --refs --tags origin`
+- a `workflows-approve` target in the repository's own `Makefile`: none; drop it, since it runs the branch's own copy of the script on the host with a credential that can write workflows, and approve with `TRUSTED/github/workflows-approve`, `TRUSTED` a trusted checkout of this library (*Approving workflows*)
 - the review action's `app` and `checks` inputs, and `github/review-gate`'s `APP`: none; once `make upgrade-pre` has moved `lib/shell-common`, copy `github/review.yml` again before `make upgrade-post`, which commits it with the pins, its key moving to the `review` environment (*Setting a repository up*), and drop from the ruleset any check `checks` named, which nothing posts
 
 A workflow changes to the new names through a proposal in `.github/workflows.new/`, committed with the other changes (*Approving workflows*); the upgrade re-pins the proposal rather than the live workflow (*Pinning versions*), and CI fails on the old names until the proposal is approved.
