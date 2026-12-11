@@ -16,8 +16,8 @@ collect() {
     if [[ $(
         shopt -s extdebug
         declare -F -- "$1"
-    ) == *bin/settings ]]; then
-        collect_by='bin/settings: '
+    ) =~ \ [0-9]+\ (.*/settings)$ ]]; then
+        collect_by="${BASH_REMATCH[1]}: "
     fi
     collect_out=$(mktemp)
     # A background job, since errexit is off in a command left of ||.

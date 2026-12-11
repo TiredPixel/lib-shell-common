@@ -63,11 +63,15 @@ echo "ANSIBLE_CONFIG=${ANSIBLE_CONFIG-}" >>'"$calls"
     : >"$test_tmp/order.calls"
 }
 
-# For the runner tests: makes a tree at $test_tmp/$1 with one workflow, and
+# For the runner tests: makes a tree at $test_tmp/$1 with one workflow and
+# bin/format and bin/lint linked to the runners, as a repository links them, and
 # prints its path; each case writes the tree's bin/settings.
 test_runner_tree() {
-    local t=$test_tmp/$1
+    local t=$test_tmp/$1 runner
+
+    runner=$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")/runner
     mkdir -p -- "$t/bin" "$t/.github/workflows"
+    ln -s -- "$runner/format" "$runner/lint" "$t/bin/"
     echo 'on: push' >"$t/.github/workflows/build.yml"
     echo "$t"
 }

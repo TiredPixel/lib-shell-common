@@ -13,7 +13,7 @@ source "$root/testing/harness"
 # shellcheck source=test/helpers
 source "$root/test/helpers"
 
-script=$root/runner/lint
+script=bin/lint
 
 test_runner_fakes shellcheck shfmt dockerfmt hadolint docker-compose checkmake \
     yamllint actionlint taplo mdformat dotenv-linter ruff semistandard prettier \

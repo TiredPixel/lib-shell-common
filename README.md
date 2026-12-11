@@ -45,7 +45,7 @@ lint:
 
 ## Linting and formatting a repository
 
-`bin/lint` checks and writes nothing, and `bin/format` rewrites the same files with each tool's safe fixes. Both run from the repository's root, in its image, and read `bin/settings`, which the repository writes for itself and which is sourced after the library's defaults, so whatever it defines wins.
+`bin/lint` checks and writes nothing, and `bin/format` rewrites the same files with each tool's safe fixes. Both run from the repository's root, in its image, and read the `settings` beside the path they were run as, `bin/settings` for `bin/lint`, which the repository writes for itself and which is sourced after the library's defaults, so whatever it defines wins.
 
 Each pass reads a set, a function in `bin/settings` printing NUL-separated paths. A set that is defined turns its pass on, and one left undefined leaves it off; a set that fails, or prints nothing, fails the run. The sets, and what their passes run:
 
@@ -101,7 +101,7 @@ format:
 	docker compose run --rm --build -T tooling format
 ```
 
-`bin/test [test/PATH.test...]` runs `bin/lint`, unless tests are named, then the tests through `testing/run`, as many at a time as there are CPUs, or as `PYTEST_XDIST_AUTO_NUM_WORKERS` gives. A test is an executable `test/PATH.test` that sources `testing/harness`, which gives it the scratch directory `$test_tmp` and the functions `test_check`, `test_usage`, `test_stub`, `test_calls`, `test_fail` and `test_finish`, each described where it is defined.
+`bin/test [test/PATH.test...]` runs the `lint` beside the path it was run as, `bin/lint` for `bin/test`, unless tests are named, then the tests through `testing/run`, as many at a time as there are CPUs, or as `PYTEST_XDIST_AUTO_NUM_WORKERS` gives. A test is an executable `test/PATH.test` that sources `testing/harness`, which gives it the scratch directory `$test_tmp` and the functions `test_check`, `test_usage`, `test_stub`, `test_calls`, `test_fail` and `test_finish`, each described where it is defined.
 
 ## Upgrading the library
 
@@ -178,6 +178,7 @@ An old `make upgrade` stops once it has moved the submodules, at `docker/upgrade
 
 - `docker/upgrade-guard`, `docker/upgrade-commit`, `docker/upgrade-discard` and `docker/upgrade --record RECORD`: the upgrade targets *Upgrading the library* gives or, in a repository that sweeps projects, those *Working across projects* gives, whose `upgrade-commit` leaves a path out with a `:!PATH` pathspec in place of `--except PATH`
 - `STEP | docker/upgrade-record RECORD PATH...`, in a step of the repository's own: `STEP`, then `git add -A -- PATH...`
+- `lib/shell-common/runner/NAME` run by path, from a wrapper `bin/NAME`, a `Makefile` or a Compose command: `bin/NAME` as a link to it beside `bin/settings`, anything a wrapper set up moving into `bin/settings`, since a runner reads the `settings` beside the path it was run as
 - `runner/format-host RUN_OPTION... -- SERVICE COMMAND...`: `docker compose run --rm RUN_OPTION... SERVICE COMMAND...`, the service mounting each directory and top-level file `COMMAND` writes, which `runner/format-host` bound by itself (*Linting and formatting a repository*)
 - `docker/build-dev-latest-nopush` and `docker/build-dev-stable-nopush`: `docker/build dev`
 - `docker/build-dev-latest` and `docker/build-dev-stable`: `docker/build dev --push`

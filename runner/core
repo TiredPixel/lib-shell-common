@@ -1,9 +1,12 @@
 # shellcheck shell=bash
 #
-# Sourced from the root of the repository served. bin/settings is sourced last,
-# so an override there wins.
+# Sourced from the root of the repository served by a runner run as DIR/NAME,
+# such as bin/lint, through a link or found on PATH. DIR/settings is sourced
+# last, so an override there wins, and a repository can run another library's
+# runners with that library's settings.
 
 prog=${0##*/}
+settings=$(dirname "$0")/settings
 lib=$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")
 failed=()
 
@@ -116,13 +119,13 @@ workflow_files() {
 }
 
 # shellcheck source=/dev/null # An override would mark its default unreachable.
-source bin/settings
+source "$settings"
 
 # A repository defining either expects a link check or a hook the library does
-# not run, so the run fails until bin/settings drops it.
+# not run, so the run fails until its settings drop it.
 for f in md_links_files format_before; do
     if defines "$f"; then
-        echo "$prog: bin/settings defines $f, which nothing runs; remove it" >&2
+        echo "$prog: $settings defines $f, which nothing runs; remove it" >&2
         exit 1
     fi
 done

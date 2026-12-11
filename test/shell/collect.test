@@ -39,9 +39,10 @@ test_check none 1 '' 'lint: none names nothing' "$driver" none
 test_check may-be-empty 0 '' '' "$driver" --may-be-empty none
 test_check fails 1 '' 'lint: sh failed (3)' \
     "$driver" sh -c 'printf "%s\0" a; exit 3'
-test_check settings 1 '' 'lint: bin/settings: set_none names nothing' \
-    "$driver" set_none
-test_check settings-fails 1 '' 'lint: bin/settings: set_fails failed (1)' \
+test_check settings 1 '' \
+    "lint: $test_tmp/bin/settings: set_none names nothing" "$driver" set_none
+test_check settings-fails 1 '' \
+    "lint: $test_tmp/bin/settings: set_fails failed (1)" \
     "$driver" set_fails
 # The lister runs in a subshell, so what it sets stays there.
 test_check isolated 1 '' 'lint: leaky names nothing' "$driver" leaky
