@@ -181,7 +181,7 @@ An old `make upgrade` stops once it has moved the submodules, at `docker/upgrade
 - `docker/build-tags`, which pushed: `docker/build-tags --push`
 - `docker/build-tags-nopush`: `docker/build-tags --no-push`
 - `docker/login`: `printf '%s' "$DOCKER_PASSWORD" | docker login -u "$DOCKER_USERNAME" --password-stdin REGISTRY`, `REGISTRY` the registry host `.dockerrepo` names, left out for Docker Hub
-- `lint/dockerfile-locks`: hadolint's pin rules (*Locking Python and npm tools*)
+- `lint/dockerfile-locks`: none; hadolint's DL3013, DL3016 and DL3028 refuse only an install naming no version (*Locking Python and npm tools*), and a `# dockerfile-locks ignore: REASON` line becomes `# hadolint ignore=RULE` directly above the `RUN`, the reason on a comment line above that
 - `stage=STAGE` on a `# TRACK LOCK` line: `from=IMAGE:TAG`, as the stage's `# TRACK FROM` line names it, or nothing in a file with one `# TRACK FROM`; a lock in an image whose `# TRACK FROM` is held back is held back too (*Holding a pin back*)
 - `lint/yaml-keys [--keep-order | -- YQ_ARG...]`: `lint/form-diff yq -P 'sort_keys(..)'`, `yq -P .` or `yq YQ_ARG...` (*Checking a file's form*)
 - `lint/json-keys [--keep-order | -- JQ_ARG...]`: `lint/form-diff jq --sort-keys .`, `jq .` or `jq JQ_ARG...`
@@ -207,7 +207,7 @@ An upgrade never edits these files, so a repository brings them into line by han
 - the `Makefile`'s upgrade targets, as *Upgrading the library* or, in a repository that sweeps projects, *Working across projects* gives them, with no `github/workflows-pending` line
 - `.dockerignore` lets `lib/shell-common` and `.github` into the image, since `make lint` and `make test` run in it, and keeps out every dot path at any depth, those below a directory it lets in included (*Building and pushing images*)
 - the Compose service `bin/format` runs in has no network, mounts `.github` where the repository has workflows, and mounts each make file inside a mounted directory again read-only (*Linting and formatting a repository*)
-- `.hadolint.yaml` ignores neither DL3013 nor DL3016 (*Locking Python and npm tools*)
+- `.hadolint.yaml` ignores none of DL3013, DL3016 and DL3028 (*Locking Python and npm tools*)
 
 ## Pinning versions
 
@@ -237,7 +237,7 @@ A workflow, or an action of the repository's own, names each action it follows t
 
 ## Locking Python and npm tools
 
-A Dockerfile installs a PyPI or npm tool from a hashed lock committed beside it, so a plain `docker build` installs exactly what the lock holds. hadolint's DL3013 and DL3016 refuse a `pip install` or `npm install` naming a package without its version; the installs below name none.
+A Dockerfile installs a PyPI or npm tool from a hashed lock committed beside it, so a plain `docker build` installs exactly what the lock holds. A repository keeps hadolint's DL3013, DL3016 and DL3028 on, which refuse a `pip install`, `npm install` or `gem install` naming a package without its version: a language's packages then come from a lock, a project's own through its package manager, such as Bundler, Poetry or npm, or for an image's tools one of the locks below, and an install names none. It ignores hadolint's rules for distribution packages, DL3008, DL3018, DL3033, DL3037 and DL3041, since those are taken current at each uncached build.
 
 A `# TRACK LOCK` line names a lock and the packages it holds, each with its registry, `pypi` or `npm`, one registry to a line, a line mixing them failing the run:
 
