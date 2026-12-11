@@ -19,6 +19,7 @@ describe*)
     fi
     echo "$FAKE_DESCRIBE"
     ;;
+"config --get --default origin clone.defaultRemoteName") echo origin ;;
 "remote get-url origin") echo git@github.com:o/r.git ;;
 *) exit 2 ;;
 esac'

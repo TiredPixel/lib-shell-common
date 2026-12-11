@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 #
 # Fast-forwards the repository, then moves every submodule, recursively, to the
-# head of its origin's current default branch, save each --hold PATH and every
-# submodule inside it. From a branch other than the default, each listed project
-# takes a branch of the same name instead, and the repository refuses commits
-# its upstream holds that it lacks.
+# head of its own remote's current default branch, save each --hold PATH and
+# every submodule inside it; a repository's own remote is the one
+# clone.defaultRemoteName names there, origin by default. From a branch other
+# than the default, each listed project takes a branch of the same name instead,
+# and the repository refuses commits its upstream holds that it lacks.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -56,16 +57,19 @@ done
 # Fetches leave submodules alone, whose URLs submodule-init has yet to sync. The
 # branch's own remote is fetched too, so an upstream there is seen. The prune
 # drops an upstream its remote has deleted, as a merged pull request's, so that
-# branch takes origin's default instead. Merges take only what was fetched here
-# and checked below, and --ff-only, so a diverged branch stops the sweep.
+# branch takes its own remote's default instead. Merges take only what was
+# fetched here and checked below, and --ff-only, so a diverged branch stops the
+# sweep.
+origin=$(git config --get --default origin clone.defaultRemoteName)
 branch=$(git symbolic-ref --short HEAD)
-remote=$(git config "branch.$branch.remote") || remote=origin
-git fetch -q --prune --no-recurse-submodules origin
-[ "$remote" = origin ] || git fetch -q --prune --no-recurse-submodules "$remote"
-git remote set-head origin --auto >&2
+remote=$(git config "branch.$branch.remote") || remote=$origin
+git fetch -q --prune --no-recurse-submodules "$origin"
+[ "$remote" = "$origin" ] ||
+    git fetch -q --prune --no-recurse-submodules "$remote"
+git remote set-head "$origin" --auto >&2
 # Refs named in full, since a tag such as origin/HEAD would shadow a short name.
-default=$(git symbolic-ref refs/remotes/origin/HEAD)
-default=${default#refs/remotes/origin/}
+default=$(git symbolic-ref "refs/remotes/$origin/HEAD")
+default=${default#"refs/remotes/$origin/"}
 if git rev-parse -q --verify '@{upstream}' >/dev/null; then
     # A feature branch's upstream takes pushes no review has passed, which the
     # upgrade would run.
@@ -77,14 +81,14 @@ if git rev-parse -q --verify '@{upstream}' >/dev/null; then
     fi
     git merge --ff-only '@{upstream}'
 else
-    git merge --ff-only refs/remotes/origin/HEAD
+    git merge --ff-only "refs/remotes/$origin/HEAD"
 fi
 "$dir/submodule-init"
 
 # A listed project takes the sweep's branch, ready for a pull request. One only
-# on origin is refused before any submodule moves, since the upgrade would run
-# its Makefile and anyone able to push could have put it there. A new one has no
-# upstream, so a push names its own.
+# on its own remote is refused before any submodule moves, since the upgrade
+# would run its Makefile and anyone able to push could have put it there. A new
+# one has no upstream, so a push names its own.
 export PROJECT_BRANCH=
 if [ "$branch" != "$default" ] && [ -f "$top/.projects" ]; then
     PROJECT_BRANCH=$branch
@@ -92,11 +96,13 @@ if [ "$branch" != "$default" ] && [ -f "$top/.projects" ]; then
     "$dir/each-without-project" bash -c '
         set -Eeuo pipefail
         shopt -s inherit_errexit failglob
-        git fetch -q --no-recurse-submodules origin
-        git remote set-head origin --auto >&2
+        origin=$(git config --get --default origin clone.defaultRemoteName)
+        git fetch -q --no-recurse-submodules "$origin"
+        git remote set-head "$origin" --auto >&2
         if ! git show-ref -q --verify "refs/heads/$PROJECT_BRANCH" &&
-            git show-ref -q --verify "refs/remotes/origin/$PROJECT_BRANCH"; then
-            echo "$0: $PWD: origin/$PROJECT_BRANCH exists with no" \
+            git show-ref -q --verify \
+                "refs/remotes/$origin/$PROJECT_BRANCH"; then
+            echo "$0: $PWD: $origin/$PROJECT_BRANCH exists with no" \
                 "local $PROJECT_BRANCH; check it out once reviewed" >&2
             exit 1
         fi' "$prog"
@@ -104,12 +110,13 @@ if [ "$branch" != "$default" ] && [ -f "$top/.projects" ]; then
     "$dir/each-without-project" bash -c '
         set -Eeuo pipefail
         shopt -s inherit_errexit failglob
+        origin=$(git config --get --default origin clone.defaultRemoteName)
         git show-ref -q --verify "refs/heads/$PROJECT_BRANCH" ||
-            git branch --no-track "$PROJECT_BRANCH" refs/remotes/origin/HEAD
+            git branch --no-track "$PROJECT_BRANCH" "refs/remotes/$origin/HEAD"
         git checkout --no-recurse-submodules "$PROJECT_BRANCH"'
 fi
 
-# Every submodule, listed or not, to its origin's default head, one on the
+# Every submodule, listed or not, to its own remote's default head, one on the
 # sweep's branch, or held or inside one held, staying where it is. A level at a
 # time, so each one's URL is synced from its parent's new .gitmodules before it
 # is fetched.
@@ -122,11 +129,12 @@ git submodule foreach --recursive '
     done)
     if [ -z "$held" ] && { [ -z "$PROJECT_BRANCH" ] ||
         [ "$(git symbolic-ref -q --short HEAD)" != "$PROJECT_BRANCH" ]; }; then
-        git fetch -q --no-recurse-submodules origin
-        git remote set-head origin --auto >&2
-        default=$(git symbolic-ref refs/remotes/origin/HEAD)
+        origin=$(git config --get --default origin clone.defaultRemoteName)
+        git fetch -q --no-recurse-submodules "$origin"
+        git remote set-head "$origin" --auto >&2
+        default=$(git symbolic-ref "refs/remotes/$origin/HEAD")
         branch=$(git check-ref-format --branch \
-            "${default#refs/remotes/origin/}")
+            "${default#"refs/remotes/$origin/"}")
         git switch -q --no-recurse-submodules "$branch"
         git merge -q --ff-only "$default"
     fi

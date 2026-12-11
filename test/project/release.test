@@ -306,4 +306,14 @@ rm "$w/app.git/hooks/update"
 run latest 1.2
 expect_release resumed
 
+# Each project releases to the remote clone.defaultRemoteName names there, set
+# here in app and lib alone.
+fixture
+for r in app app/lib; do
+    git -C "$w/$r" remote rename origin up
+    git -C "$w/$r" config clone.defaultRemoteName up
+done
+run latest 1.2
+expect_release remote-named
+
 test_finish

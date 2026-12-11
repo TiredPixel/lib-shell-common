@@ -31,6 +31,7 @@ test_stub git 'case $* in
 "rev-parse --abbrev-ref HEAD") echo "${FAKE_BRANCH:-a/b}" ;;
 "rev-parse --short HEAD") echo 1a2b3c4 ;;
 describe) echo "$FAKE_DESCRIBE" ;;
+"config --get --default origin clone.defaultRemoteName") echo origin ;;
 "remote get-url origin") echo https://github.com/o/r.git ;;
 *) exit 2 ;;
 esac'

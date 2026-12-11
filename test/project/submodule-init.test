@@ -102,6 +102,45 @@ expect_failure http-fetch
 grep -qF "transport 'http' not allowed" "$w/err" ||
     test_fail http-fetch "http allowed: $(output)"
 
+# A checked-out submodule whose remote is not at the URL .gitmodules names is
+# refused, here where the sync writes that URL to the remote its branch tracks.
+fixture recursive
+git -C "$w/app/lib" remote set-url origin "$w/elsewhere.git"
+git -C "$w/app/lib" remote add fork "$w/lib.git"
+git -C "$w/app/lib" fetch -q fork
+git -C "$w/app/lib" checkout -q -b local --track fork/main
+run
+expect_failure remote-moved
+grep -qxF "project/submodule-init: $w/app/lib: remote origin is not at the URL \
+.gitmodules names; set it there with git remote set-url origin URL or, where \
+the remote has another name, git remote rename NAME origin" "$w/err" ||
+    test_fail remote-moved "stderr lacks the refusal: $(output)"
+
+# A checked-out submodule with no remote of the name clone.defaultRemoteName
+# gives, as in a clone made before the key was set, is refused.
+fixture recursive
+git -C "$w/app/lib" config clone.defaultRemoteName up
+run
+expect_failure remote-unnamed
+grep -qxF "project/submodule-init: $w/app/lib: remote up is not at the URL \
+.gitmodules names; set it there with git remote set-url up URL or, where the \
+remote has another name, git remote rename NAME up" "$w/err" ||
+    test_fail remote-unnamed "stderr lacks the refusal: $(output)"
+
+# A checked-out submodule whose remote has a second URL, the one .gitmodules
+# names, is refused, since git fetches from its first. The remote is up, since
+# git submodule sync writes origin's URL and fails on a remote with two.
+fixture recursive
+git -C "$w/app/lib" config clone.defaultRemoteName up
+git -C "$w/app/lib" remote add up "$w/elsewhere.git"
+git -C "$w/app/lib" remote set-url --add up "$w/lib.git"
+run
+expect_failure remote-added
+grep -qxF "project/submodule-init: $w/app/lib: remote up is not at the URL \
+.gitmodules names; set it there with git remote set-url up URL or, where the \
+remote has another name, git remote rename NAME up" "$w/err" ||
+    test_fail remote-added "stderr lacks the refusal: $(output)"
+
 test_usage argument project/submodule-init "$init" x
 
 test_finish

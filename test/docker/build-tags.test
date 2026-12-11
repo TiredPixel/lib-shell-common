@@ -43,6 +43,7 @@ test_stub git 'case $* in
         echo "$FAKE_RELEASE"
     fi
     ;;
+"config --get --default origin clone.defaultRemoteName") echo origin ;;
 "remote get-url origin") echo https://github.com/o/r ;;
 *) exit 2 ;;
 esac'

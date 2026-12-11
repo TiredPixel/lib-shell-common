@@ -20,14 +20,16 @@ usage() {
 
 # The header goes in the environment, which only this user may read, rather than
 # in arguments any user may, after any configuration the caller gives there, and
-# only to origin's own URLs rather than to all of github.com.
+# only to the URL of the remote clone.defaultRemoteName names, origin by
+# default, rather than to all of github.com; the fetch names that remote.
 auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
-url=$(git remote get-url origin)
+origin=$(git config --get --default origin clone.defaultRemoteName)
+url=$(git remote get-url "$origin")
 n=${GIT_CONFIG_COUNT:-0}
 export "GIT_CONFIG_KEY_$n=http.$url.extraheader" \
     "GIT_CONFIG_VALUE_$n=AUTHORIZATION: basic $auth"
 export GIT_CONFIG_COUNT=$((n + 1))
-git fetch --tags --force --no-recurse-submodules
+git fetch --tags --force --no-recurse-submodules "$origin"
 
 if [ "${GITHUB_REF_TYPE:-}" = tag ]; then
     describe=$(git describe)
