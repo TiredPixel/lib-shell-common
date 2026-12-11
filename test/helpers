@@ -44,8 +44,9 @@ ${2-}"
 }
 
 # For the runner tests: fakes each command named as test_runner_fake does, and
-# ansible-lint, which also logs to $test_tmp/ansible.calls its arguments from
-# --fix or -- on, the part a runner passes, then the ANSIBLE_CONFIG it sees.
+# ansible-lint, which also logs to $test_tmp/ansible.calls its arguments after
+# --project-dir and its value, the part ansible/test and ansible/format do not
+# fix, then the ANSIBLE_CONFIG it sees.
 test_runner_fakes() {
     local tool calls
 
@@ -54,9 +55,10 @@ test_runner_fakes() {
     done
     calls=$(printf %q "$test_tmp/ansible.calls")
     # shellcheck disable=SC2016 # The fake expands it.
-    test_runner_fake ansible-lint 'until [ "$1" = -- ] || [ "$1" = --fix ]; do
+    test_runner_fake ansible-lint 'until [ "$1" = --project-dir ]; do
     shift
 done
+shift 2
 printf -v line " %q" "$@"
 echo "${line# }" >>'"$calls"'
 echo "ANSIBLE_CONFIG=${ANSIBLE_CONFIG-}" >>'"$calls"

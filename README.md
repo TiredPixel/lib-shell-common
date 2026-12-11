@@ -86,19 +86,23 @@ shell_files() {
 
 A hook is a function `bin/settings` may define: `lint_extra` and `format_extra` run after the passes, for passes of the repository's own.
 
-`bin/settings` may set again these arrays, which `runner/core` sets first:
+`bin/settings` may set again, or add to with `+=`, these arrays, which `runner/core` sets first:
 
 ```sh
 shfmt_args=(-i 4)
 dockerfmt_args=(--newline)
 jq_args=(--sort-keys .)
+jq_ordered_args=(.)
 yq_args=(-P 'sort_keys(..)')
+yq_unsorted_args=(-P .)
 yamllint_args=(--strict)
+actionlint_args=(-ignore '^unexpected key "queue" for "concurrency" section\.')
 compose_cmd=(docker-compose)
 ansible_env=()
+ansible_lint_args=(--strict --exclude lib/ --exclude 'group_vars/*/*vault.yml')
 ```
 
-`jq_args` serves `json_files`, and `yq_args` `yaml_files` and `workflow_files`, while `json_ordered_files` and `yaml_unsorted_files` always take `jq .` and `yq -P .`. `compose_cmd` runs the standalone Compose, and `(docker compose)` the plugin. `ansible_env` holds `NAME=VALUE` words for ansible-lint's environment, such as `ANSIBLE_CONFIG=play/ansible.cfg`. Every other argument is fixed. actionlint ignores a `queue` key under `concurrency`, which GitHub documents and actionlint rejects (rhysd/actionlint#654), and is given `.github/actionlint.yaml` where that exists, since it finds a config only beside `.git`, which the image leaves out.
+`jq_args` serves `json_files`, `jq_ordered_args` `json_ordered_files`, `yq_args` `yaml_files` and `workflow_files`, and `yq_unsorted_args` `yaml_unsorted_files`. `actionlint_args` ignores a `queue` key under `concurrency`, which GitHub documents and actionlint rejects (rhysd/actionlint#654), and also holds `-config-file .github/actionlint.yaml` where that file exists, since actionlint finds a config only beside `.git`, which the image leaves out; setting the array whole drops both. `compose_cmd` runs the standalone Compose, and `(docker compose)` the plugin. `ansible_env` holds `NAME=VALUE` words for ansible-lint's environment, such as `ANSIBLE_CONFIG=play/ansible.cfg`, and `ansible_lint_args` the options `ansible/test` and `ansible/format` give it before the paths: warnings failing, and `lib/` and `group_vars/*/*vault.yml` left out (*Checking Ansible*). Every other argument is fixed.
 
 Any function `runner/core` defines may be defined again too; a `workflow_files` of the repository's own extends the default by calling `workflow_files_found`. To run a tool another way, leave its set undefined and run the tool through `check` from `lint_extra` and `format_extra`.
 
@@ -230,6 +234,7 @@ An old `make upgrade` stops once it has moved the submodules, at `docker/upgrade
 - `stage=STAGE` on a `# TRACK LOCK` line: `from=IMAGE:TAG`, as the stage's `# TRACK FROM` line names it, or nothing in a file with one `# TRACK FROM`; a lock in an image whose `# TRACK FROM` is held back is held back too (*Holding a pin back*)
 - `lint/yaml-keys [--keep-order | -- YQ_ARG...]`: `lint/form-diff yq -P 'sort_keys(..)'`, `yq -P .` or `yq YQ_ARG...` (*Checking a file's form*)
 - `lint/json-keys [--keep-order | -- JQ_ARG...]`: `lint/form-diff jq --sort-keys .`, `jq .` or `jq JQ_ARG...`
+- `ansible/test [PATH...]` and `ansible/format [PATH...]` run other than by `bin/lint` and `bin/format`: `ansible/test --strict --exclude lib/ --exclude 'group_vars/*/*vault.yml' -- [PATH...]`, the options the runners pass as `ansible_lint_args`, and the same for `ansible/format`
 - `lint/markdown-links`: none
 - `md_links_files` and `format_before` in `bin/settings`, which the runners refuse: delete both; a `format_before` step moves into the `format` target, ahead of `bin/format`
 - `kubernetes/schemas SWAGGER DIR`: none; the `Dockerfile` fetches the `vVERSION-standalone-strict/` schemas (*Checking Kubernetes manifests*)
@@ -429,7 +434,7 @@ A whole lock is held back by removing its `# TRACK LOCK` line and writing a comm
 
 ## Checking a file's form
 
-`lint/form-diff TOOL ARG...` reads NUL-separated paths on stdin and, for each file that differs from what `TOOL ARG... FILE` writes of it, prints a unified diff from the file to that form; it never writes, and fails where any file differs or the tool cannot read it. `runner/lint` runs it with `yq "${yq_args[@]}"` or `yq -P .` for YAML, and `jq "${jq_args[@]}"` or `jq .` for JSON, so an override binds the check and the formatter alike. Sorting YAML keys needs mikefarah's yq, since the Python yq has no `sort_keys`.
+`lint/form-diff TOOL ARG...` reads NUL-separated paths on stdin and, for each file that differs from what `TOOL ARG... FILE` writes of it, prints a unified diff from the file to that form; it never writes, and fails where any file differs or the tool cannot read it. `runner/lint` runs it with `yq "${yq_args[@]}"` or `yq "${yq_unsorted_args[@]}"` for YAML, and `jq "${jq_args[@]}"` or `jq "${jq_ordered_args[@]}"` for JSON, so an override binds the check and the formatter alike. Sorting YAML keys needs mikefarah's yq, since the Python yq has no `sort_keys`.
 
 ```sh
 git ls-files -z '*.yml' '*.yaml' | lib/shell-common/lint/form-diff yq -P 'sort_keys(..)'
@@ -783,10 +788,10 @@ lib/shell-common/project/tag-next
 
 ## Checking Ansible
 
-`ansible/test` runs ansible-lint, which also syntax-checks each playbook, and `ansible/format` applies its fixes, both from the repository's root with the same fixed options: offline (*Turning off update checks and self-upgrades*), warnings failing, the current directory as the project root, and `lib/` and `group_vars/*/*vault.yml` left out. An `exclude_paths` in `.ansible-lint` adds to those two (ansible-lint's `cli.py`, read 2026-12-11). Each takes the paths to lint, the whole tree when given none, and an Ansible setting the run needs, such as `ANSIBLE_CONFIG` where `ansible.cfg` is not at the root, comes from the environment; `ansible/format` passes when ansible-lint exits 8, having fixed every finding.
+`ansible/test [OPTION...] -- [PATH...]` runs ansible-lint, which also syntax-checks each playbook, and `ansible/format [OPTION...] -- [PATH...]` applies its fixes, both from the repository's root, offline (*Turning off update checks and self-upgrades*) and with the current directory as the project root, then with each `OPTION`, on each `PATH`, the whole tree when given none. The `--` is required, since `--exclude` takes every word after it. ansible-lint takes the last of two options that conflict, so `--no-offline` turns the network back on. `runner/lint` and `runner/format` pass `ansible_lint_args`, by default warnings failing and `lib/` and `group_vars/*/*vault.yml` left out; an `exclude_paths` in `.ansible-lint` adds to the excludes, and without `--strict` its `strict` decides (ansible-lint's `cli.py`, read 2026-12-11). An Ansible setting the run needs, such as `ANSIBLE_CONFIG` where `ansible.cfg` is not at the root, comes from the environment; `ansible/format` passes when ansible-lint exits 8, having fixed every finding.
 
 ```sh
-lib/shell-common/ansible/test
+lib/shell-common/ansible/test --strict --exclude lib/ --
 ```
 
 ansible-lint caches in `./.ansible/` where it can write there, and no option moves it. In a container that mounts the source by path, the cache stays in the container; a repository that runs the scripts on the host lists `/.ansible/` in its `.gitignore`.

@@ -44,7 +44,7 @@ main() {
     if defines yaml_unsorted_files; then
         take yaml_unsorted 'formatting %d unsorted YAML file(s)'
         for f in "${yaml_unsorted[@]}"; do
-            check yq rewrite "$f" yq -P .
+            check yq rewrite "$f" yq "${yq_unsorted_args[@]}"
         done
     fi
 
@@ -64,7 +64,7 @@ main() {
     if defines json_ordered_files; then
         take json_ordered 'formatting %d ordered JSON file(s)'
         for f in "${json_ordered[@]}"; do
-            check jq rewrite "$f" jq .
+            check jq rewrite "$f" jq "${jq_ordered_args[@]}"
         done
     fi
 
@@ -110,7 +110,7 @@ main() {
         collect ansible --may-be-empty ansible_files
         echo "$prog: formatting Ansible" >&2
         check ansible-lint env "${ansible_env[@]}" "$lib/ansible/format" \
-            "${ansible[@]}"
+            "${ansible_lint_args[@]}" -- "${ansible[@]}"
     fi
 
     if defines format_extra; then

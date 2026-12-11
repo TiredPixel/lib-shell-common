@@ -1,10 +1,23 @@
 #!/usr/bin/env bash
+#
+# Runs ansible-lint with each OPTION, then on each PATH, the whole tree where
+# given none. ansible-lint takes the last of two options that conflict. The --
+# is required, since --exclude takes every word after it.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
-# --offline: no requirements install, schema refresh or version check.
-# --project-dir: otherwise, in a container's copy of the tree, which has no
-# .git, ansible-lint takes / as the project root. lib/ holds submodules, linted
-# in their own repositories, and vault files are encrypted.
-ansible-lint --offline --project-dir . --strict --exclude lib/ \
-    --exclude 'group_vars/*/*vault.yml' -- "$@"
+prog=ansible/test
+
+for arg; do
+    [ "$arg" != -- ] || break
+done
+if [ "${arg-}" != -- ]; then
+    echo "Usage: $prog [OPTION...] -- [PATH...]" >&2
+    exit 2
+fi
+
+# --offline on every call, so a run installs no requirements, refreshes no
+# schema and checks for no newer ansible-lint. --project-dir: otherwise, in a
+# container's copy of the tree, which has no .git, ansible-lint takes / as the
+# project root.
+ansible-lint --offline --project-dir . "$@"
