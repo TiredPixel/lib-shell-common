@@ -85,9 +85,12 @@ for file; do
     )
     for t in "${tracks[@]#"# TRACK "}"; do
         while [[ "$t" =~ \$\{([A-Za-z_][A-Za-z0-9_]*)\} ]]; do
+            # Read to the end, since printf fails once its reader has gone; the
+            # first ARG wins.
             value=$(printf '%s\n' "${lines[@]}" |
-                awk -v v="${BASH_REMATCH[1]}=" '$1 == "ARG" && index($2, v) == 1 {
-                    print substr($2, length(v) + 1); exit }')
+                awk -v v="${BASH_REMATCH[1]}=" '
+                    !d && $1 == "ARG" && index($2, v) == 1 {
+                        print substr($2, length(v) + 1); d = 1 }')
             t=${t//"${BASH_REMATCH[0]}"/"$value"}
         done
         read -r -a w <<<"$t"

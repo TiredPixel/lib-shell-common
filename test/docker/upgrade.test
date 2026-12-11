@@ -210,6 +210,17 @@ test_check sha256-alone 0 "" "" "$upgrade"
 holds sha256-alone Dockerfile <<<"# TRACK ARG RAW sha256:https://dl.test/1.0/raw.gz
 ARG RAW=${hash%% *}"
 
+# An ARG a TRACK line names, near the top of a file far more than a pipe and
+# awk's buffer hold, so a lookup that stops at its line fails.
+{
+    printf '%s\n' "# TRACK ARG RAW sha256:https://dl.test/\${V}/raw.gz" \
+        "ARG V=1.0" "ARG RAW=old"
+    seq -f '# %g' 200000
+} >Dockerfile
+test_check large 0 "" "" "$upgrade"
+grep -qxF "ARG RAW=${hash%% *}" Dockerfile ||
+    test_fail large "RAW is not re-pinned: $(head -n 3 Dockerfile)"
+
 # A name or version pip reports never adds a line to curl's config.
 printf '%s\n' "# TRACK FROM docker.io/library/debian:13" \
     "# TRACK LOCK md pypi:newline" "FROM docker.io/library/debian:13" >Dockerfile
