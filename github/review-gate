@@ -130,12 +130,16 @@ if [ "$kinds" = "[]" ]; then
     exit
 fi
 shared=$(others)
+# A base change is read from the nodes, since timelineItems' totalCount counts
+# every item whatever itemTypes names (GitHub's GraphQL API, seen 2026-12-11).
 # shellcheck disable=SC2016 # GraphQL's own $variables, not the shell's
 query='query($owner: String!, $name: String!, $number: Int!,
         $endCursor: String) {
     repository(owner: $owner, name: $name) {
         pullRequest(number: $number) {
-            timelineItems(itemTypes: [BASE_REF_CHANGED_EVENT]) { totalCount }
+            timelineItems(itemTypes: [BASE_REF_CHANGED_EVENT], first: 1) {
+                nodes { __typename }
+            }
             comments(first: 100, after: $endCursor) {
                 nodes {
                     id databaseId body createdAt lastEditedAt
@@ -201,7 +205,8 @@ runs=$(jq -cn --arg head "$head" --argjson codex "$codex" \
           then "security"
           else null end;
     $head[0:10] as $short
-    | $pages[0].data.repository.pullRequest.timelineItems.totalCount as $based
+    | ($pages[0].data.repository.pullRequest.timelineItems.nodes | length)
+        as $based
     | [$pages[].data.repository.pullRequest.comments.nodes[]
        | select(.author | codex)] as $own
     | ([$edits[].data.node | select(any(.userContentEdits.nodes[];
