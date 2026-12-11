@@ -74,7 +74,7 @@ A hook is a function `bin/settings` may define: `lint_extra` and `format_extra` 
 
 The tools' arguments are variables `bin/settings` may set again: `shfmt_args`, `dockerfmt_args`, `jq_args`, `yq_args`, `yamllint_args`, `compose_cmd` and `ansible_env`, each set at the top of `runner/core`. Any function `runner/core` defines may be defined again too; a `workflow_files` of the repository's own extends the default by calling `workflow_files_found`.
 
-`check NAME COMMAND...` runs a command as the pass `NAME`: a failure is recorded and the run goes on, so every pass reports, and the run ends by naming each pass that failed and exiting 1. A hook runs its commands through it:
+`check NAME COMMAND...` runs a command as the pass `NAME`: a failure is recorded and the run goes on, so every pass reports, and the run ends by naming each pass that failed and exiting 1. It runs the command left of `||`, where errexit is off, so a function run through it does not stop at a failing step of its own and must test each step, returning its failure. A hook runs its commands through it:
 
 ```sh
 lint_extra() {
