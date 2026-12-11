@@ -108,12 +108,13 @@ A repository's `Makefile` moves its submodules and re-pins its own `Dockerfile` 
 ```make
 UPGRADE_SUBMODULES = lib/shell-common
 
-# A clean tree first, since upgrade-post commits every tracked change. The mark
-# lets upgrade-post commit, and upgrade-discard remove untracked files, only
-# once an upgrade has begun.
+# A clean tree and library first, since upgrade-post commits every tracked
+# change and the upgrade runs the library. The mark lets upgrade-post commit,
+# and upgrade-discard remove untracked files, only once an upgrade has begun.
 upgrade-pre:
 	test -z "$$(git status --porcelain --ignore-submodules=all)"
 	git submodule sync $(UPGRADE_SUBMODULES) && git submodule update --init --checkout --recursive $(UPGRADE_SUBMODULES)
+	test -z "$$(git -C lib/shell-common status --porcelain --untracked-files=normal)"
 	mkdir -p tmp && touch tmp/upgrading
 	lib/shell-common/project/submodule-upgrade $(UPGRADE_SUBMODULES)
 	lib/shell-common/docker/upgrade Dockerfile .github/workflows/*.yml
@@ -148,7 +149,7 @@ upgrade-discard:
 	rm -f tmp/upgrading
 ```
 
-`upgrade-pre` refuses a tree with changes, untracked files included. It passes over submodules, since a sweep from a repository holding this one moves them first (*Working across projects*). It marks the upgrade begun in `tmp/upgrading`, which the repository's `.gitignore` keeps out by naming `/tmp/`. The `git submodule` line checks each submodule out at the URL `.gitmodules` names, so a fresh clone has the library to run. `project/submodule-upgrade` moves each submodule, fast-forward only, to the head of its origin's default branch, and `docker/upgrade` re-pins the files named (*Pinning versions*).
+`upgrade-pre` refuses a tree with changes, untracked files included. It passes over submodules, since a sweep from a repository holding this one moves them first (*Working across projects*), so a second check refuses changes inside `lib/shell-common`, which the upgrade runs, once the `git submodule` line has made it a repository. It marks the upgrade begun in `tmp/upgrading`, which the repository's `.gitignore` keeps out by naming `/tmp/`. The `git submodule` line checks each submodule out at the URL `.gitmodules` names, so a fresh clone has the library to run. `project/submodule-upgrade` moves each submodule, fast-forward only, to the head of its origin's default branch, and `docker/upgrade` re-pins the files named (*Pinning versions*).
 
 A repository with no lock drops `Dockerfile.lock` from the `git add` line, since `git add` refuses a path matching nothing, and a step of the repository's own that writes a new file adds it in its own recipe.
 
@@ -204,7 +205,7 @@ A workflow changes to the new names through a proposal in `.github/workflows.new
 
 An upgrade never edits these files, so a repository brings them into line by hand at its next upgrade:
 
-- the `Makefile`'s upgrade targets, as *Upgrading the library* or, in a repository that sweeps projects, *Working across projects* gives them, with no `github/workflows-pending` line
+- the `Makefile`'s upgrade targets, as *Upgrading the library* or, in a repository that sweeps projects, *Working across projects* gives them, with no `github/workflows-pending` line and with the `git -C lib/shell-common status` check after the `git submodule` line
 - `.dockerignore` lets `lib/shell-common` and `.github` into the image, since `make lint` and `make test` run in it, and keeps out every dot path at any depth, those below a directory it lets in included (*Building and pushing images*)
 - the Compose service `bin/format` runs in has no network, mounts `.github` where the repository has workflows, and mounts each make file inside a mounted directory again read-only (*Linting and formatting a repository*)
 - `.hadolint.yaml` ignores none of DL3013, DL3016 and DL3028 (*Locking Python and npm tools*)
@@ -597,8 +598,9 @@ UPGRADE_SUBMODULES = lib/shell-common
 
 upgrade-pre:
 	test -z "$$(git status --porcelain)"
-	mkdir -p tmp && touch tmp/upgrading
 	git submodule sync $(UPGRADE_SUBMODULES) && git submodule update --init --checkout --recursive $(UPGRADE_SUBMODULES)
+	test -z "$$(git -C lib/shell-common status --porcelain --untracked-files=normal)"
+	mkdir -p tmp && touch tmp/upgrading
 	lib/shell-common/project/submodule-upgrade $(UPGRADE_SUBMODULES)
 upgrade-pin:
 	lib/shell-common/docker/upgrade Dockerfile .github/workflows/*.yml

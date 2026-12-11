@@ -63,6 +63,15 @@ ok discard "$w/app" upgrade-discard
 [ "$(git -C "$w/app/lib/shell-common" rev-parse HEAD)" = "$recorded" ] ||
     test_fail discard "lib is not at $recorded"
 
+# upgrade-pre refuses changes in the library's own checkout, which the tree's
+# check passes over, before marking an upgrade begun.
+echo x >"$w/app/lib/shell-common/stray"
+if make -s -C "$w/app" upgrade-pre >"$test_tmp/out" 2>&1; then
+    test_fail edited-lib "upgrade-pre passed"
+fi
+[ ! -e "$w/app/tmp/upgrading" ] || test_fail edited-lib "the mark is left"
+rm "$w/app/lib/shell-common/stray"
+
 # A sweep's upgrade-post leaves the listed projects' pointers for a release to
 # commit.
 fresh
