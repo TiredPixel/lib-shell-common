@@ -60,7 +60,9 @@ case $* in
 "$https -o /dev/null -w %{redirect_url} --url https://github.com/o/none/releases/latest") ;;
 "$https -L --url https://dl.test/v1.2/SUMS")
     echo "AA  dist/x-tool.tgz" && echo "BB *dist/tool.tgz"
-    echo "SHA256 (bsd.tgz) = CC" ;;
+    echo "SHA256 (bsd.tgz) = CC"
+    # More than a pipe holds, so a reader that stops at its line fails curl.
+    seq -f "%g  pad" 100000 ;;
 "$https -L --url https://dl.test/1.0/raw.gz") printf raw ;;
 "$https -L --fail-early --config -")
     [ "$(cat)" = "url = https://pypi.org/pypi/mdformat/1.0/json
@@ -220,6 +222,12 @@ fi
 printf '%s\n' "# TRACK ARG N github:o/none" "ARG N=1" >Dockerfile
 test_check found-nothing 1 "" \
     "docker/upgrade: Dockerfile: # TRACK ARG N github:o/none found nothing" "$upgrade"
+
+printf '%s\n' "# TRACK ARG X sha256:https://dl.test/v1.2/none.tgz https://dl.test/v1.2/SUMS" \
+    "ARG X=1" >Dockerfile
+test_check sums-missing 1 "" \
+    "docker/upgrade: Dockerfile: # TRACK ARG X sha256:https://dl.test/v1.2/none.tgz https://dl.test/v1.2/SUMS found nothing" \
+    "$upgrade"
 
 printf '%s\n' "# TRACK USES o/b@main" "- uses: o/b@4" >.github/workflows/b.yml
 test_check unmoved 0 "" "" "$upgrade" --workflows .github/workflows/b.yml

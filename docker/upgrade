@@ -112,10 +112,13 @@ for file; do
             ;;
         "ARG sha256:"*)
             if [ ${#w[@]} -gt 3 ]; then
+                # Read to the end, since curl fails once its reader has gone;
+                # the first line naming the file wins.
                 value=$(fetch -L --url "${w[3]}" | awk -v f="${w[2]##*/}" '
                     { n = $2; sub(/^\*/, "", n); sub(/.*\//, "", n) }
-                    n == f { print tolower($1); exit }
-                    $2 == "(" f ")" { print tolower($4); exit }')
+                    v == "" && n == f { v = tolower($1) }
+                    v == "" && $2 == "(" f ")" { v = tolower($4) }
+                    END { print v }')
             else
                 value=$(fetch -L --url "${w[2]#sha256:}" | sha256sum)
                 value=${value%% *}
