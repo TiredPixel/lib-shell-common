@@ -698,7 +698,7 @@ Working on this repository needs:
 - Docker Engine or Docker Desktop with Compose v2
 - `git`
 - GNU make 3.82 or newer, whose recipes run under Bash 4.4 or newer
-- for `make upgrade` and `make workflows-approve`, which run on the host, the tools *Adding the library to a repository* lists for `docker/` and `github/`
+- for `make upgrade`, which runs on the host, the tools *Adding the library to a repository* lists for `docker/` and `github/`
 
 ```sh
 git clone https://github.com/TiredPixel/lib-shell-common.git
