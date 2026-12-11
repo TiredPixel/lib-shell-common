@@ -18,7 +18,7 @@ The scripts also run these, which a repository needs wherever it runs them:
 - `helm/`: Helm 4 and kubectl
 - `terraform/`: Terraform
 
-The scripts assume POSIX utilities, and these forms beyond POSIX, some of them GNU's alone: `readlink -f`, `sort -V` and `sort -z`, `diff --label`, and `find`'s `-mindepth` and `-maxdepth`; and GNU's `nproc` and `truncate`. `docker/upgrade` and `project/submodule-upgrade`, which `make upgrade-pre` runs, and `project/submodule-init` use none of them, so they run on macOS too.
+The scripts assume POSIX utilities, and these forms beyond POSIX, some of them GNU's alone: `readlink -f`, `sort -V` and `sort -z`, `diff --label`, and `find`'s `-mindepth` and `-maxdepth`; and GNU's `nproc` and `truncate`. `docker/upgrade`, which `make upgrade-pre` runs, uses none of them, so it runs on macOS too; `project/submodule-upgrade`, which `make upgrade-pre` also runs, and `project/submodule-init` need only a `readlink` taking `-f`.
 
 `make upgrade-pre` runs on the host rather than in an image: `docker/upgrade` drives the Docker daemon, which a container would reach only through its socket, and the upgrade reads and writes the checkout's git state, which a repository's `.dockerignore` keeps out of its images.
 
