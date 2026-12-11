@@ -54,6 +54,14 @@ amend() {
     mv -- "$api/new" "$file"
 }
 
+# Moves all but the first of the nodes at path $2 of answer $1 to a second page,
+# as gh --paginate gives one.
+paged() {
+    jq -c "$2 |= .[:1]" "$api/$1" >"$api/new"
+    jq -c "$2 |= .[1:]" "$api/$1" >>"$api/new"
+    mv -- "$api/new" "$api/$1"
+}
+
 reset() {
     rm -rf -- "$api"
     mkdir -- "$api"
@@ -310,6 +318,38 @@ comment "$codex" "${clean/'"pullRequestNumber":7,"repository":"o/p",'/}" \
 expect "a security marker without its pull request and repository fails" 0 \
     "code success Codex review clean" \
     "security failure Codex review failed"
+
+# The security marker's values are Codex's own, so any other fails security.
+for swap in "\"headSha\":\"$head\"|\"headSha\":\"$old\"" \
+    '"mergeGateEnabled":false|"mergeGateEnabled":true' \
+    '"P0"|"P1"' '"completed"} -->|"running"} -->'; do
+    comment "$codex" "${clean/"${swap%|*}"/"${swap#*|}"}" 2000-01-02T00:00:00Z
+    expect "a security marker giving ${swap#*|} fails security" 0 \
+        "code success Codex review clean" \
+        "security failure Codex review failed"
+done
+
+comment "$codex" "$clean" 2000-01-02T00:00:00Z
+comment "$codex" "$(<"$fixtures/failure")" 2000-01-03T00:00:00Z
+paged comments .data.repository.pullRequest.comments.nodes
+expect "a failure by Codex on a later page fails" 0 \
+    "code failure unknown Codex comment" \
+    "security failure unknown Codex comment"
+
+comment "$codex" "$clean" 2000-01-02T00:00:00Z \
+    "[$bot, {\"login\": \"mallory\"}]"
+paged edits-C1 .data.node.userContentEdits.nodes
+expect "a version by someone else on a later page fails" 0 \
+    "code failure edited by someone else" \
+    "security failure edited by someone else"
+
+comment "$codex" "$clean" 2000-01-02T00:00:00Z
+deleted '{"login": "mallory"}'
+deleted "$bot"
+paged deleted .data.repository.pullRequest.timelineItems.nodes
+expect "a deleted comment by Codex on a later page fails" 0 \
+    "code failure comment deleted" \
+    "security failure comment deleted"
 
 amend rules '.[0].parameters.required_status_checks = [
     {context: "review/codex/code"}]'
