@@ -14,7 +14,6 @@ test:
 # once an upgrade has begun.
 upgrade-pre:
 	test -z "$$(git status --porcelain)"
-	github/workflows-pending
 	mkdir -p tmp && touch tmp/upgrading
 	docker/upgrade Dockerfile .github/workflows/*.yml github/review.yml
 # One step at a time even under -j, since each needs the one before it done.

@@ -39,7 +39,7 @@ ok() {
 # upgrade-pre passes over a submodule a sweep has moved.
 fresh
 mkrepo lib
-for fake in github/workflows-pending project/submodule-upgrade docker/upgrade; do
+for fake in project/submodule-upgrade docker/upgrade; do
     mkdir -p "$w/lib.up/${fake%/*}"
     printf '#!/bin/sh\n' >"$w/lib.up/$fake"
     chmod +x "$w/lib.up/$fake"

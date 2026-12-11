@@ -18,7 +18,7 @@ The scripts also run these, which a repository needs wherever it runs them:
 - `helm/`: Helm 4 and kubectl
 - `terraform/`: Terraform
 
-The scripts assume POSIX utilities, and these forms beyond POSIX, some of them GNU's alone: `readlink -f`, `sort -V` and `sort -z`, `diff --label`, and `find`'s `-mindepth` and `-maxdepth`; and GNU's `nproc` and `truncate`. `docker/upgrade`, `github/workflows-pending`, `project/submodule-upgrade`, which `make upgrade-pre` runs, and `project/submodule-init` use none of them, so they run on macOS too.
+The scripts assume POSIX utilities, and these forms beyond POSIX, some of them GNU's alone: `readlink -f`, `sort -V` and `sort -z`, `diff --label`, and `find`'s `-mindepth` and `-maxdepth`; and GNU's `nproc` and `truncate`. `docker/upgrade` and `project/submodule-upgrade`, which `make upgrade-pre` runs, and `project/submodule-init` use none of them, so they run on macOS too.
 
 `make upgrade-pre` runs on the host rather than in an image: `docker/upgrade` drives the Docker daemon, which a container would reach only through its socket, and the upgrade reads and writes the checkout's git state, which a repository's `.dockerignore` keeps out of its images.
 
@@ -113,7 +113,6 @@ UPGRADE_SUBMODULES = lib/shell-common
 upgrade-pre:
 	test -z "$$(git status --porcelain --ignore-submodules=all)"
 	git submodule sync $(UPGRADE_SUBMODULES) && git submodule update --init --checkout --recursive $(UPGRADE_SUBMODULES)
-	lib/shell-common/github/workflows-pending
 	mkdir -p tmp && touch tmp/upgrading
 	lib/shell-common/project/submodule-upgrade $(UPGRADE_SUBMODULES)
 	lib/shell-common/docker/upgrade Dockerfile .github/workflows/*.yml
@@ -148,7 +147,7 @@ upgrade-discard:
 	rm -f tmp/upgrading
 ```
 
-`upgrade-pre` refuses a tree with changes, untracked files included, and a pending workflow proposal (*Approving workflows*). It passes over submodules, since a sweep from a repository holding this one moves them first (*Working across projects*). It marks the upgrade begun in `tmp/upgrading`, which the repository's `.gitignore` keeps out by naming `/tmp/`. The `git submodule` line checks each submodule out at the URL `.gitmodules` names, so a fresh clone has the library to run. `project/submodule-upgrade` moves each submodule, fast-forward only, to the head of its origin's default branch, and `docker/upgrade` re-pins the files named (*Pinning versions*).
+`upgrade-pre` refuses a tree with changes, untracked files included. It passes over submodules, since a sweep from a repository holding this one moves them first (*Working across projects*). It marks the upgrade begun in `tmp/upgrading`, which the repository's `.gitignore` keeps out by naming `/tmp/`. The `git submodule` line checks each submodule out at the URL `.gitmodules` names, so a fresh clone has the library to run. `project/submodule-upgrade` moves each submodule, fast-forward only, to the head of its origin's default branch, and `docker/upgrade` re-pins the files named (*Pinning versions*).
 
 A repository with no lock drops `Dockerfile.lock` from the `git add` line, since `git add` refuses a path matching nothing, and a step of the repository's own that writes a new file adds it in its own recipe.
 
@@ -570,7 +569,6 @@ upgrade-pre:
 	git submodule sync $(UPGRADE_SUBMODULES) && git submodule update --init --checkout --recursive $(UPGRADE_SUBMODULES)
 	lib/shell-common/project/submodule-upgrade $(UPGRADE_SUBMODULES)
 upgrade-pin:
-	lib/shell-common/github/workflows-pending
 	lib/shell-common/docker/upgrade Dockerfile .github/workflows/*.yml
 upgrade:
 	$(MAKE) upgrade-pre
@@ -698,7 +696,7 @@ Working on this repository needs:
 - Docker Engine or Docker Desktop with Compose v2
 - `git`
 - GNU make 3.82 or newer, whose recipes run under Bash 4.4 or newer
-- for `make upgrade`, which runs on the host, the tools *Adding the library to a repository* lists for `docker/` and `github/`
+- for `make upgrade`, which runs on the host, the tools *Adding the library to a repository* lists for `docker/`
 
 ```sh
 git clone https://github.com/TiredPixel/lib-shell-common.git
@@ -753,7 +751,7 @@ make build
 
 ### Upgrading
 
-`make upgrade` refuses a tree with changes or a pending workflow proposal, re-pins each `# TRACK` line in the `Dockerfile`, the workflows and `github/review.yml`, proposing each workflow that moves in `.github/workflows.new/`, then builds, formats and tests and commits the result as `Upgrade pins`, refusing an untracked file in `Dockerfile.lock/` or `.github/workflows.new/` that the upgrade did not write; it never pushes:
+`make upgrade` refuses a tree with changes, re-pins each `# TRACK` line in the `Dockerfile`, the workflows and `github/review.yml`, proposing each workflow that moves in `.github/workflows.new/`, then builds, formats and tests and commits the result as `Upgrade pins`, refusing an untracked file in `Dockerfile.lock/` or `.github/workflows.new/` that the upgrade did not write; it never pushes:
 
 ```sh
 make upgrade

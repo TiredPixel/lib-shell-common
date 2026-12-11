@@ -3,9 +3,6 @@
 # Fails while anything waits at .github/workflows.new of the repository holding
 # the current directory, listing it, so CI cannot pass with a proposal left
 # unapproved. Passes when that path is absent or an empty directory.
-#
-# make upgrade-pre runs it on the host, macOS included, so it uses no GNU-only
-# form of a utility.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 

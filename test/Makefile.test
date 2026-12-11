@@ -16,12 +16,12 @@ test_git_sandbox
 test_stub docker
 
 r=$test_tmp/r
-mkdir -p "$r/docker" "$r/github" "$r/.github/workflows" "$r/Dockerfile.lock/x"
+mkdir -p "$r/docker" "$r/.github/workflows" "$r/Dockerfile.lock/x"
 cp "$root/Makefile" "$r"
 echo /tmp/ >"$r/.gitignore"
 echo 'on: push' >"$r/.github/workflows/build.yml"
 echo x >"$r/Dockerfile.lock/x/requirements.txt"
-for fake in docker/build-compose docker/upgrade github/workflows-pending; do
+for fake in docker/build-compose docker/upgrade; do
     printf '#!/bin/sh\n' >"$r/$fake"
     chmod +x "$r/$fake"
 done
@@ -39,14 +39,6 @@ run() {
 ok() {
     [ "$rc" -eq 0 ] || test_fail "$1" "exit $rc: $(<"$test_tmp/err")"
 }
-
-# upgrade-pre refuses a pending proposal before marking an upgrade begun.
-printf '#!/bin/sh\nexit 1\n' >"$r/github/workflows-pending"
-git -C "$r" commit -q -a -m pending
-run upgrade-pre
-[ "$rc" -ne 0 ] || test_fail pending "upgrade-pre passed"
-[ ! -e "$r/tmp/upgrading" ] || test_fail pending "the mark is left"
-git -C "$r" reset -q --hard HEAD~
 
 # Without upgrade-pre, upgrade-post commits nothing, and upgrade-discard reverts
 # a tracked edit but keeps an untracked proposal.
