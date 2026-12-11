@@ -161,6 +161,22 @@ touch -- secret
 REAL_STATUS=1 check hidden-push 1 "" "" \
     $'docker/build: refusing to push, since the tree has changes:\n?? secret' \
     dev --push
+
+# A change inside a submodule is one whatever its ignore setting.
+"$real_git" init -q "$test_tmp/lib"
+echo x >"$test_tmp/lib/x"
+"$real_git" -C "$test_tmp/lib" add x
+"$real_git" -C "$test_tmp/lib" commit -q -m init
+mkdir -- "$test_tmp/ignored"
+cd "$test_tmp/ignored"
+"$real_git" init -q
+"$real_git" submodule add -q "$test_tmp/lib" lib
+"$real_git" commit -q -m init
+"$real_git" config submodule.lib.ignore all
+echo y >lib/x
+REAL_STATUS=1 check ignored-push 1 "" "" \
+    $'docker/build: refusing to push, since the tree has changes:\n M lib' \
+    dev --push
 cd "$project"
 
 # A pushed image's Dockerfile, any FILE.dockerignore beside it and context,

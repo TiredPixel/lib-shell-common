@@ -155,6 +155,21 @@ cd "$test_tmp/hidden"
 touch -- secret
 want_err=$'docker/build-tags: refusing to push, since the tree has changes:\n?? secret'
 check hidden-push 1 a/b 1.2.3 1.2.3 "" REAL_STATUS=1
+
+# A change inside a submodule is one whatever its ignore setting.
+"$real_git" init -q "$test_tmp/lib"
+echo x >"$test_tmp/lib/x"
+"$real_git" -C "$test_tmp/lib" add x
+"$real_git" -C "$test_tmp/lib" commit -q -m init
+mkdir -- "$test_tmp/ignored"
+cd "$test_tmp/ignored"
+"$real_git" init -q
+"$real_git" submodule add -q "$test_tmp/lib" lib
+"$real_git" commit -q -m init
+"$real_git" config submodule.lib.ignore all
+echo y >lib/x
+want_err=$'docker/build-tags: refusing to push, since the tree has changes:\n M lib'
+check ignored-push 1 a/b 1.2.3 1.2.3 "" REAL_STATUS=1
 cd "$project"
 
 # On a tag push the branch tag is the release, so it is a tag once.

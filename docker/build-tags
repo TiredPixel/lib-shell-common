@@ -67,9 +67,11 @@ fi
 dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 
 # A pushed image takes no change or untracked file its commit lacks, such as a
-# stray credential the build context would otherwise take.
+# stray credential the build context would otherwise take, a submodule's
+# included whatever its ignore setting.
 if [ -n "$push" ]; then
-    changes=$(git status --porcelain --untracked-files=normal)
+    changes=$(git status --porcelain --untracked-files=normal \
+        --ignore-submodules=none)
     if [ -n "$changes" ]; then
         printf '%s\n' "$prog: refusing to push, since the tree has changes:" \
             "$changes" >&2
