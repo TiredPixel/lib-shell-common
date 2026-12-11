@@ -493,7 +493,13 @@ The workflow is copied rather than shared because GitHub reads workflows only fr
 
 The `docker/` scripts that build or push tagged images, `docker/build` and `docker/build-tags`, read the image repository, such as `ghcr.io/OWNER/NAME`, from a `.dockerrepo` file at the calling repository's root.
 
-They run from that root, building the `Dockerfile` there, and tag each image from the branch checked out. On a detached HEAD, as in a pull request or a tag push, the tag is the first of CircleCI's `CIRCLE_BRANCH` and `CIRCLE_TAG`, then GitHub Actions' `GITHUB_HEAD_REF` and `GITHUB_REF_NAME`, that is set and not empty. With none, a run with `--push` fails before building, so a registry collects no image for every commit built, while one without tags the image by the short commit id, so a project's tests still build during a bisect or a rebase. A run with `--push` also fails before building, listing them, where the tree has changes or untracked files `.gitignore` does not exclude, so no pushed image takes a change or file its commit lacks.
+They run from that root, building the `Dockerfile` there, and tag each image from the branch checked out. On a detached HEAD, as in a pull request or a tag push, the tag is the first of CircleCI's `CIRCLE_BRANCH` and `CIRCLE_TAG`, then GitHub Actions' `GITHUB_HEAD_REF` and `GITHUB_REF_NAME`, that is set and not empty. With none, a run with `--push` fails before building, so a registry collects no image for every commit built, while one without tags the image by the short commit id, so a project's tests still build during a bisect or a rebase. A run with `--push` also fails before building, listing them, where the tree has changes or untracked files `.gitignore` does not exclude, so no pushed image takes a change or file its commit lacks. That check passes over a file `.gitignore` excludes, such as `.env`, which still enters the build context, so a repository's `.dockerignore` keeps every dot path out at any depth, lets back in by name each one its image needs and, since letting a directory in lets in all it holds, then keeps out again the dot paths below each directory it lets in, as `/lib/shell-common/**/.*` after any `!/lib/shell-common`:
+
+```text
+**/.*
+!/.github
+/.github/**/.*
+```
 
 The name, like a pull request's base branch, is fitted to Docker's tag grammar: each character other than an ASCII letter, a digit, `_`, `.` or `-` is written as `-`, so `feature/a+b` tags as `feature-a-b`; any leading `.` or `-` is dropped; and the tag is cut to the length Docker allows, with room left for any `.STAGE` suffix. A script that pushes refuses a branch named like a release, such as `v1` or `1.2`, or starting with `.`, `+` or `-`, since its image would overwrite a release's or another branch's; a tag push is named by its tag as usual.
 
