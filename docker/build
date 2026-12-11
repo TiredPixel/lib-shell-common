@@ -23,7 +23,7 @@ if [ -n "$push" ]; then
             "$changes" >&2
         exit 1
     fi
-    source "$dir/init"
+    init_detached='' source "$dir/init"
 else
     init_detached=commit source "$dir/init"
 fi

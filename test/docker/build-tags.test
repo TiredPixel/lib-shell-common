@@ -135,6 +135,10 @@ want_out=""
 want_err="docker/build-tags: HEAD is detached outside CI; check out a branch"
 check detached 1 HEAD 1.2 1.2 ""
 
+# A push ignores an init_detached in the environment, which would lift that
+# refusal.
+check detached-env 1 HEAD 1.2 1.2 "" init_detached=commit
+
 # No annotated tag stops the run before docker is called.
 want_out=""
 want_err="fatal: No names found, cannot describe anything."

@@ -104,6 +104,14 @@ FAKE_BRANCH=HEAD check detached 0 "${dev//a-b.dev/1a2b3c4.dev}" \
 FAKE_BRANCH=HEAD check detached-push 1 "" "" \
     "docker/build: HEAD is detached outside CI; check out a branch" dev --push
 
+# A push ignores an init_detached in the environment, which would lift the
+# refusals of a detached HEAD and of a branch named like a release.
+FAKE_BRANCH=HEAD init_detached=commit check detached-push-env 1 "" "" \
+    "docker/build: HEAD is detached outside CI; check out a branch" dev --push
+FAKE_BRANCH=v1 init_detached=commit check release-push-env 1 "" "" \
+    "docker/build: v1: a branch named like a release, or starting with . + or -, pushes no image" \
+    dev --push
+
 # A tree with changes is refused a push before docker is called.
 FAKE_STATUS=$' M t\n?? u' check changed-push 1 "" "" \
     $'docker/build: refusing to push, since the tree has changes:\n M t\n?? u' \
