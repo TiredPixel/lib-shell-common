@@ -82,12 +82,13 @@ lint_extra() {
 }
 ```
 
-`bin/format` writes to the tree through the mounts of the Compose service it runs in; what it writes anywhere else stays in the container's copy. The service mounts each directory and top-level file the format passes write:
+`bin/format` writes to the tree through the mounts of the Compose service it runs in; what it writes anywhere else stays in the container's copy. The service mounts each directory and top-level file the format passes write, `.github` among them where the repository has workflows:
 
 ```yaml
 services:
   tooling:
     volumes:
+      - ./.github:/home/x/r/.github
       - ./Dockerfile:/home/x/r/Dockerfile
       - ./bin:/home/x/r/bin
       - ./src:/home/x/r/src
@@ -167,15 +168,46 @@ An upgrade re-pins the workflows a repository already has and adds none, so it n
 
 A repository that also sweeps projects orders these steps differently (*Working across projects*).
 
+### Replacing removed scripts and settings
+
+An old `make upgrade` stops once it has moved the submodules, at `docker/upgrade`'s usage or at a script that is gone, so put them back with `git submodule update --checkout --recursive`, make the changes below, commit them, then upgrade again. A repository that sweeps projects first makes them in each listed project, committed on the branch the sweep checks out there, since the sweep runs each project's own `make upgrade`. Each dropped name, and what replaces it:
+
+- `docker/upgrade-guard`, `docker/upgrade-commit`, `docker/upgrade-discard` and `docker/upgrade --record RECORD`: the upgrade targets *Upgrading the library* gives or, in a repository that sweeps projects, those *Working across projects* gives, whose `upgrade-commit` leaves a path out with a `:!PATH` pathspec in place of `--except PATH`
+- `STEP | docker/upgrade-record RECORD PATH...`, in a step of the repository's own: `STEP`, then `git add -A -- PATH...`
+- `runner/format-host RUN_OPTION... -- SERVICE COMMAND...`: `docker compose run --rm RUN_OPTION... SERVICE COMMAND...`, the service mounting each directory and top-level file `COMMAND` writes, which `runner/format-host` bound by itself (*Linting and formatting a repository*)
+- `docker/build-dev-latest-nopush` and `docker/build-dev-stable-nopush`: `docker/build dev`
+- `docker/build-dev-latest` and `docker/build-dev-stable`: `docker/build dev --push`
+- `docker/build-prd-latest` and `docker/build-prd-stable`: `docker/build prd --push`
+- `docker/build-tags`, which pushed: `docker/build-tags --push`
+- `docker/build-tags-nopush`: `docker/build-tags --no-push`
+- `docker/login`: `printf '%s' "$DOCKER_PASSWORD" | docker login -u "$DOCKER_USERNAME" --password-stdin REGISTRY`, `REGISTRY` the registry host `.dockerrepo` names, left out for Docker Hub
+- `lint/dockerfile-locks`: hadolint's pin rules (*Locking Python and npm tools*)
+- `stage=STAGE` on a `# TRACK LOCK` line: `from=IMAGE:TAG`, as the stage's `# TRACK FROM` line names it, or nothing in a file with one `# TRACK FROM`; a lock in an image whose `# TRACK FROM` is held back is held back too (*Holding a pin back*)
+- `lint/yaml-keys [--keep-order | -- YQ_ARG...]`: `lint/form-diff yq -P 'sort_keys(..)'`, `yq -P .` or `yq YQ_ARG...` (*Checking a file's form*)
+- `lint/json-keys [--keep-order | -- JQ_ARG...]`: `lint/form-diff jq --sort-keys .`, `jq .` or `jq JQ_ARG...`
+- `lint/markdown-links`: none
+- `md_links_files` and `format_before` in `bin/settings`, which the runners refuse: delete both; a `format_before` step moves into the `format` target, ahead of `bin/format`
+- `kubernetes/schemas SWAGGER DIR`: none; the `Dockerfile` fetches the `vVERSION-standalone-strict/` schemas (*Checking Kubernetes manifests*)
+- `project/build`: the `projects-build` target, each listed project declaring `build`, empty where it has nothing to do, since make fails on a missing one (*Working across projects*)
+- `project/upgrade`: the `projects-upgrade` target, each listed project declaring `upgrade` too; with `--from PROJECT`, `project/each-without-project --from PROJECT make upgrade`, then `make projects-upgrade-post`; with `--skip-upgrade`, `make projects-upgrade-post`
+- `project/release-create-latest [TAG]`: `project/release latest [TAG]` (*Releasing*)
+- `project/release-create-stable [TAG]`: `project/release --check stable [TAG]`, then `project/release testing [TAG]`, then `project/release stable TAG` with the tag it released, all three from the same `HEAD`, without checking out `testing` or `stable`
+- `project/release-assert`, `project/release-branch-ready --check BRANCH` and `project/tag-create --check TAG`: `project/release --check BRANCH TAG`
+- `project/release-branch-ready BRANCH`, `project/tag-create TAG` and `project/release-commit-submodules TAG`: `project/release BRANCH TAG`
+- `project/tag-create --no-push TAG`: `project/each git tag -s TAG -m TAG`, since `project/release` pushes
+- `project/tag-list-origin`: `git ls-remote --refs --tags origin`
+- the review action's `app` and `checks` inputs, and `github/review-gate`'s `APP`: none; once `make upgrade-pre` has moved `lib/shell-common`, copy `github/review.yml` again before `make upgrade-post`, which commits it with the pins, its key moving to the `review` environment (*Setting a repository up*), and drop from the ruleset any check `checks` named, which nothing posts
+
+A workflow changes to the new names through a proposal in `.github/workflows.new/`, committed with the other changes (*Approving workflows*); the upgrade re-pins the proposal rather than the live workflow (*Pinning versions*), and CI fails on the old names until the proposal is approved.
+
 ### Keeping a repository's own files in step
 
 An upgrade never edits these files, so a repository brings them into line by hand at its next upgrade:
 
-- the `Makefile`'s upgrade targets, as *Upgrading the library* gives them
-- `.dockerignore` lets `lib/shell-common` and `.github` into the image, since `make lint` and `make test` run in it
+- the `Makefile`'s upgrade targets, as *Upgrading the library* or, in a repository that sweeps projects, *Working across projects* gives them, with no `github/workflows-pending` line
+- `.dockerignore` lets `lib/shell-common` and `.github` into the image, since `make lint` and `make test` run in it, and keeps out every dot path at any depth, those below a directory it lets in included (*Building and pushing images*)
+- the Compose service `bin/format` runs in has no network, mounts `.github` where the repository has workflows, and mounts each make file inside a mounted directory again read-only (*Linting and formatting a repository*)
 - `.hadolint.yaml` ignores neither DL3013 nor DL3016 (*Locking Python and npm tools*)
-- a `# TRACK LOCK` line in a file with more than one `# TRACK FROM` names its image with `from=` (*Locking Python and npm tools*)
-- `.github/workflows/review.yml`, in a repository with the review gate, is the template `github/review.yml` apart from its two pins
 
 ## Pinning versions
 
