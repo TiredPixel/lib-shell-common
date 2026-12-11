@@ -117,3 +117,12 @@ workflow_files() {
 
 # shellcheck source=/dev/null # An override would mark its default unreachable.
 source bin/settings
+
+# A repository defining either expects a link check or a hook the library does
+# not run, so the run fails until bin/settings drops it.
+for f in md_links_files format_before; do
+    if defines "$f"; then
+        echo "$prog: bin/settings defines $f, which nothing runs; remove it" >&2
+        exit 1
+    fi
+done

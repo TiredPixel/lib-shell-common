@@ -99,4 +99,14 @@ test_check workflows-new 0 \
     $'.github/workflows.new/a.yml\n.github/workflows/b.yml\n.github/workflows/c.yaml' \
     '' env -C "$t" "$driver" workflow_files
 
+# A setting the library does not run fails the run, naming it, before the
+# caller's own work runs.
+for f in md_links_files format_before; do
+    t=$(tree "$f")
+    printf '# shellcheck shell=bash\n%s() { :; }\n' "$f" >"$t/bin/settings"
+    test_check "$f" 1 '' \
+        "lint: bin/settings defines $f, which nothing runs; remove it" \
+        env -C "$t" "$driver" echo ran
+done
+
 test_finish
