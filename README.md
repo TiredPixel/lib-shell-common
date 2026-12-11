@@ -134,7 +134,15 @@ format:
 	docker compose run --rm --build -T tooling format
 ```
 
-`bin/test [test/PATH.test...]` runs the `lint` beside the path it was run as, `bin/lint` for `bin/test`, unless tests are named, then the tests through `testing/run`, as many at a time as there are CPUs, or as `PYTEST_XDIST_AUTO_NUM_WORKERS` gives. A test is an executable `test/PATH.test`: `testing/run` runs every `test/**/*.test` and refuses a named test elsewhere. A test sources `testing/harness`, which gives it the scratch directory `$test_tmp`, removed on exit, with `$test_tmp/path` first on `PATH`, runs any `test_cleanup` it defines on exit, and gives it these functions:
+`bin/test [TEST...]` runs the `lint` beside the path it was run as, `bin/lint` for `bin/test`, unless tests are named, then through `testing/run` the tests the set `test_files` lists, or those of them named, refusing any other, as many at a time as there are CPUs, or as `PYTEST_XDIST_AUTO_NUM_WORKERS` gives. A test is an executable file. `test_files`, by default every `test/**/*.test`, dot paths included, may be defined again in the `settings` beside the runner, which `bin/test` reads as `bin/lint` does:
+
+```sh
+test_files() {
+    files_sorted spec -name '*_test.sh'
+}
+```
+
+A test sources `testing/harness`, which gives it the scratch directory `$test_tmp`, removed on exit, with `$test_tmp/path` first on `PATH`, runs any `test_cleanup` it defines on exit, and gives it these functions:
 
 - `test_check CASE STATUS STDOUT STDERR COMMAND...`: runs the command with no stdin and fails the case unless it exits `STATUS` with that stdout and stderr, each compared whole, trailing newlines aside
 - `test_usage CASE USAGE COMMAND...`: fails the case unless the command exits 2 with no stdout, nothing but `Usage: USAGE` on stderr and no call to any fake
@@ -235,6 +243,7 @@ An old `make upgrade` stops once it has moved the submodules, at `docker/upgrade
 - `stage=STAGE` on a `# TRACK LOCK` line: `from=IMAGE:TAG`, as the stage's `# TRACK FROM` line names it, or nothing in a file with one `# TRACK FROM`; a lock in an image whose `# TRACK FROM` is held back is held back too (*Holding a pin back*)
 - `lint/yaml-keys [--keep-order | -- YQ_ARG...]`: `lint/form-diff yq -P 'sort_keys(..)'`, `yq -P .` or `yq YQ_ARG...` (*Checking a file's form*)
 - `lint/json-keys [--keep-order | -- JQ_ARG...]`: `lint/form-diff jq --sort-keys .`, `jq .` or `jq JQ_ARG...`
+- `testing/run PROGRAM` naming no test: `bin/test`, linked to `runner/test`, or `testing/run PROGRAM TEST...` naming each
 - `ansible/test [PATH...]` and `ansible/format [PATH...]` run other than by `bin/lint` and `bin/format`: `ansible/test --strict --exclude lib/ --exclude 'group_vars/*/*vault.yml' -- [PATH...]`, the options the runners pass as `ansible_lint_args`, and the same for `ansible/format`
 - `lint/markdown-links`: none
 - `md_links_files` and `format_before` in `bin/settings`, which the runners refuse: delete both; a `format_before` step moves into the `format` target, ahead of `bin/format`

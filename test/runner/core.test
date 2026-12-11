@@ -101,6 +101,28 @@ test_check workflows-new 0 \
     $'.github/workflows.new/a.yml\n.github/workflows/b.yml\n.github/workflows/c.yaml' \
     '' env -C "$t" "$driver" workflow_files
 
+# test_files finds every test/**/*.test at any depth, dot paths and links
+# included, a dangling one too, so that it fails, and nothing else.
+t=$(tree tests)
+echo '# shellcheck shell=bash' >"$t/bin/settings"
+mkdir -p -- "$t/test/.a" "$t/test/b/d" "$t/a"
+touch -- "$t/test/.a/one.test" "$t/test/b/.c.test" "$t/test/b/d/e.test" \
+    "$t/test/b/f.tests" "$t/a/g.test"
+ln -s -- missing.test "$t/test/b/h.test"
+test_check test-files 0 \
+    $'test/.a/one.test\ntest/b/.c.test\ntest/b/d/e.test\ntest/b/h.test' '' \
+    env -C "$t" "$driver" test_files
+
+# Finding none fails with bash's message, which carries a line number.
+t=$(tree no-tests)
+echo '# shellcheck shell=bash' >"$t/bin/settings"
+rc=0
+env -C "$t" "$driver" test_files 2>"$test_tmp/err" >/dev/null || rc=$?
+if [ "$rc" != 1 ] ||
+    [[ $(<"$test_tmp/err") != *': no match: test/**/*.test' ]]; then
+    test_fail no-tests "exit $rc: $(<"$test_tmp/err")"
+fi
+
 # A setting the library does not run fails the run, naming it, before the
 # caller's own work runs.
 for f in md_links_files format_before; do

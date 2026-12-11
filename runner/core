@@ -140,6 +140,14 @@ workflow_files() {
     workflow_files_found
 }
 
+# Every test/**/*.test, dot paths included: the tests runner/test runs. A
+# subshell, so the glob options stay its own; failglob, which every runner sets,
+# fails a run that finds none.
+test_files() (
+    shopt -s globstar dotglob
+    printf '%s\0' test/**/*.test
+)
+
 # shellcheck source=/dev/null # An override would mark its default unreachable.
 source "$settings"
 

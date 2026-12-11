@@ -65,46 +65,36 @@ ran() {
     done
 }
 
-test_usage usage 'testing/run PROGRAM [test/PATH.test...]' "$script"
+test_usage usage 'testing/run PROGRAM TEST...' "$script"
+test_usage no-test 'testing/run PROGRAM TEST...' "$script" gate
 
-# Found at any depth. Each test holds until a second has started, or for a
-# second or two, so running more than one at a time would show in the log.
+# Each test holds until a second has started, or for a second or two, so running
+# more than one at a time would show in the log.
 t=$(tree all-pass test/a/one.test test/b/two.test test/c/d/three.test)
 FAKE_STARTS=2 FAKE_WAIT=2 test_check all-pass 0 '' \
     "gate: running 3 shell test(s)
 $(ran test/a/one.test test/b/two.test test/c/d/three.test)
-gate: 3 of 3 passed" gate "$t"
+gate: 3 of 3 passed" gate "$t" test/a/one.test test/b/two.test \
+    test/c/d/three.test
 want=$(printf 'start ./%s\nend ./%s\n' test/a/one.test test/a/one.test \
     test/b/two.test test/b/two.test test/c/d/three.test test/c/d/three.test)
 if [ "$(<"$FAKE_LOG")" != "$want" ]; then
     test_fail all-pass "the log is:"$'\n'"$(<"$FAKE_LOG")"
 fi
 
-test_check named 0 '' "gate: running 2 shell test(s)
-$(ran test/b/two.test test/c/d/three.test)
-gate: 2 of 2 passed" gate "$t" test/b/two.test test/c/d/three.test
-
-# Dot-named, or under a dot directory.
-t=$(tree dot test/.d/one.test test/e/.two.test)
-test_check dot 0 '' "gate: running 2 shell test(s)
-$(ran test/.d/one.test test/e/.two.test)
-gate: 2 of 2 passed" gate "$t"
+# A test runs wherever it lies.
+t=$(tree elsewhere spec/one.test)
+test_check elsewhere 0 '' "gate: running 1 shell test(s)
+$(ran spec/one.test)
+gate: 1 of 1 passed" gate "$t" spec/one.test
 
 t=$(tree two-fail test/a/fail2.test test/b/one.test test/c/fail4.test)
 test_check two-fail 1 '' "gate: running 3 shell test(s)
 $(ran test/a/fail2.test test/b/one.test test/c/fail4.test)
 gate: test/a/fail2.test failed
 gate: test/c/fail4.test failed
-gate: 1 of 3 passed" gate "$t"
-
-# A file not under test/ or not named *.test is not a test, and finding none
-# fails with bash's message, which carries a line number of the script.
-t=$(tree no-tests test/a/one.tests a/one.test)
-rc=0
-gate "$t" 2>"$test_tmp/err" || rc=$?
-if [ "$rc" != 1 ] || [[ $(<"$test_tmp/err") != *': no match: test/**/*.test' ]]; then
-    test_fail no-tests "exit $rc: $(<"$test_tmp/err")"
-fi
+gate: 1 of 3 passed" gate "$t" test/a/fail2.test test/b/one.test \
+    test/c/fail4.test
 
 # A symbolic link to a test is a test, wherever its target lies.
 t=$(tree linked lib/real.test)
@@ -112,14 +102,14 @@ mkdir -- "$t/test/a"
 ln -s -- ../../lib/real.test "$t/test/a/linked.test"
 test_check linked 0 '' "gate: running 1 shell test(s)
 $(ran test/a/linked.test)
-gate: 1 of 1 passed" gate "$t"
+gate: 1 of 1 passed" gate "$t" test/a/linked.test
 
 # A dangling link fails rather than being skipped. bash's message for it carries
 # a line number of the script, so the case checks only the summary.
 t=$(tree dangling test/a/one.test)
 ln -s -- missing.test "$t/test/a/gone.test"
 rc=0
-gate "$t" 2>"$test_tmp/err" || rc=$?
+gate "$t" test/a/gone.test test/a/one.test 2>"$test_tmp/err" || rc=$?
 if [ "$rc" != 1 ] ||
     ! grep -qxF "gate: test/a/gone.test failed" "$test_tmp/err" ||
     ! grep -qxF "gate: 1 of 2 passed" "$test_tmp/err"; then
@@ -131,7 +121,8 @@ fi
 t=$(tree capped test/a/one.test test/b/two.test test/c/three.test)
 rc=0
 PYTEST_XDIST_AUTO_NUM_WORKERS=2 FAKE_STARTS=2 FAKE_WAIT=60 \
-    gate "$t" 2>"$test_tmp/err" || rc=$?
+    gate "$t" test/a/one.test test/b/two.test test/c/three.test \
+    2>"$test_tmp/err" || rc=$?
 most=$(awk '/^start /{n++} /^end /{n--} n>m{m=n} END{print m}' "$FAKE_LOG")
 if [ "$rc" != 0 ] || [ "$most" != 2 ] ||
     ! grep -qxF "gate: 3 of 3 passed" "$test_tmp/err"; then

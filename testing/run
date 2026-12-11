@@ -1,37 +1,26 @@
 #!/usr/bin/env bash
 #
-# Runs each named test, or every test/**/*.test, at most the worker count at a
-# time, showing each one's output once it ends and naming each that fails.
-# PROGRAM, the caller's name, heads every line it prints. Runs from the root of
-# the repository.
+# Runs each TEST, at most the worker count at a time, showing each one's output
+# once it ends and naming each that fails. PROGRAM, the caller's name, heads
+# every line it prints. Runs from the root of the repository, each TEST a path
+# from there.
 set -Eeuo pipefail
-shopt -s inherit_errexit failglob globstar dotglob
+shopt -s inherit_errexit failglob
 
 prog=testing/run
 
 usage() {
-    echo "Usage: $prog PROGRAM [test/PATH.test...]" >&2
+    echo "Usage: $prog PROGRAM TEST..." >&2
     exit 2
 }
 
-[ $# -ge 1 ] || usage
+[ $# -ge 2 ] || usage
 prog=$1
 shift
 # shellcheck source=SCRIPTDIR/common
 source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/common"
 
-# failglob fails a run that finds no test.
-if [ $# -gt 0 ]; then
-    for t; do
-        if [[ $t != test/*.test || ! -f $t ]]; then
-            echo "Usage: $prog [test/PATH.test...]" >&2
-            exit 2
-        fi
-    done
-    tests=("$@")
-else
-    tests=(test/**/*.test)
-fi
+tests=("$@")
 echo "$prog: running ${#tests[@]} shell test(s)" >&2
 
 logs=$(mktemp -d)
