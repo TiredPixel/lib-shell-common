@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 #
-# Fails while a workflow proposal waits in .github/workflows.new/ of the
-# repository holding the current directory, listing each pending path, so CI
-# cannot pass with a proposal left unapproved. Passes when the directory is
-# absent or empty.
+# Fails while anything waits at .github/workflows.new of the repository holding
+# the current directory, listing it, so CI cannot pass with a proposal left
+# unapproved. Passes when that path is absent or an empty directory.
 #
-# docker/upgrade-guard runs it on macOS too, so it uses no GNU-only form of a
-# utility.
+# make upgrade-pre runs it on the host, macOS included, so it uses no GNU-only
+# form of a utility.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -21,28 +20,14 @@ usage() {
 
 [ $# -eq 0 ] || usage
 
-# Assigned on its own, so that errexit sees git fail outside a repository.
 toplevel=$(git rev-parse --show-toplevel)
 cd "$toplevel"
 
-if ! [ -e "$new" ]; then
-    exit 0
-fi
-if ! [ -d "$new" ]; then
-    echo "$prog: $new is not a directory" >&2
-    exit 1
-fi
-# Dot files included. failglob would end the run on an empty directory, and it
-# takes precedence over nullglob.
-shopt -u failglob
-shopt -s dotglob nullglob
-entries=("$new"/*)
-shopt -u dotglob nullglob
-shopt -s failglob
-if [ ${#entries[@]} -eq 0 ]; then
-    exit 0
-fi
+[ -e "$new" ] || exit 0
+pending=$(ls -A -- "$new")
+[ -n "$pending" ] || exit 0
+mapfile -t entries <<<"$pending"
 printf '%s\n' "${entries[@]/#/$prog: }" >&2
-echo "$prog: proposals pending; approve them with" \
+echo "$prog: proposals pending in $new; approve them with" \
     "$(dirname -- "$0")/workflows-approve" >&2
 exit 1

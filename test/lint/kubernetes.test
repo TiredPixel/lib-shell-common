@@ -30,7 +30,8 @@ paths() {
 }
 
 printf -v call '%q ' -strict -schema-location \
-    '/opt/kube-schemas/{{.ResourceKind}}-{{.Group}}-{{.ResourceAPIVersion}}.json'
+    '/opt/kube-schemas/{{.ResourceKind}}-{{.Group}}-{{.ResourceAPIVersion}}.json' \
+    -schema-location '/opt/kube-schemas/{{.ResourceKind}}{{.KindSuffix}}.json'
 call+=-
 
 # A file with no suffix goes on stdin as any other does.

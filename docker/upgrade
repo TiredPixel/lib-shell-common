@@ -1,1535 +1,201 @@
 #!/usr/bin/env bash
 #
-# Re-pin a Dockerfile (default ./Dockerfile), and each GitHub Actions workflow
-# or other file named after it, to what its pins name today, so an upgrade moves
-# everything forward and the tests that follow it catch what broke. With
-# --workflows, only the workflows and files named are re-pinned and no
-# Dockerfile is read or written, for a repository whose Dockerfile is not its
-# own to re-pin, such as a link to a submodule's. In the Dockerfile, three kinds
-# of comment line, read wherever they fall in the file, though kept at the top
-# by convention:
-#
-#   # TRACK FROM REPO:TAG
-#       every FROM REPO:TAG or FROM REPO@DIGEST line is pinned to the digest
-#       REPO:TAG names now
-#   # TRACK ARG NAME github:OWNER/PROJECT
-#       every ARG NAME=VALUE line is set to the project's latest GitHub
-#       release, a leading v dropped from its tag
-#   # TRACK ARG NAME sha256:ASSET_URL [CHECKSUMS_URL]
-#       every ARG NAME=VALUE line is set to the SHA-256 of the file at
-#       ASSET_URL: the one CHECKSUMS_URL gives for the asset's file name, on a
-#       GNU line (HASH  NAME, HASH *NAME, NAME optionally after a path) or a BSD
-#       one (SHA256 (NAME) = HASH), or without CHECKSUMS_URL, the hash of the
-#       asset downloaded; both are https:// URLs, and either may name another
-#       ARG as ${VAR}, which takes VAR's new value where a TRACK ARG of another
-#       kind pins it, after every such pin has resolved, and its value in the
-#       file where nothing pins it
-#   # TRACK LOCK NAME [stage=STAGE] pypi:PACKAGE[==VERSION]...
-#   # TRACK LOCK NAME [stage=STAGE] npm:PACKAGE[@VERSION]...
-#       the lock in BASENAME.lock/NAME, beside the Dockerfile as named, so
-#       beside the link where it is a symbolic link, BASENAME being its file
-#       name, is rebuilt whole at each upgrade, as other pins are rewritten,
-#       for the PACKAGEs, each at its latest version or at the VERSION holding
-#       it back: for pypi, as requirements.txt, every package pip would
-#       install from PyPI, wheels only, as NAME==VERSION, NAME in PEP 503's
-#       normal form, sorted by NAME, with the SHA-256 of every wheel PyPI
-#       lists for that version, so any architecture's wheel passes; for npm, as
-#       a package.json, private, depending on each PACKAGE at the version
-#       registry.npmjs.org tags latest or at VERSION, and the package-lock.json
-#       npm writes for it, with no install script run. NAME is
-#       [A-Za-z0-9_][A-Za-z0-9_.-]*, and a line names one registry, each
-#       PACKAGE once, compared as pip or npm would. Nothing of the lock already
-#       there is kept, so an edit made to it by hand is undone, as the diff
-#       shows. BASENAME.lock, its NAME directory and the lock's files must not
-#       be symbolic links, nor either directory in a submodule or another
-#       repository nested there, since either would carry the write elsewhere
-#
-# A TRACK LOCK with stage=STAGE resolves in the image of the FROM line naming
-# that stage, AS STAGE, both read in any case, as Docker reads them: the digest
-# this run pins where a TRACK FROM covers the line, and otherwise its reference
-# as written, pulled first where it names a tag. A FROM naming an earlier stage
-# is followed to that stage's FROM, and one naming $VAR or ${VAR} takes the
-# value of the ARG VAR=VALUE before the first FROM, one pair of matching quotes
-# around it stripped, as Docker strips them, or its new one where a TRACK ARG
-# pins it. A stage no FROM names, stage= given twice, a variable no such ARG
-# sets, or any other $ form, and scratch each fail the run. Without stage=, a
-# TRACK LOCK resolves in the image the file's one TRACK FROM pins.
-#
-# Resolution runs docker/lock-resolve in that image, with network, as root and
-# through sh, whatever USER or ENTRYPOINT the image sets, under bash, which apk
-# adds first on Alpine, where it is missing. lock-resolve uses the image's own
-# pip or npm where it runs, on any distribution, and otherwise installs it with
-# the distribution's own manager: apt-get on Debian, Ubuntu and those like them;
-# dnf, or microdnf where dnf is missing, on Fedora, RHEL and those like them;
-# and apk on Alpine. A pip too old to report a dry run is upgraded in the
-# container. Any other distribution whose image lacks the tool, an image that
-# lacks it and has no /etc/os-release, a RHEL-like image with neither dnf nor
-# microdnf, or an image with neither bash nor apk, fails the run. A requirement
-# pip resolves whose marker names platform_machine, platform_release or
-# platform_version fails the run, since the lock would not hold on another
-# architecture or kernel, unless the marker also requires an extra, with and and
-# no or, that nothing resolved asks for. sys_platform, platform_system and
-# os_name are passed over, since every image is Linux, whatever its
-# architecture. A package npm resolves, optional ones apart, whose engines the
-# image's Node or npm do not meet fails the run, as npm ci --engine-strict would
-# fail the build; the package, or the whole lock, is then held back, or the
-# image moved to a newer Node or npm.
-#
-# A version held back is one whose TRACK ARG line is removed, the ARG set to the
-# version that works and a comment beside it saying why; nothing here then
-# touches it, and a sha256 pin naming it as ${VAR} keeps to it. A whole lock is
-# held back the same way, its TRACK LOCK line removed and a comment beside its
-# install saying why: nothing here reads or writes a lock no TRACK LOCK names.
-#
-# In each workflow or other file, one kind of comment line, read wherever it
-# falls in the file, though kept at the top by convention:
-#
-#   # TRACK USES OWNER/REPO@NAME
-#       every uses: OWNER/REPO[/PATH]@REF line, a step's or a job's, whatever
-#       REF it holds, is pinned to the commit the tag NAME names now, peeled
-#       through an annotated tag, or where OWNER/REPO has no such tag, to the
-#       commit at the head of its branch NAME now; with neither, the run fails
-#
-# OWNER/REPO is matched in any case, as GitHub reads it. A uses: that no
-# TRACK USES covers is left alone, as are ./PATH and docker://. A covered uses:
-# line is rewritten as uses: OWNER/REPO[/PATH]@COMMIT, so a comment at its end
-# goes; one with a comment naming a version on the nearest line above, at its
-# indent, fails, since that comment would go stale. Lines are read as text, not
-# parsed as YAML, so a uses: line inside a block scalar, such as a run: body, is
-# re-pinned too, and any other line holding uses:, a comment line aside, that
-# names a covered OWNER/REPO fails rather than being passed over. Workflows and
-# other files are re-pinned only when named, as by Makefile's upgrade-pre.
-#
-# A workflow, a file in a .github/workflows directory, is never written, since
-# what may change one is not always what runs this: what it becomes, where
-# anything in it moves, is proposed as the file of its name in the workflows.new
-# directory beside that one, made where it is missing, to be reviewed and moved
-# into place. A proposal already there for a named workflow fails the run. Any
-# other file named is written in place, through any symbolic link, as the
-# Dockerfile is, since nothing guards it as workflows are guarded, except that a
-# link resolving to a file in a .github/workflows directory, whatever its name,
-# fails the run, since writing through it would change that workflow. One
-# holding no TRACK USES line fails the run, as named by mistake, unless it is an
-# action, named action.yml or action.yaml as GitHub reads an action's metadata,
-# which may use no other action.
-#
-# A comment line that reads as a mistyped TRACK line fails, as does a TRACK line
-# of a kind its file does not hold.
-#
-# FROM and ARG are matched in any case, as Docker reads them, and on logical
-# lines, as docker/dockerfile-parse reads them: continued lines joined at the
-# escape character, which a leading # escape= directive may change, and the
-# heredoc bodies of each RUN, COPY and ADD, ONBUILD's included, skipped, as are
-# TRACK lines in them. A twice-given or invalid escape directive, or a heredoc
-# with no end line, fails the run. A pinned FROM must open its line as
-# FROM REPO:TAG or FROM REPO@DIGEST, the reference whole on that line, and a
-# TRACK ARG's ARG must sit on a line of its own as ARG NAME=VALUE, each keyword
-# in any case.
-#
-# A pin that names nothing in its file fails the run, as does a REPO, NAME or
-# OWNER/REPO pinned twice in one file, a FROM naming REPO in another form, a
-# TRACK ARG whose ARG has no default, more than one value or another form, or a
-# lookup that fails: each would otherwise leave a pin where it was with no sign
-# that it had not moved. So does a sha256 pin's ${VAR} naming no ARG or a sha256
-# pin, or a TRACK LOCK without stage= in a file without exactly one TRACK FROM.
-# Every pin in every file is checked before any is looked up, and no file is
-# written until every pin has been resolved; each that changes, a lock made,
-# grown or shrunk included, is then written to a temporary file beside where it
-# goes, each directory missing above it made, and only once all are written is
-# each moved into place, through any symbolic link and keeping its file's mode,
-# or at 0644 where it is new. A run that fails removes every temporary file and
-# every directory it made that is left empty.
-#
-# With --record, RECORD is written last, for docker/upgrade-commit: the path of
-# each file written, one to a line, then a blank line, then a line for each
-# value a pin moved from, as SUBJECT OLD -> NEW, SUBJECT as its TRACK line
-# writes it: NAME for a TRACK ARG, REPO:TAG for a TRACK FROM, OLD a digest or
-# REPO:TAG, and OWNER/REPO@NAME for a TRACK USES, with a digest or hash cut to
-# 12 hex digits and a commit to 7. A TRACK LOCK's lines are
-# LOCK NAME PACKAGE OLD -> NEW for each package it names, or an npm lock's root
-# depended on, that moved, OLD none where the lock lacked it and NEW none where
-# it now does; then LOCK NAME: N dependencies moved, 1 dependency where N is 1,
-# counting the others that moved, came or went. The old lock is read only as
-# this writes it, each requirements.txt line NAME==VERSION --hash=sha256:HASH...
-# and each package-lock.json package under packages with a version; where it
-# reads otherwise, or the lock changed and no move is itemised, the line is
-# LOCK NAME: files changed. Where nothing moved, it is empty. Since the commit
-# takes each path whole, the run first fails where RECORD holds an earlier run's
-# record that is not empty, or where the Dockerfile, followed through any
-# symbolic link, or its BASENAME.lock directory differs from what git has
-# committed, or where the Dockerfile is a symbolic link into another repository,
-# such as a submodule, where the commit cannot add it; each other file named is
-# checked as the Dockerfile is, with or without --workflows, where only the
-# earlier record and those files are checked.
+# Re-pins FILE..., ./Dockerfile by default, as README's "Pinning versions" sets
+# out. Runs on macOS too, so uses no GNU-only form.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
+# So git ls-remote fails at once rather than ask, and fetches over https alone,
+# redirects included, as fetch does.
+export GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=https
 
-prog=docker/upgrade
+fetch() {
+    curl -fsS --proto =https --proto-redir =https "$@"
+}
+die() {
+    echo "docker/upgrade: $file: $*" >&2
+    exit 1
+}
+# Run as root in a lock's image, installing pip or npm if missing, with KIND
+# SPEC...: prints pip's report or npm's lock.
+# shellcheck disable=SC2016 # Expanded in the container.
+resolve='set -eu
+cmd=npm pkg=npm
+[ "$1" = npm ] || cmd=pip3 pkg=python3-pip
+command -v $cmd >/dev/null || if command -v apt-get >/dev/null; then
+    apt-get update && apt-get install -y --no-install-recommends $pkg
+else
+    dnf install -y --setopt=install_weak_deps=0 --setopt="*.countme=0" $pkg
+fi >&2
+shift
+if [ $cmd = pip3 ]; then
+    # Older pips, as on RHEL 9, lack --dry-run and --report.
+    case $(python3 -m pip --version) in
+    "pip "[0-9].* | "pip 1"[0-9].* | "pip 2"[01].* | "pip 22."[01]*)
+        PIP_CONFIG_FILE=/dev/null python3 -m pip install -q --isolated \
+            --disable-pip-version-check --index-url=https://pypi.org/simple/ \
+            --upgrade "pip>=22.2" >&2
+        ;;
+    esac
+    PIP_CONFIG_FILE=/dev/null python3 -m pip install -q --isolated --dry-run \
+        --disable-pip-version-check --ignore-installed --only-binary=:all: \
+        --index-url=https://pypi.org/simple/ --report - "$@"
+else
+    echo {} >package.json
+    npm install --userconfig=/dev/null --globalconfig=/tmp/none --no-audit \
+        --no-fund --no-update-notifier --registry=https://registry.npmjs.org/ \
+        --package-lock-only --save-exact --engine-strict --ignore-scripts \
+        "$@" >&2
+    cat package-lock.json
+fi'
+
+# A lock's package by name, and version where held back, since pip and npm would
+# take an option or a URL in its place.
+pypi='pypi:[[:alnum:]]([[:alnum:]._-]*[[:alnum:]])?(==[0-9][[:alnum:]!.+_-]*)?'
+npm='npm:(@[[:alnum:]][[:alnum:]._~-]*/)?[[:alnum:]][[:alnum:]._~-]*(@[0-9][[:alnum:].+_-]*)?'
 
 usage() {
-    echo "Usage: $prog [--record RECORD] [DOCKERFILE [WORKFLOW | FILE...]]" >&2
-    echo "       $prog [--record RECORD] --workflows WORKFLOW | FILE..." >&2
+    echo "Usage: docker/upgrade [FILE... | --workflows FILE...]" >&2
     exit 2
 }
 
-record=""
-if [ "${1:-}" = --record ]; then
-    [ -n "${2:-}" ] || usage
-    record=$2
-    shift 2
-fi
-
-dockerfile=${1:-Dockerfile}
-# Empty with --workflows, where no Dockerfile is read.
-if [ "$dockerfile" = --workflows ]; then
-    [ $# -ge 2 ] || usage
-    dockerfile=""
-fi
-workflows=("${@:2}")
-dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
-
-refuse() {
-    echo "$prog: $1: ${*:2}" >&2
-    exit 1
-}
-
-say() {
-    echo "$prog: $*" >&2
-}
-
-# Copies stdin to stderr, a line at a time as it comes, and to stdout, so a
-# command's output is both shown as progress and kept.
-relay() {
-    local line
-    while IFS= read -r line <&3 || [ -n "$line" ]; do
-        printf '%s\n' "$line" >&2
-        printf '%s\n' "$line"
-    done 3<&0
-}
-
-die() {
-    refuse "$dockerfile" "$@"
-}
-
-# A refusal naming a line, as FILE:LINE: after the program's name.
-refuse_at() {
-    echo "$prog: $1:$2: ${*:3}" >&2
-    exit 1
-}
-
-# Where each workflow's proposal goes, or another file is written, by its index
-# in workflows; kind_of says which each is.
-proposals=()
-kind_of=()
-for w in "${!workflows[@]}"; do
-    workflow=${workflows[$w]}
-    parent=$(readlink -f -- "$(dirname -- "$workflow")")
-    if [ "${parent##*/}" != workflows ] ||
-        [ "$(basename -- "${parent%/*}")" != .github ]; then
-        # A .github/workflows that is itself a link still holds live workflows.
-        named=$(dirname -- "$workflow")
-        if [ "${named##*/}" = workflows ] &&
-            [ "$(basename -- "$(dirname -- "$named")")" = .github ]; then
-            refuse "$workflow" "is in a .github/workflows that links to" \
-                "$parent, and a workflow is never written"
-        fi
-        case ${workflow##*/} in
-        action.yml | action.yaml) kind_of[w]="an action" ;;
-        *) kind_of[w]="a file written in place" ;;
-        esac
-        proposals[w]=$(readlink -f -- "$workflow")
-        # Written through any link, so one into a workflows directory would
-        # change the live workflow.
-        parent=${proposals[$w]%/*}
-        if [ "${parent##*/}" = workflows ] &&
-            [ "$(basename -- "${parent%/*}")" = .github ]; then
-            refuse "$workflow" "links to ${proposals[$w]}, a workflow, which" \
-                "is never written; name the workflow itself to have it proposed"
-        fi
-        continue
-    fi
-    kind_of[w]="a workflow"
-    proposals[w]=${parent%/*}/workflows.new/${workflow##*/}
-    if [ -e "${proposals[$w]}" ] || [ -L "${proposals[$w]}" ]; then
-        refuse "${proposals[$w]}" "is a proposal for $workflow already" \
-            "pending; approve or remove it first"
-    fi
+[ $# -gt 0 ] || set -- Dockerfile
+[ "$1" != --workflows ] || shift
+[ $# -gt 0 ] || usage
+for file; do
+    [[ $file != -* ]] || usage
 done
-
-if [ -n "$dockerfile" ]; then
-    # A symbolic link is followed, so the link stays.
-    target=$(readlink -f -- "$dockerfile")
-    # Beside the Dockerfile as named, so a link into a library keeps its locks
-    # in the build context of the repository holding the link.
-    lockdir=$(dirname -- "$dockerfile")/$(basename -- "$dockerfile").lock
-fi
-
-# Refuses path $1 where git holds changes to it.
-uncommitted() {
-    local dirty
-    dirty=$(git -C "$(dirname -- "$1")" status --porcelain \
-        -- ":(literal)$(basename -- "$1")")
-    [ -z "$dirty" ] ||
-        refuse "$1" "has changes not committed; commit or stash them first"
-}
-# Refuses file $1, written in place at $2, the file it names through any
-# symbolic link, where git holds changes to $2 or $2 is in another repository
-# than $1: the commit is made in the repository holding the file as named, where
-# git adds no file of a submodule or another repository.
-committed() {
-    local top there
-    top=$(git -C "$(dirname -- "$1")" rev-parse --show-toplevel)
-    there=$(git -C "$(dirname -- "$2")" rev-parse --show-toplevel)
-    [ "$top" = "$there" ] ||
-        refuse "$1" "links to $2, in the repository $there," \
-            "not $top, so docker/upgrade-commit could not commit it; re-pin" \
-            "it in its own repository, or without --record"
-    uncommitted "$2"
-}
-# The commit takes the record's paths whole, so a record still there would be
-# lost, and an edit already in the Dockerfile, its locks or a file written in
-# place would be committed with the pins.
-if [ -n "$record" ]; then
-    if [ -s "$record" ]; then
-        refuse "$record" "is an earlier upgrade's record still pending;" \
-            "commit it with docker/upgrade-commit or remove it first"
+for file; do
+    # Either would carry a write out of the file named.
+    if [ -L "$file" ] || [ -L "$file.lock" ]; then
+        die "it or its .lock is a symbolic link"
     fi
-    if [ -n "$dockerfile" ]; then
-        committed "$dockerfile" "$target"
-        uncommitted "$lockdir"
-    fi
-    for w in "${!workflows[@]}"; do
-        [ "${kind_of[$w]}" = "a workflow" ] ||
-            committed "${workflows[$w]}" "${proposals[$w]}"
-    done
-fi
-
-# A comment line naming a TRACK kind, with or without a trailing s, in any case,
-# joined by any blanks, - or _, read lowercased.
-track='^[[:space:]]*#[[:space:]]*track[-_[:space:]]*(from|arg|uses|lock)s?([^a-z0-9_]|$)'
-
-source "$dir/dockerfile-parse"
-# Each set by dockerfile_parse, bodies though nothing here reads it.
-# shellcheck disable=SC2034
-declare error escape lines logical ends comments bodies
-if [ -n "$dockerfile" ]; then
-    dockerfile_parse "$dockerfile" error escape lines logical ends comments \
-        bodies || die "$error"
-else
-    lines=()
-    logical=()
-    comments=()
-fi
-
-# Bounded, so a stalled server fails the run rather than hanging it.
-fetch() {
-    curl --connect-timeout 10 --max-time 60 "$@"
-}
-
-# Sets refs to the names of the ${VAR}s in $1.
-refs_in() {
-    local rest=$1
-    refs=()
-    while [[ "$rest" =~ \$\{([A-Za-z_][A-Za-z0-9_]*)\}(.*)$ ]]; do
-        refs+=("${BASH_REMATCH[1]}")
-        rest=${BASH_REMATCH[2]}
-    done
-}
-
-froms=()
-args=()
-locks=()
-# The line each TRACK line was first read from, keyed by its kind, a space and
-# the rest of the line, for refusals naming it.
-declare -A track_at=()
-# Notes that TRACK line $1 is the current line, unless it was read before.
-read_at() {
-    [ -n "${track_at[$1]+set}" ] || track_at[$1]=$((i + 1))
-}
-# Pins are read from comment lines, a heredoc's body aside.
-for i in "${!comments[@]}"; do
-    line=${comments[$i]}
-    case $line in
-    "# TRACK FROM "*)
-        froms+=("${line#"# TRACK FROM "}")
-        read_at "FROM ${froms[-1]}"
-        ;;
-    "# TRACK ARG "*)
-        args+=("${line#"# TRACK ARG "}")
-        read_at "ARG ${args[-1]}"
-        ;;
-    "# TRACK LOCK "*)
-        locks+=("${line#"# TRACK LOCK "}")
-        read_at "LOCK ${locks[-1]}"
-        ;;
-    *)
-        [[ "${line,,}" =~ $track ]] || continue
-        case ${BASH_REMATCH[1]} in
-        from)
-            refuse_at "$dockerfile" $((i + 1)) "not # TRACK FROM REPO:TAG"
+    grep -inE '^[[:space:]]*#[[:space:]]*track[-_[:space:]]*(from|arg|uses|lock)s?([^[:alnum:]_]|$)' \
+        "$file" | grep -vE \
+        -e '^[0-9]+:# TRACK ((FROM|USES) [^[:space:]]+$|ARG [^[:space:]]+ github:)' \
+        -e '^[0-9]+:# TRACK ARG [^[:space:]]+ sha256:https://[^[:space:]]+( https://[^[:space:]]+)?$' \
+        -e "^[0-9]+:# TRACK LOCK [[:alnum:]_][[:alnum:]_.-]*( from=[^[:space:]]+)?( ($pypi|$npm))+\$" |
+        f=$file awk '{ print "docker/upgrade: " ENVIRON["f"] ":" $0 }' >&2 &&
+        die "the TRACK line above is mistyped or fetches other than https://"
+    mapfile -t lines <"$file"
+    declare -A pinned=() seen=()
+    # sha256 pins after the versions they name, and locks after their images.
+    mapfile -t tracks < <(
+        grep -E '^# TRACK (FROM|USES|ARG [^ ]+ github:)' "$file" || [ $? -eq 1 ]
+        grep -E '^# TRACK (ARG [^ ]+ sha256:|LOCK )' "$file"
+    )
+    for t in "${tracks[@]#"# TRACK "}"; do
+        while [[ "$t" =~ \$\{([A-Za-z_][A-Za-z0-9_]*)\} ]]; do
+            value=$(printf '%s\n' "${lines[@]}" |
+                awk -v v="${BASH_REMATCH[1]}=" '$1 == "ARG" && index($2, v) == 1 {
+                    print substr($2, length(v) + 1); exit }')
+            t=${t//"${BASH_REMATCH[0]}"/"$value"}
+        done
+        read -r -a w <<<"$t"
+        key="${w[0]} ${w[1]%[:@]*}"
+        [ -z "${seen[$key]:-}" ] || die "$key is tracked twice"
+        seen[$key]=1
+        value="" hit="" sep="=" re="ARG[[:space:]]+${w[1]}" named=""
+        case "${w[0]} ${w[2]:-}" in
+        "FROM "*)
+            # Not tee /dev/stderr: Linux reopens it, truncating a file.
+            value=$(docker pull "${w[1]}" |
+                awk '{ print > "/dev/stderr" } sub(/^Digest: /, "")')
+            pinned[${w[1]}]=${w[1]%:*}@$value sep=@
+            re="FROM[[:space:]]+(--[^[:space:]]+[[:space:]]+)*${w[1]%:*}"
+            # Any other FROM of it, or any continued FROM, would keep its pin.
+            named="^[[:space:]]*(${re//./\\.}([[:space:]:@]|$)|FROM[[:space:]].*\\\\$)"
             ;;
-        arg)
-            refuse_at "$dockerfile" $((i + 1)) "not # TRACK ARG NAME SOURCE"
+        "ARG github:"*)
+            url=$(fetch -o /dev/null -w '%{redirect_url}' \
+                --url "https://github.com/${w[2]#github:}/releases/latest")
+            [[ ! "$url" =~ /tag/v?([^/]+)$ ]] || value=${BASH_REMATCH[1]}
             ;;
-        lock)
-            refuse_at "$dockerfile" $((i + 1)) "not # TRACK LOCK NAME" \
-                "PACKAGE..."
-            ;;
-        uses)
-            refuse_at "$dockerfile" $((i + 1)) "TRACK USES belongs in a" \
-                "workflow or action, not a Dockerfile"
-            ;;
-        esac
-        ;;
-    esac
-done
-
-if [ -n "$dockerfile" ] && [ ${#froms[@]} -eq 0 ] &&
-    [ ${#args[@]} -eq 0 ] && [ ${#locks[@]} -eq 0 ]; then
-    say "$dockerfile: no # TRACK FROM, # TRACK ARG or" \
-        "# TRACK LOCK line, so there is nothing to re-pin"
-fi
-
-# Each pin is checked and its lines found before any is looked up. targets holds
-# the indices of the lines each pin rewrites, keyed by FROM REPO or ARG NAME,
-# and heads and tails what each such line keeps before and after its new value.
-declare -A targets=()
-declare -A heads=()
-declare -A tails=()
-# What each FROM line held, keyed by the index of the line: its digest, or
-# REPO:TAG where it named a tag; and the REPO of the TRACK FROM covering it.
-was_at=()
-covered=()
-
-for data in "${froms[@]}"; do
-    repo=${data%:*}
-    tag=${data##*:}
-    # A tag holding / is a registry's port, as in localhost:5000/x, with no tag.
-    if [ -z "$repo" ] || [ -z "$tag" ] || [ "$repo" = "$data" ] ||
-        [[ "$tag" == */* ]]; then
-        refuse_at "$dockerfile" "${track_at["FROM $data"]}" \
-            "TRACK FROM $data is not REPO:TAG"
-    fi
-    [ -z "${targets["FROM $repo"]+set}" ] ||
-        die "TRACK FROM $repo is pinned twice"
-    targets["FROM $repo"]=""
-
-    # Every FROM naming it, in any form, so one it cannot rewrite is refused
-    # rather than left behind. A reference holding / after REPO: names another
-    # repository, on a registry whose host is REPO.
-    for i in "${!logical[@]}"; do
-        read -r -a words <<<"${logical[$i]}"
-        keyword=${words[0]:-}
-        [ "${keyword^^}" = FROM ] || continue
-        image=""
-        for word in "${words[@]:1}"; do
-            if [[ "$word" != --* ]]; then
-                image=$word
-                break
-            fi
-        done
-        case $image in
-        "$repo" | "$repo":* | "$repo"@*) ;;
-        *) continue ;;
-        esac
-        reference=${image#"$repo"}
-        reference=${reference#[:@]}
-        [[ "$reference" != */* ]] || continue
-
-        line=${lines[$i]}
-        cont=""
-        if [ "${ends[i]}" != "$i" ]; then
-            [[ "$line" =~ ^(.*)("$escape"[[:blank:]]*)$ ]]
-            line=${BASH_REMATCH[1]}
-            cont=${BASH_REMATCH[2]}
-        fi
-        keyword=${line%% *}
-        rest=${line#"$keyword $repo"}
-        rest=${rest#[:@]}
-        found=${rest%%[[:space:]]*}
-        if [ "${keyword^^}" != FROM ] || [ -z "$found" ] ||
-            [ "$found" != "$reference" ]; then
-            refuse_at "$dockerfile" $((i + 1)) "TRACK FROM $repo: not" \
-                "FROM $repo:TAG or FROM $repo@DIGEST"
-        fi
-        targets["FROM $repo"]+=" $i"
-        covered[i]=$repo
-        heads[$i]=$keyword
-        case $image in
-        "$repo"@*) was_at[i]=$reference ;;
-        *) was_at[i]=$image ;;
-        esac
-        # Whatever follows the reference, such as AS dev, stays.
-        tails[$i]=${rest#"$found"}$cont
-    done
-    [ -n "${targets["FROM $repo"]}" ] ||
-        die "TRACK FROM $data names no FROM $repo line"
-done
-
-# Sets found to the indices of the ARG NAME=VALUE lines naming $1, heads to the
-# keyword each opens with and value to the value they share, a refusal naming
-# the pin $2. Every ARG instruction naming it, in any form, is read, so a second
-# ARG with no default, declaring it beside another or continued over lines is
-# refused rather than left behind.
-scan_arg() {
-    local name=$1 label=$2 values=() i word words keyword v
-    found=""
-    for i in "${!logical[@]}"; do
-        read -r -a words <<<"${logical[$i]}"
-        keyword=${words[0]:-}
-        [ "${keyword^^}" = ARG ] || continue
-        for word in "${words[@]:1}"; do
-            [ "${word%%=*}" = "$name" ] || continue
-            if [ "${ends[i]}" != "$i" ] ||
-                ! [[ "${lines[$i]}" =~ ^([Aa][Rr][Gg])\ $name=([^[:space:]\"\']+)$ ]]; then
-                refuse_at "$dockerfile" $((i + 1)) "$label: not ARG $name=VALUE"
-            fi
-            found+=" $i"
-            heads[$i]=${BASH_REMATCH[1]}
-            values+=("${BASH_REMATCH[2]}")
-        done
-    done
-    [ ${#values[@]} -gt 0 ] || die "$label names no ARG $name line"
-    value=${values[0]}
-    for v in "${values[@]}"; do
-        [ "$v" = "$value" ] ||
-            die "$label: its ARG lines hold different values, ${values[*]}"
-    done
-}
-
-# Each TRACK ARG's kind and the value its ARG lines hold, keyed by NAME, and
-# each value a sha256 pin's ${VAR} is to take, keyed by VAR: a new version once
-# it resolves, or the value in the file of an ARG nothing pins.
-declare -A kinds=()
-declare -A olds=()
-declare -A resolved=()
-
-forms="NAME github:OWNER/PROJECT or NAME sha256:ASSET_URL [CHECKSUMS_URL]"
-sources="github:OWNER/PROJECT or sha256:ASSET_URL [CHECKSUMS_URL]"
-https_url='https://[^[:space:]]*[^/[:space:]]'
-for data in "${args[@]}"; do
-    name=${data%% *}
-    source=${data#* }
-    if ! [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || [ "$source" = "$data" ]; then
-        refuse_at "$dockerfile" "${track_at["ARG $data"]}" \
-            "TRACK ARG $data is not $forms"
-    fi
-    [[ "$source" =~ ^github:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] ||
-        [[ "$source" =~ ^sha256:$https_url(\ $https_url)?$ ]] ||
-        refuse_at "$dockerfile" "${track_at["ARG $data"]}" \
-            "TRACK ARG $name: $source is not $sources"
-    [ -z "${kinds[$name]+set}" ] || die "TRACK ARG $name is pinned twice"
-    kinds[$name]=${source%%:*}
-    scan_arg "$name" "TRACK ARG $name"
-    targets["ARG $name"]=$found
-    olds[$name]=$value
-done
-
-for data in "${args[@]}"; do
-    name=${data%% *}
-    source=${data#* }
-    [ "${kinds[$name]}" = sha256 ] || continue
-    read -r -a urls <<<"${source#sha256:}"
-    for url in "${urls[@]}"; do
-        refs_in "$url"
-        for ref in "${refs[@]}"; do
-            case ${kinds[$ref]:-} in
-            sha256)
-                refuse_at "$dockerfile" "${track_at["ARG $data"]}" \
-                    "TRACK ARG $name: \${$ref} is a sha256 pin, which no URL can name"
-                ;;
-            github) continue ;;
-            esac
-            scan_arg "$ref" "TRACK ARG $name: \${$ref}"
-            resolved[$ref]=$value
-        done
-    done
-done
-
-# Sets key to $1 in PEP 503's normal form, lower case with each run of - _ . as
-# one -, as pip compares names.
-normalise() {
-    key=${1,,}
-    key=${key//[_.]/-}
-    while [[ "$key" == *--* ]]; do
-        key=${key//--/-}
-    done
-}
-
-# Each TRACK LOCK's registry, keyed by NAME, with lock_names listing each NAME
-# in the order pinned. Each package it names, as written, is in packages_of,
-# space-separated, keyed by NAME; each one's key, its PEP 503 name for pypi and
-# its path in package-lock.json for npm, in key_of, and the version holding it
-# back, where one does, in held, both keyed by NAME, a tab and the package.
-declare -A lock_kinds=()
-declare -A packages_of=()
-declare -A key_of=()
-declare -A held=()
-# The stage each TRACK LOCK names, as written, keyed by NAME.
-declare -A lock_stage=()
-lock_names=()
-
-lockforms="NAME [stage=STAGE] pypi:PACKAGE[==VERSION]... or"
-lockforms+=" NAME [stage=STAGE] npm:PACKAGE[@VERSION]..."
-# PEP 508's name; npm's rules for a new package's name, lower case and
-# optionally scoped (npm Docs, package.json, "name", docs.npmjs.com, read
-# 2026-11-20).
-pypi_name='[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?'
-npm_name='(@[a-z0-9~-][a-z0-9._~-]*/)?[a-z0-9~-][a-z0-9._~-]*'
-# A PEP 440 version may open with an epoch, N!, as in 1!2.0.
-pypi_version='([0-9]+!)?[0-9][0-9A-Za-z.+_-]*'
-npm_version='[0-9][0-9A-Za-z.+_-]*'
-for data in "${locks[@]}"; do
-    read -r -a words <<<"$data"
-    name=${words[0]:-}
-    if ! [[ "$name" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || [ ${#words[@]} -lt 2 ]; then
-        refuse_at "$dockerfile" "${track_at["LOCK $data"]}" \
-            "TRACK LOCK $data is not $lockforms"
-    fi
-    [ -z "${lock_kinds[$name]+set}" ] || die "TRACK LOCK $name is named twice"
-    kind=""
-    packages_of[$name]=""
-    for spec in "${words[@]:1}"; do
-        if [[ "$spec" == stage=* ]]; then
-            [ -z "${lock_stage[$name]+set}" ] ||
-                die "TRACK LOCK $name gives stage= twice"
-            # A stage's name as Docker takes one.
-            [[ "$spec" =~ ^stage=[A-Za-z][A-Za-z0-9_.-]*$ ]] ||
-                die "TRACK LOCK $name: $spec is not stage=STAGE"
-            lock_stage[$name]=${spec#stage=}
-            continue
-        fi
-        if [[ "$spec" =~ ^pypi:$pypi_name(==$pypi_version)?$ ]]; then
-            this=pypi
-            package=${spec#pypi:}
-            version=""
-            if [[ "$package" == *==* ]]; then
-                version=${package#*==}
-                package=${package%%==*}
-            fi
-            normalise "$package"
-        elif [[ "$spec" =~ ^npm:$npm_name(@$npm_version)?$ ]]; then
-            this=npm
-            package=${spec#npm:}
-            version=""
-            # An @ after the first character holds a version back; a leading one
-            # opens a scope.
-            if [[ "${package:1}" == *@* ]]; then
-                version=${package##*@}
-                package=${package%@*}
-            fi
-            key=node_modules/$package
-        else
-            die "TRACK LOCK $name: $spec is not pypi:PACKAGE[==VERSION] or" \
-                "npm:PACKAGE[@VERSION]"
-        fi
-        [ -z "$kind" ] || [ "$kind" = "$this" ] ||
-            die "TRACK LOCK $name mixes pypi: and npm: packages"
-        kind=$this
-        read -r -a named_here <<<"${packages_of[$name]}"
-        for other in "${named_here[@]}"; do
-            [ "${key_of[$name$'\t'$other]}" != "$key" ] ||
-                die "TRACK LOCK $name names $package twice"
-        done
-        packages_of[$name]+=" $package"
-        key_of[$name$'\t'$package]=$key
-        [ -z "$version" ] || held[$name$'\t'$package]=$version
-    done
-    [ -n "$kind" ] || die "TRACK LOCK $data is not $lockforms"
-    lock_kinds[$name]=$kind
-    lock_names+=("$name")
-done
-
-# Each FROM instruction's image as written, keyed by the index of its line, and
-# the index of each stage's, keyed by its name lowercased, the first where two
-# share one. global holds the value of each ARG set before the first FROM, keyed
-# by NAME, and global_ok 1 for each whose value is a literal, as one FROM may
-# take: with no quote, $ or escape, whole or within one pair of matching quotes,
-# which Docker strips.
-from_image=()
-declare -A stage_at=()
-declare -A global=()
-declare -A global_ok=()
-literal='^[^"'\''$\\]+$'
-seen_from=""
-for i in "${!logical[@]}"; do
-    read -r -a words <<<"${logical[$i]}"
-    keyword=${words[0]:-}
-    case ${keyword^^} in
-    ARG)
-        [ -z "$seen_from" ] || continue
-        for word in "${words[@]:1}"; do
-            arg=${word%%=*}
-            [[ "$arg" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
-            global_ok[$arg]=""
-            [[ "$word" == *=* ]] || continue
-            given=${word#*=}
-            if [[ "$given" =~ ^\"(.*)\"$ ]] || [[ "$given" =~ ^\'(.*)\'$ ]]; then
-                given=${BASH_REMATCH[1]}
-            fi
-            if [[ "$given" =~ $literal ]]; then
-                global[$arg]=$given
-                global_ok[$arg]=1
-            fi
-        done
-        ;;
-    FROM)
-        seen_from=1
-        n=1
-        while [[ "${words[n]:-}" == --* ]]; do
-            n=$((n + 1))
-        done
-        from_image[i]=${words[n]:-}
-        as=${words[n + 1]:-}
-        stage=${words[n + 2]:-}
-        stage=${stage,,}
-        if [ "${as^^}" = AS ] && [ -n "$stage" ] &&
-            [ -z "${stage_at[$stage]+set}" ]; then
-            stage_at[$stage]=$i
-        fi
-        ;;
-    esac
-done
-
-# Sets expanded to $1 with each $VAR and ${VAR} in it given VAR's new value
-# where a TRACK ARG pins it, and otherwise the value of the ARG before the first
-# FROM that sets it; returns 1 where a variable has neither, or $ opens any
-# other form.
-expand() {
-    local rest=$1 var
-    expanded=""
-    while [[ "$rest" == *'$'* ]]; do
-        [[ "$rest" =~ ^([^$]*)\$\{([A-Za-z_][A-Za-z0-9_]*)\}(.*)$ ]] ||
-            [[ "$rest" =~ ^([^$]*)\$([A-Za-z_][A-Za-z0-9_]*)(.*)$ ]] ||
-            return 1
-        var=${BASH_REMATCH[2]}
-        expanded+=${BASH_REMATCH[1]}
-        rest=${BASH_REMATCH[3]}
-        if [ -n "${news["ARG $var"]+set}" ]; then
-            expanded+=${news["ARG $var"]}
-        elif [ "${global_ok[$var]:-}" = 1 ]; then
-            expanded+=${global[$var]}
-        else
-            return 1
-        fi
-    done
-    expanded+=$rest
-}
-
-# Each pin's new value, keyed by FROM REPO or ARG NAME, set as each resolves.
-declare -A news=()
-
-# The index of the FROM line each TRACK LOCK naming a stage resolves in, keyed
-# by NAME, found through each FROM that names an earlier stage.
-declare -A lock_from=()
-find_stages() {
-    local name stage i j image
-    for name in "${lock_names[@]}"; do
-        if [ -z "${lock_stage[$name]+set}" ]; then
-            [ ${#froms[@]} -eq 1 ] ||
-                die "TRACK LOCK $name has no stage=STAGE, so resolves in the" \
-                    "image TRACK FROM pins, and needs exactly one TRACK FROM," \
-                    "not ${#froms[@]}"
-            continue
-        fi
-        stage=${lock_stage[$name]}
-        i=${stage_at[${stage,,}]:-}
-        [ -n "$i" ] || die "TRACK LOCK $name: no FROM line names stage $stage"
-        while :; do
-            image=${from_image[$i]}
-            expand "$image" ||
-                refuse_at "$dockerfile" $((i + 1)) "TRACK LOCK $name: FROM" \
-                    "$image holds a variable that no ARG VAR=VALUE before the" \
-                    "first FROM sets, or a \$ not in \$VAR or \${VAR}"
-            [ "${expanded,,}" != scratch ] ||
-                refuse_at "$dockerfile" $((i + 1)) "TRACK LOCK $name: stage" \
-                    "$stage is FROM scratch, which has nothing to resolve in"
-            # Docker reads a stage only once it is defined.
-            j=${stage_at[${expanded,,}]:-}
-            if [ -z "$j" ] || [ "$j" -ge "$i" ]; then
-                break
-            fi
-            i=$j
-        done
-        lock_from[$name]=$i
-    done
-}
-# Found now to refuse before any lookup, and again once the pins resolve, since
-# a tracked ARG's new value can name another stage.
-find_stages
-
-# Sets versions to each package's version in package-lock.json $1, keyed by its
-# path there, and roots to the packages its root depends on, one to a line;
-# returns 1 where $1 has no packages object, or a package there without a
-# version.
-read_npm_lock() {
-    local entries path version
-    entries=$(jq -r '
-        .packages as $p
-        | ($p[""].dependencies // {} | keys | "root\t" + .[]),
-          ($p | to_entries[] | select(.key != "")
-           | "\(.key)\t\(.value.version // error("no version"))")' \
-        <<<"$1" 2>/dev/null) || return 1
-    versions=()
-    roots=""
-    while IFS=$'\t' read -r path version <&4; do
-        if [ -z "$path" ]; then
-            continue
-        elif [ "$path" = root ]; then
-            roots+=$version$'\n'
-        else
-            versions[$path]=$version
-        fi
-    done 4<<<"$entries"
-}
-
-# Each lock's files, as absolute paths, keyed by NAME, a tab and the file's
-# name; and each version its old lock held, keyed by NAME, a tab and the key,
-# with was_keys listing each key, and was_roots each package an npm lock's root
-# depended on, one to a line, keyed by NAME. The old lock is read only as this
-# writes it, and was_unread holds 1, keyed by NAME, where it reads otherwise.
-declare -A lock_file=()
-# Each lock's file names, space-separated and in order, keyed by NAME.
-declare -A lock_files=()
-declare -A was_v=()
-declare -A was_keys=()
-declare -A was_roots=()
-declare -A was_unread=()
-declare -A versions=()
-locked="^([a-z0-9]([a-z0-9-]*[a-z0-9])?)==($pypi_version)( --hash=sha256:[0-9a-f]{64})+\$"
-# The repository holding the Dockerfile as named, where there is one.
-home=""
-if [ ${#lock_names[@]} -gt 0 ]; then
-    home=$(git -C "$(dirname -- "$dockerfile")" rev-parse --show-toplevel \
-        2>/dev/null) || home=""
-fi
-for name in "${lock_names[@]}"; do
-    was_keys[$name]=""
-    was_roots[$name]=""
-    if [ "${lock_kinds[$name]}" = pypi ]; then
-        files=(requirements.txt)
-    else
-        files=(package.json package-lock.json)
-    fi
-    lock_files[$name]=${files[*]}
-    # A link would carry the write out of the lock's directory, even out of the
-    # repository, so none is followed.
-    for path in "$lockdir" "$lockdir/$name" "${files[@]/#/$lockdir/$name/}"; do
-        [ ! -L "$path" ] ||
-            refuse "$path" "is a symbolic link, which a lock is never written" \
-                "through"
-    done
-    # Nor is a lock written in a submodule or another repository nested there.
-    for path in "$lockdir" "$lockdir/$name"; do
-        if [ -z "$home" ] || [ ! -d "$path" ]; then
-            continue
-        fi
-        there=$(git -C "$path" rev-parse --show-toplevel)
-        [ "$there" = "$home" ] ||
-            refuse "$path" "is in the repository $there, not $home, which a" \
-                "lock is never written in"
-    done
-    lock_path=$(readlink -m -- "$lockdir/$name")
-    for file in "${files[@]}"; do
-        lock_file[$name$'\t'$file]=$lock_path/$file
-    done
-    old=$lock_path/${files[-1]}
-    [ -e "$old" ] || continue
-    if [ "${lock_kinds[$name]}" = npm ]; then
-        if read_npm_lock "$(<"$old")"; then
-            for path in "${!versions[@]}"; do
-                was_v[$name$'\t'$path]=${versions[$path]}
-                was_keys[$name]+=" $path"
-            done
-            was_roots[$name]=$roots
-        else
-            was_unread[$name]=1
-        fi
-        continue
-    fi
-    mapfile -t requirements <"$old"
-    for line in "${requirements[@]}"; do
-        if [[ "$line" =~ $locked ]] &&
-            [ -z "${was_v[$name$'\t'${BASH_REMATCH[1]}]+set}" ]; then
-            was_v[$name$'\t'${BASH_REMATCH[1]}]=${BASH_REMATCH[3]}
-            was_keys[$name]+=" ${BASH_REMATCH[1]}"
-        else
-            was_unread[$name]=1
-        fi
-    done
-done
-
-# Here and below, a workflow is a workflow or another file alike, as workflows
-# names them. Each workflow's covered uses: lines, by the index of the workflow
-# in w_of and of the line in i_of, with what the line keeps before the reference
-# in head_of, the action named, without its REF, in action_of, the REF in ref_of
-# and the OWNER/REPO@NAME it follows in pin_of. pins lists each OWNER/REPO@NAME
-# once, in the order first named, and pin_file the workflow that first names it.
-w_of=()
-i_of=()
-head_of=()
-action_of=()
-ref_of=()
-pin_of=()
-pins=()
-declare -A pin_file=()
-
-# The current workflow's TRACK USES names and OWNER/REPO as written, keyed by
-# the lowercased OWNER/REPO, since GitHub reads either in any case, and whether
-# each covers a uses: line; order lists each key in the order pinned.
-declare -A follows=()
-declare -A named=()
-declare -A covers=()
-
-# A NAME is refused unless it is plain, since ls-remote would read * ? [ in it
-# as a pattern.
-trackuses='^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@([A-Za-z0-9._+-]+)$'
-uses='^([[:space:]]*(-[[:space:]]+)?uses:[[:space:]]+)([^[:space:]#][^[:space:]]*)'
-uses+='([[:space:]]+#.*)?[[:space:]]*$'
-action='^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(/[^@[:space:]]+)?@[^@[:space:]]+$'
-# A comment naming a version, such as v7 or 7.0.1, in any number of words.
-version_comment='(^|[^[:alnum:]])(v[0-9]+|[0-9]+\.[0-9]+)([^[:alnum:]]|$)'
-for w in "${!workflows[@]}"; do
-    workflow=${workflows[$w]}
-    mapfile -t wlines <"$workflow"
-    follows=()
-    named=()
-    covers=()
-    order=()
-    for i in "${!wlines[@]}"; do
-        line=${wlines[$i]}
-        if [[ "$line" != "# TRACK USES "* ]]; then
-            [[ "${line,,}" =~ $track ]] || continue
-            kind=${BASH_REMATCH[1]^^}
-            if [ "$kind" = USES ]; then
-                refuse_at "$workflow" $((i + 1)) "not # TRACK USES" \
-                    "OWNER/REPO@NAME"
-            fi
-            refuse_at "$workflow" $((i + 1)) "TRACK $kind belongs in a" \
-                "Dockerfile, not ${kind_of[$w]}"
-        fi
-        data=${line#"# TRACK USES "}
-        [[ "$data" =~ $trackuses ]] ||
-            refuse_at "$workflow" $((i + 1)) \
-                "TRACK USES $data is not OWNER/REPO@NAME"
-        repo=${BASH_REMATCH[1]}
-        [ -z "${follows[${repo,,}]+set}" ] ||
-            refuse "$workflow" "TRACK USES $repo is pinned twice"
-        follows[${repo,,}]=${BASH_REMATCH[2]}
-        named[${repo,,}]=$repo
-        order+=("${repo,,}")
-    done
-    if [ ${#order[@]} = 0 ]; then
-        [ "${kind_of[$w]}" != "a file written in place" ] ||
-            refuse "$workflow" "no # TRACK USES line, so there is nothing to" \
-                "re-pin"
-        say "$workflow: no # TRACK USES line, so there is nothing to re-pin"
-    fi
-    for i in "${!wlines[@]}"; do
-        line=${wlines[$i]}
-        [[ "$line" == *uses:* ]] || continue
-        [[ ! "$line" =~ ^[[:space:]]*# ]] || continue
-        if [[ "$line" =~ $uses ]]; then
-            head=${BASH_REMATCH[1]}
-            reference=${BASH_REMATCH[3]}
-            case $reference in
-            ./* | docker://*) continue ;;
-            esac
-            if [[ "$reference" =~ $action ]]; then
-                key=${BASH_REMATCH[1],,}
-                [ -n "${follows[$key]+set}" ] || continue
-                pin=${named[$key]}@${follows[$key]}
-                indent=${head%%[^[:space:]]*}
-                j=$((i - 1))
-                while [ "$j" -ge 0 ] && [[ "${wlines[j]}" =~ ^[[:space:]]*$ ]]; do
-                    j=$((j - 1))
-                done
-                if [ "$j" -ge 0 ] && [[ "${wlines[j]}" == "$indent#"* ]] &&
-                    [[ "${wlines[j]}" =~ $version_comment ]]; then
-                    refuse_at "$workflow" $((i + 1)) "uses: $reference has a" \
-                        "version comment above it; TRACK USES $pin says what" \
-                        "it follows"
-                fi
-                covers[$key]=1
-                w_of+=("$w")
-                i_of+=("$i")
-                head_of+=("$head")
-                action_of+=("${reference%@*}")
-                ref_of+=("${reference##*@}")
-                pin_of+=("$pin")
-                if [ -z "${pin_file[$pin]+set}" ]; then
-                    pins+=("$pin")
-                    pin_file[$pin]=$workflow
-                fi
-                continue
-            fi
-        fi
-        # A line that cannot be read is left alone, as an uncovered uses: is,
-        # unless it names a covered OWNER/REPO, which would then not move.
-        for key in "${order[@]}"; do
-            [[ ! "${line,,}" =~ (^|[^a-z0-9_.-])${key//./\\.}([^a-z0-9_.-]|$) ]] ||
-                refuse_at "$workflow" $((i + 1)) "names ${named[$key]} but is" \
-                    "not uses: OWNER/REPO[/PATH]@REF"
-        done
-    done
-    for key in "${order[@]}"; do
-        [ -n "${covers[$key]:-}" ] ||
-            refuse "$workflow" "TRACK USES ${named[$key]}@${follows[$key]}" \
-                "names no uses: ${named[$key]} line"
-    done
-done
-
-# What each line of the file becomes, keyed by its index, so the file is
-# rewritten once, after every pin has resolved.
-declare -A rewrite=()
-
-for data in "${froms[@]}"; do
-    repo=${data%:*}
-    tag=${data##*:}
-
-    say "pulling $repo:$tag"
-    pulled=$(docker pull "$repo:$tag" | relay)
-
-    # The digest is the one the pull's Digest line names, what the tag resolved
-    # to in this repository. The image's RepoDigests, which docker inspect
-    # gives, can hold the same image under another repository's name, such as
-    # a mirror's, or the digest an earlier pull of the tag gave, in any order.
-    digest=""
-    while IFS= read -r line <&3; do
-        [[ "$line" =~ ^Digest:\ (sha256:[0-9a-f]{64})$ ]] || continue
-        digest=${BASH_REMATCH[1]}
-    done 3<<<"$pulled"
-    [ -n "$digest" ] || die "docker pull gave $repo:$tag no digest"
-    say "$repo:$tag is $digest"
-    news["FROM $repo"]=$digest
-
-    read -r -a indices <<<"${targets["FROM $repo"]}"
-    for i in "${indices[@]}"; do
-        rewrite[$i]="${heads[$i]} $repo@$digest${tails[$i]}"
-    done
-done
-
-for data in "${args[@]}"; do
-    name=${data%% *}
-    source=${data#* }
-
-    case $source in
-    github:*)
-        project=${source#github:}
-        # GitHub answers /releases/latest with a redirect to the latest
-        # release's tag, without the API or a token. A project with no release
-        # redirects elsewhere, which the match refuses. GitHub's docs (Linking
-        # to releases, docs.github.com, read 2026-11-20) document the link, not
-        # the redirect or what a project with no release gets.
-        what="$project's latest release"
-        url=$(fetch -fsS -o /dev/null -w '%{redirect_url}' \
-            "https://github.com/$project/releases/latest")
-        [[ "$url" =~ ^https://github\.com/[^/]+/[^/]+/releases/tag/([^/?#]+)$ ]] ||
-            die "TRACK ARG $name: github.com/$project gave no latest" \
-                "release: ${url:-no redirect}"
-        tag=${BASH_REMATCH[1]}
-        version=${tag#v}
-        [[ "$version" =~ ^[0-9][0-9A-Za-z.+_-]*$ ]] ||
-            die "TRACK ARG $name: $project's latest tag $tag is not a version"
-        ;;
-    sha256:*) continue ;;
-    esac
-    say "$what is $version"
-    resolved[$name]=$version
-    news["ARG $name"]=$version
-
-    read -r -a indices <<<"${targets["ARG $name"]}"
-    for i in "${indices[@]}"; do
-        rewrite[$i]="${heads[$i]} $name=$version"
-    done
-done
-
-gnu='^([0-9A-Fa-f]{64}) [ *](.+)$'
-bsd='^SHA256 \((.+)\) = ([0-9A-Fa-f]{64})$'
-for data in "${args[@]}"; do
-    name=${data%% *}
-    source=${data#* }
-    [ "${kinds[$name]}" = sha256 ] || continue
-
-    read -r -a urls <<<"${source#sha256:}"
-    for u in "${!urls[@]}"; do
-        refs_in "${urls[$u]}"
-        for ref in "${refs[@]}"; do
-            # Quoted, so an & in the value is no reference to the match.
-            urls[u]=${urls[$u]//"\${$ref}"/"${resolved[$ref]}"}
-        done
-    done
-    asset=${urls[0]##*/}
-    [ -n "$asset" ] || die "TRACK ARG $name: ${urls[0]} names no file"
-
-    if [ ${#urls[@]} -gt 1 ]; then
-        what="SHA-256 of $asset in ${urls[1]}"
-        sums=$(fetch -fsSL "${urls[1]}")
-        hashes=()
-        while IFS= read -r line <&3; do
-            if [[ "$line" =~ $gnu ]]; then
-                hash=${BASH_REMATCH[1]}
-                entry=${BASH_REMATCH[2]}
-            elif [[ "$line" =~ $bsd ]]; then
-                entry=${BASH_REMATCH[1]}
-                hash=${BASH_REMATCH[2]}
+        "ARG sha256:"*)
+            if [ ${#w[@]} -gt 3 ]; then
+                value=$(fetch -L --url "${w[3]}" | awk -v f="${w[2]##*/}" '
+                    { n = $2; sub(/^\*/, "", n); sub(/.*\//, "", n) }
+                    n == f { print tolower($1); exit }
+                    $2 == "(" f ")" { print tolower($4); exit }')
             else
-                continue
+                value=$(fetch -L --url "${w[2]#sha256:}" | sha256sum)
+                value=${value%% *}
             fi
-            [ "${entry##*/}" = "$asset" ] || continue
-            hashes+=("${hash,,}")
-        done 3<<<"$sums"
-        [ ${#hashes[@]} -gt 0 ] ||
-            die "TRACK ARG $name: ${urls[1]} gives no SHA-256 for $asset"
-        hash=${hashes[0]}
-    else
-        what="SHA-256 of ${urls[0]}"
-        hash=$(fetch -fsSL "${urls[0]}" | sha256sum)
-        hash=${hash%% *}
-    fi
-    say "$what is $hash"
-    news["ARG $name"]=$hash
-
-    read -r -a indices <<<"${targets["ARG $name"]}"
-    for i in "${indices[@]}"; do
-        rewrite[$i]="${heads[$i]} $name=$hash"
-    done
-done
-
-# What each lock's files become, keyed by NAME, a tab and the file's name, and
-# each version it resolved to, keyed by NAME, a tab and the key, with now_keys
-# listing each key, keyed by NAME.
-declare -A lock_new=()
-declare -A now_v=()
-declare -A now_keys=()
-
-# Each package pip's report installs, as its PEP 503 name and its version.
-listing='
-    .install[]
-    | [(.metadata.name | ascii_downcase | gsub("[-_.]+"; "-")),
-       .metadata.version]
-    | @tsv'
-# Each requirement in pip's report whose marker names the machine or kernel, so
-# another architecture would resolve it otherwise, as PACKAGE: REQUIREMENT. One
-# whose marker also requires an extra, each as extra == "EXTRA", with and and no
-# or, is passed over unless a requirement resolved asks for one of them, as
-# NAME[EXTRA].
-# shellcheck disable=SC2016 # jq's own $variables, not the shell's
-markers='
-    def norm: ascii_downcase | gsub("[-_.]+"; "-");
-    [.install[].metadata] as $m
-    | [$m[] | (.requires_dist // [])[]
-       | capture("^\\s*(?<n>[A-Za-z0-9][A-Za-z0-9._-]*)\\s*\\[(?<e>[^\\]]*)\\]")
-       | (.n | norm) as $n
-       | .e | split(",")[] | gsub("\\s"; "") | "\($n)[\(norm)]"] as $asked
-    | $m[] | .name as $name | ($name | norm) as $p
-    | (.requires_dist // [])[] | select(test(";"))
-    | sub("^[^;]*;"; "") as $marker
-    | select($marker
-        | test("\\b(platform_machine|platform_release|platform_version)\\b"))
-    | select(($marker | test("\\bextra\\b") | not)
-        or ($marker | test("\\bor\\b"))
-        or ([$marker | scan("\\bextra\\b")] | length)
-            != ([$marker
-                | scan("\\bextra\\s*==\\s*[\"\u0027][^\"\u0027]*[\"\u0027]")]
-                | length)
-        or any($marker
-            | scan("\\bextra\\s*==\\s*[\"\u0027]([^\"\u0027]*)[\"\u0027]")[0]
-            | norm;
-            . as $e | any($asked[]; . == "\($p)[\($e)]")))
-    | "\($name): \(.)"'
-# A package.json, private, depending on each package given as NAME VERSION.
-# shellcheck disable=SC2016 # jq's own $variables, not the shell's
-package_json='{
-    private: true,
-    dependencies: (reduce range(0; $ARGS.positional | length; 2) as $i
-        ({}; .[$ARGS.positional[$i]] = $ARGS.positional[$i + 1]))}'
-
-# lock-resolve runs under bash, which Alpine lacks until apk adds it.
-bootstrap='if ! command -v bash >/dev/null; then
-    if ! command -v apk >/dev/null; then
-        echo "docker/lock-resolve: the image has no bash, nor apk to add it" >&2
-        exit 1
-    fi
-    apk add --no-cache bash </dev/null >&2 || exit
-fi
-exec bash -s -- "$@"'
-
-# Runs lock-resolve in image with the arguments given: as root, since it may
-# install with the distribution's manager, whatever USER the image sets, and
-# through sh, past any ENTRYPOINT the image sets.
-resolve_in() {
-    docker run -i --rm --entrypoint sh --user 0 "$image" -c "$bootstrap" \
-        lock-resolve "$@" <"$dir/lock-resolve"
-}
-
-# Sets image to what TRACK LOCK $1 resolves in, pulling a tag first, so it
-# resolves in what the tag names now, as a build would.
-lock_image() {
-    local i=${lock_from[$1]:-} repo
-    if [ -z "$i" ]; then
-        repo=${froms[0]%:*}
-        image=$repo@${news["FROM $repo"]}
-    elif [ -n "${covered[i]:-}" ]; then
-        repo=${covered[i]}
-        image=$repo@${news["FROM $repo"]}
-    else
-        expand "${from_image[i]}"
-        image=$expanded
-        if [[ "$image" != *@* ]]; then
-            say "pulling $image"
-            docker pull "$image" >&2
-        fi
-    fi
-}
-
-find_stages
-for name in "${lock_names[@]}"; do
-    read -r -a named_here <<<"${packages_of[$name]}"
-    now_keys[$name]=""
-    lock_image "$name"
-    if [ "${lock_kinds[$name]}" = pypi ]; then
-        specs=()
-        for package in "${named_here[@]}"; do
-            version=${held[$name$'\t'$package]:-}
-            specs+=("$package${version:+==$version}")
-        done
-        say "resolving TRACK LOCK $name in $image"
-        report=$(resolve_in pypi "${specs[@]}") ||
-            die "TRACK LOCK $name: resolving it in $image failed"
-        if ! listed=$(jq -r "$listing" <<<"$report") || [ -z "$listed" ]; then
-            die "TRACK LOCK $name: lock-resolve gave no pip report"
-        fi
-        gated=$(jq -r "$markers" <<<"$report")
-        if [ -n "$gated" ]; then
-            mapfile -t gated_lines <<<"$gated"
-            printf '%s\n' "${gated_lines[@]/#/$prog: }" >&2
-            die "TRACK LOCK $name: each requirement above turns on the" \
-                "platform, so its lock would not hold on another architecture"
-        fi
-        entries=()
-        while IFS=$'\t' read -r key version <&4; do
-            now_v[$name$'\t'$key]=$version
-            now_keys[$name]+=" $key"
-            # Every wheel's hash, so the lock holds on every architecture.
-            # PyPI's JSON API (docs.pypi.org/api/json/, read 2026-11-20)
-            # documents .urls as the release's files.
-            json=$(fetch -fsSL "https://pypi.org/pypi/$key/$version/json")
-            wheels=$(jq -r '[.urls[] | select(.packagetype == "bdist_wheel")
-                | .digests.sha256] | unique | .[]' <<<"$json") ||
-                die "TRACK LOCK $name: pypi.org/pypi/$key/$version/json is" \
-                    "not PyPI's JSON"
-            [ -n "$wheels" ] ||
-                die "TRACK LOCK $name: PyPI lists no wheel for $key $version"
-            line=$key==$version
-            while IFS= read -r hash <&5; do
-                line+=" --hash=sha256:$hash"
-            done 5<<<"$wheels"
-            entries+=("$line")
-        done 4<<<"$listed"
-        # By name alone, as pip-compile sorts, so mdformat precedes
-        # mdformat-gfm.
-        lock_new[$name$'\t'requirements.txt]=$(printf '%s\n' "${entries[@]}" |
-            LC_ALL=C sort -t = -k 1,1)
-        say "TRACK LOCK $name resolved ${#entries[@]} package(s)"
-        continue
-    fi
-
-    deps=()
-    for package in "${named_here[@]}"; do
-        version=${held[$name$'\t'$package]:-}
-        if [ -z "$version" ]; then
-            json=$(fetch -fsS "https://registry.npmjs.org/$package/latest")
-            version=$(jq -r -e '.version | strings' <<<"$json") ||
-                die "TRACK LOCK $name: registry.npmjs.org/$package/latest is" \
-                    "not npm's JSON"
-            say "$package's latest version on npm is $version"
-        fi
-        deps+=("$package" "$version")
-    done
-    manifest=$(jq -n -S "$package_json" --args "${deps[@]}")
-    say "resolving TRACK LOCK $name in $image"
-    lock=$(resolve_in npm "$name" "$manifest") ||
-        die "TRACK LOCK $name: resolving it in $image failed"
-    read_npm_lock "$lock" ||
-        die "TRACK LOCK $name: lock-resolve gave no package-lock.json listing" \
-            "packages, each with a version"
-    for ((d = 0; d < ${#deps[@]}; d += 2)); do
-        path=node_modules/${deps[d]}
-        [ "${versions[$path]:-}" = "${deps[d + 1]}" ] ||
-            die "TRACK LOCK $name: npm locked ${deps[d]} at" \
-                "${versions[$path]:-nothing}, not ${deps[d + 1]}"
-    done
-    for path in "${!versions[@]}"; do
-        now_v[$name$'\t'$path]=${versions[$path]}
-        now_keys[$name]+=" $path"
-    done
-    file=$name$'\t'package.json
-    lock_new[$file]=$manifest
-    file=$name$'\t'package-lock.json
-    lock_new[$file]=$lock
-    say "TRACK LOCK $name resolved ${#versions[@]} package(s)"
-done
-
-# Each OWNER/REPO@NAME's commit: the tag NAME's, else the branch NAME's.
-declare -A commits=()
-for pin in "${pins[@]}"; do
-    workflow=${pin_file[$pin]}
-    repo=${pin%@*}
-    name=${pin##*@}
-
-    # No prompt, so a repository that is missing or private fails rather than
-    # waiting on a password until the timeout. Refused by name, as timeout and
-    # the git it stops both exit silently. The tag and the branch are asked for
-    # in one listing, so a tag and a branch of the same name are both seen.
-    listed=$(GIT_TERMINAL_PROMPT=0 timeout 60 git ls-remote --heads --tags \
-        "https://github.com/$repo" "refs/tags/$name" "refs/tags/$name^{}" \
-        "refs/heads/$name") ||
-        refuse "$workflow" "TRACK USES $pin: git ls-remote failed or timed out"
-    # An annotated tag is listed twice, the second time peeled to its commit.
-    tagged=""
-    peeled=""
-    head=""
-    while IFS=$'\t' read -r sha ref <&3; do
-        case $ref in
-        "refs/tags/$name") tagged=$sha ;;
-        "refs/tags/$name^{}") peeled=$sha ;;
-        "refs/heads/$name") head=$sha ;;
-        esac
-    done 3<<<"$listed"
-    if [ -n "$tagged" ]; then
-        commits[$pin]=${peeled:-$tagged}
-        say "$repo's commit for tag $name is ${commits[$pin]}"
-    else
-        [ -n "$head" ] ||
-            refuse "$workflow" "TRACK USES $pin: $repo has no tag or branch $name"
-        commits[$pin]=$head
-        say "$repo's commit for branch $name is ${commits[$pin]}"
-    fi
-done
-
-# What moved, a line for each value a pin moved from, each such value in was.
-moves=()
-was=()
-
-# Sets abbrev to $1, cut to 12 hex digits where it is a digest or hash and to 7
-# where it is a commit.
-abbreviate() {
-    abbrev=$1
-    if [[ "$1" =~ ^(sha256:)?[0-9a-f]{64}$ ]]; then
-        abbrev=${1:0:${#BASH_REMATCH[1]}+12}
-    elif [[ "$1" =~ ^[0-9a-f]{40}$ ]]; then
-        abbrev=${1:0:7}
-    fi
-}
-
-# Adds $1, abbreviated, to was where it is not there already.
-add_was() {
-    local v
-    abbreviate "$1"
-    for v in "${was[@]}"; do
-        [ "$v" != "$abbrev" ] || return 0
-    done
-    was+=("$abbrev")
-}
-
-# Adds to moves, for each value in was, $1, the value, -> and $2 abbreviated.
-add_move() {
-    local v
-    abbreviate "$2"
-    for v in "${was[@]}"; do
-        moves+=("$1 $v -> $abbrev")
-    done
-}
-
-for data in "${froms[@]}"; do
-    repo=${data%:*}
-    was=()
-    read -r -a indices <<<"${targets["FROM $repo"]}"
-    for i in "${indices[@]}"; do
-        [ "${was_at[$i]}" = "${news["FROM $repo"]}" ] || add_was "${was_at[$i]}"
-    done
-    [ ${#was[@]} -eq 0 ] || add_move "$data" "${news["FROM $repo"]}"
-done
-
-for data in "${args[@]}"; do
-    name=${data%% *}
-    was=()
-    [ "${olds[$name]}" = "${news["ARG $name"]}" ] || add_was "${olds[$name]}"
-    [ ${#was[@]} -eq 0 ] || add_move "$name" "${news["ARG $name"]}"
-done
-
-# Each file written, the temporary file beside it holding what it becomes, and
-# each directory made for one or for the record, deepest first, removed again if
-# left empty.
-changed=()
-temps=()
-made=()
-cleanup() {
-    local d
-    rm -f -- "${temps[@]}"
-    for d in "${made[@]}"; do
-        if [ -z "$(ls -A -- "$d")" ]; then
-            rmdir -- "$d"
-        fi
-    done
-}
-trap cleanup EXIT
-
-# Makes absolute directory $1 and each missing above it, one level at a time,
-# adding each to made.
-make_dirs() {
-    local path=$1 levels=()
-    # The walk up would never end on a relative path whose first part is
-    # missing, since ${path%/*} leaves a path with no slash as it is.
-    if [ "${path:0:1}" != / ]; then
-        say "make_dirs: $path is not absolute"
-        exit 1
-    fi
-    while [ -n "$path" ] && [ ! -d "$path" ]; do
-        levels=("$path" "${levels[@]}")
-        path=${path%/*}
-    done
-    for path in "${levels[@]}"; do
-        mkdir -- "$path"
-        made=("$path" "${made[@]}")
-    done
-}
-
-# Writes the lines in new to a temporary file beside $2, the absolute path it
-# goes to, making each directory missing above it, where they differ from $1's
-# lines or $1 is missing, setting staged where it does. The file takes $1's
-# mode, or 0644 where $1 is missing.
-stage() {
-    local source=$1 target=$2 temp i now=()
-    staged=""
-    if [ -e "$source" ]; then
-        mapfile -t now <"$source"
-        if [ ${#now[@]} -eq ${#new[@]} ]; then
-            for i in "${!new[@]}"; do
-                [ "${new[$i]}" = "${now[$i]}" ] || break
+            ;;
+        "USES "*)
+            # Sorted, a peeled tag comes last, then the tag, then the branch.
+            # Exact names alone, since ls-remote also lists refs merely ending
+            # in a pattern, such as refs/heads/x/refs/heads/REF.
+            ref=${w[1]#*@}
+            value=$(git ls-remote --sort=refname \
+                "https://github.com/${w[1]%@*}" "refs/heads/$ref" \
+                "refs/tags/$ref" "refs/tags/$ref^{}" | awk -v r="$ref" '
+                $2 == "refs/heads/" r || $2 == "refs/tags/" r ||
+                    $2 == "refs/tags/" r "^{}" { v = $1 } END { print v }') sep=@
+            re="[[:space:]]*(- +)?uses:[[:space:]]+${w[1]%@*}(/[^@[:space:]]*)?"
+            # Any other uses: line naming it, such as a quoted one, would keep
+            # its pin.
+            repo=${w[1]%@*}
+            named="^[[:space:]]*([^#[:space:]].*)?uses:(.*[^[:alnum:]_.-])?${repo//./\\.}([^[:alnum:]_.-]|$)"
+            ;;
+        "LOCK "*)
+            set -- "${w[@]:2}"
+            image=${pinned[*]} dir=$file.lock/${w[1]}
+            [[ "$1" != from=* ]] || { image=${pinned[${1#from=}]} && shift; }
+            for spec; do
+                [ "${spec%%:*}" = "${1%%:*}" ] || die "# TRACK $t mixes registries"
             done
-            # The loop ran to its end, or new is empty.
-            [ ${#new[@]} -ne 0 ] && [ "${new[$i]}" != "${now[$i]}" ] || return 0
-        fi
+            # A submodule there would keep the lock it pins, whatever is
+            # written.
+            links=$(git -C "$(dirname -- "$file")" ls-files -s -- \
+                "$(basename -- "$file").lock" | awk '$1 == 160000')
+            [ -z "$links" ] || die "its .lock is or holds a submodule"
+            rm -rf "$dir"
+            mkdir -p "$dir"
+            # Run in a directory called NAME, which npm names its lock after.
+            run=(docker run --rm --user 0 --entrypoint sh -w "/tmp/${w[1]}"
+                -e DEBIAN_FRONTEND=noninteractive "$image" -c "$resolve" sh
+                "${1%%:*}" "${@#*:}")
+            if [ "${1%%:*}" = npm ]; then
+                "${run[@]}" >"$dir/package-lock.json"
+                jq -S '.packages[""] | {dependencies, private: true}' \
+                    "$dir/package-lock.json" >"$dir/package.json"
+            else
+                # All wheels' hashes, for any CPU, sorted as pip-compile sorts.
+                # A name or version holding a newline would add curl options.
+                "${run[@]}" | jq -r '.install[].metadata
+                    | if .name + .version | test("^[A-Za-z0-9._!+-]+\\z")
+                    then "url = https://pypi.org/pypi/\(.name)/\(.version)/json"
+                    else error("pip reports \([.name, .version])") end' |
+                    fetch -L --fail-early --config - | jq -rs 'map([(.info.name
+                    | ascii_downcase | gsub("[-_.]+"; "-")), "==\(.info.version)"
+                    + ([.urls[] | select(.packagetype == "bdist_wheel")
+                    | " --hash=sha256:" + .digests.sha256] | unique | add)])
+                    | sort[] | add' >"$dir/requirements.txt"
+            fi
+            continue
+            ;;
+        esac
+        [ -n "$value" ] || die "# TRACK $t found nothing"
+        # FROM and OWNER/REPO in any case, as Docker and GitHub read them; an
+        # ARG's name has one case.
+        [ "${w[0]}" = ARG ] || shopt -s nocasematch
+        for i in "${!lines[@]}"; do
+            if [[ ${lines[i]} =~ ^(${re//./\\.})[:@=][^[:space:]]*(.*)$ ]]; then
+                lines[i]=${BASH_REMATCH[1]}$sep$value${BASH_REMATCH[-1]} hit=1
+                # A comment after it, such as a version, would go stale.
+                [ "${w[0]}" != USES ] || lines[i]=${BASH_REMATCH[1]}$sep$value
+            elif [ -n "$named" ] && [[ ${lines[i]} =~ $named ]]; then
+                die "# TRACK $t cannot re-pin line $((i + 1))"
+            fi
+        done
+        shopt -u nocasematch
+        [ -n "$hit" ] || die "# TRACK $t matches no line"
+    done
+    [ "$(printf '%s\n' "${lines[@]}")" != "$(<"$file")" ] || continue
+    if [[ "$file" =~ (^|/)\.github/workflows/[^/]+$ ]]; then
+        file=${file%/*}.new/${file##*/}
+        [ ! -e "$file" ] || die "already pending; approve or remove it first"
+        mkdir -p "${file%/*}"
     fi
-    make_dirs "${target%/*}"
-    temp=$(mktemp "$target.XXXXXX")
-    temps+=("$temp")
-    if [ -e "$source" ]; then
-        # Copied first, so the temporary file takes the file's own mode.
-        cp -p -- "$source" "$temp"
-    else
-        chmod 0644 -- "$temp"
-    fi
-    printf '%s\n' "${new[@]}" >"$temp"
-    changed+=("$target")
-    staged=1
-}
-
-if [ -n "$dockerfile" ]; then
-    new=("${lines[@]}")
-    for i in "${!rewrite[@]}"; do
-        new[i]=${rewrite[$i]}
-    done
-    stage "$target" "$target"
-fi
-
-declare -A is_named=()
-for name in "${lock_names[@]}"; do
-    read -r -a named_here <<<"${packages_of[$name]}"
-    read -r -a files <<<"${lock_files[$name]}"
-    written=""
-    for file in "${files[@]}"; do
-        mapfile -t new <<<"${lock_new[$name$'\t'$file]}"
-        path=${lock_file[$name$'\t'$file]}
-        stage "$path" "$path"
-        [ -z "$staged" ] || written=1
-    done
-
-    # A lock this wrote reads as such, so one that does not has changed.
-    if [ -n "${was_unread[$name]:-}" ]; then
-        moves+=("LOCK $name: files changed")
-        continue
-    fi
-    # Each package named, now or, in an npm lock's root, before, as
-    # LOCK NAME PACKAGE OLD -> NEW, then how many others moved, each keyed as in
-    # now_v.
-    is_named=()
-    lock_moves=()
-    for package in "${named_here[@]}"; do
-        key=${key_of[$name$'\t'$package]}
-        is_named[$key]=1
-        from=${was_v[$name$'\t'$key]:-none}
-        to=${now_v[$name$'\t'$key]}
-        [ "$from" = "$to" ] || lock_moves+=("LOCK $name $package $from -> $to")
-    done
-    mapfile -t roots <<<"${was_roots[$name]%$'\n'}"
-    for package in "${roots[@]}"; do
-        [ -n "$package" ] || continue
-        key=node_modules/$package
-        [ -z "${is_named[$key]:-}" ] || continue
-        is_named[$key]=1
-        from=${was_v[$name$'\t'$key]:-none}
-        to=${now_v[$name$'\t'$key]:-none}
-        [ "$from" = "$to" ] || lock_moves+=("LOCK $name $package $from -> $to")
-    done
-    read -r -a keys <<<"${was_keys[$name]} ${now_keys[$name]}"
-    moved=0
-    for key in "${keys[@]}"; do
-        [ -z "${is_named[$key]:-}" ] || continue
-        is_named[$key]=1
-        [ "${was_v[$name$'\t'$key]:-none}" = "${now_v[$name$'\t'$key]:-none}" ] ||
-            moved=$((moved + 1))
-    done
-    case $moved in
-    0) ;;
-    1) lock_moves+=("LOCK $name: 1 dependency moved") ;;
-    *) lock_moves+=("LOCK $name: $moved dependencies moved") ;;
-    esac
-    if [ ${#lock_moves[@]} -eq 0 ] && [ -n "$written" ]; then
-        lock_moves+=("LOCK $name: files changed")
-    fi
-    moves+=("${lock_moves[@]}")
+    printf '%s\n' "${lines[@]}" >"$file"
 done
-
-# What each OWNER/REPO@NAME's lines held where they move, one to a line.
-declare -A uses_was=()
-for w in "${!workflows[@]}"; do
-    mapfile -t old <"${workflows[$w]}"
-    new=("${old[@]}")
-    for p in "${!w_of[@]}"; do
-        [ "${w_of[$p]}" = "$w" ] || continue
-        pin=${pin_of[$p]}
-        [ "${ref_of[$p]}" != "${commits[$pin]}" ] || continue
-        new[i_of[p]]=${head_of[$p]}${action_of[$p]}@${commits[$pin]}
-        uses_was[$pin]+=${ref_of[$p]}$'\n'
-    done
-    stage "${workflows[$w]}" "${proposals[$w]}"
-done
-
-for pin in "${pins[@]}"; do
-    [ -n "${uses_was[$pin]:-}" ] || continue
-    was=()
-    mapfile -t refs <<<"${uses_was[$pin]%$'\n'}"
-    for ref in "${refs[@]}"; do
-        add_was "$ref"
-    done
-    add_move "$pin" "${commits[$pin]}"
-done
-
-if [ -n "$record" ]; then
-    make_dirs "$(dirname -- "$(readlink -m -- "$record")")"
-    temps+=("$(mktemp "$record.XXXXXX")")
-    if [ ${#changed[@]} -gt 0 ]; then
-        printf '%s\n' "${changed[@]}" "" "${moves[@]}" >"${temps[-1]}"
-    fi
-fi
-
-for t in "${!changed[@]}"; do
-    mv -f -- "${temps[$t]}" "${changed[$t]}"
-    say "wrote ${changed[$t]}"
-done
-if [ -n "$record" ]; then
-    mv -f -- "${temps[-1]}" "$record"
-fi

@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 #
 # Runs in place against real repositories in a scratch dir: a parent, app, whose
-# .projects names its submodule lib, so the real project/each sweeps lib, then
-# app.
+# .projects names its submodule lib.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -11,70 +10,33 @@ root=$(readlink -f "$(dirname "$0")/../..")
 source "$root/testing/harness"
 # shellcheck source=test/helpers
 source "$root/test/helpers"
+# shellcheck source=test/fixtures/project/submodules
+source "$root/test/fixtures/project/submodules"
 
 script=$root/project/tag-next
 
-# Nothing from the caller's configuration reaches the fixtures, and nothing
-# above the scratch dir is taken for a repository. File URLs are refused to
-# submodules by default.
-test_git_config protocol.file.allow=always user.name=test \
-    user.email=test@example.com init.defaultBranch=main
-export GIT_TERMINAL_PROMPT=0
-export GIT_CEILING_DIRECTORIES=$test_tmp
+# shellcheck disable=SC2119 # No key beyond its defaults.
+test_git_sandbox
 
-n=0
-
-# A fresh fixture in $w, as the header describes.
-fixture() {
-    n=$((n + 1))
-    w=$test_tmp/$n
-    mkdir "$w"
-    git init -q --bare "$w/lib.git"
-    git init -q "$w/lib.up"
-    git -C "$w/lib.up" commit -q --allow-empty -m init
-    git -C "$w/lib.up" push -q "$w/lib.git" main
-    git init -q "$w/app"
-    git -C "$w/app" submodule add -q "$w/lib.git" lib
-    echo lib >"$w/app/.projects"
-    git -C "$w/app" add .projects
-    git -C "$w/app" commit -q -m init
-}
-
-# Tags repository $w/$1 with each tag after it.
-tag() {
-    local r=$1 t
-    shift
-    for t in "$@"; do
-        git -C "$w/$r" tag "$t"
-    done
-}
-
-# Runs project/tag-next in app.
-# shellcheck disable=SC2317 # Called through test_check.
-next() (
-    cd -- "$w/app"
-    "$script"
-)
-
-# project/each names each project on stderr as it sweeps.
+fresh
+mkrepo lib
+git init -q "$w/app"
+cd -- "$w/app"
+git submodule add -q "$w/lib.git" lib
+echo lib >.projects
+git add .projects
+git commit -q -m init
 swept=$'project/each-without-project: lib\nproject/each: app'
 
+for t in v1.0 1.0.1; do git tag "$t"; done
+none='project/tag-next: no MAJOR.MINOR tag in this project or any it sweeps'
+test_check no-tag 1 '' "$swept"$'\n'"$none" "$script"
+
 # The newest across the sweep, in version order, and only of the MAJOR.MINOR
-# form.
-fixture
-tag app 1.2 1.10 v9.0 9.0.1
-tag app/lib 1.9 2.3 2.3-rc
-test_check newest 0 2.4 "$swept" next
-
-# A minor with a leading zero is decimal.
-fixture
-tag app 1.08
-test_check leading-zero 0 1.9 "$swept" next
-
-# With no MAJOR.MINOR tag anywhere, it says so.
-fixture
-tag app v1.0 1.0.1
-test_check no-tag 1 '' "$swept"$'\nproject/tag-next: no MAJOR.MINOR tag in this project or any it sweeps' next
+# form; a leading zero is decimal.
+for t in 1.2 1.10 v9.0 9.0.1; do git tag "$t"; done
+for t in 1.9 2.08; do git -C lib tag "$t"; done
+test_check newest 0 2.9 "$swept" "$script"
 
 test_usage argument project/tag-next "$script" x
 

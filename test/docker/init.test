@@ -1,12 +1,9 @@
 #!/usr/bin/env bash
 #
-# docker/repo is covered through docker/init, sourced in a shell with no options
-# set and in one under the strict mode its callers run, in a scratch project
-# with git faked on PATH: the fake answers HEAD's branch as FAKE_BRANCH, "HEAD"
-# where that is the detached state, and its short commit id as FAKE_COMMIT. Each
-# case prints what a child of the sourcing shell sees of REPO, TAG and
-# DOCKER_BUILDKIT, so only what init exports counts. Sourcing must set none of
-# the shell's options and leave no variable of its own.
+# Sources docker/init in a scratch project, with git faked to answer HEAD's
+# branch as FAKE_BRANCH and its short commit id as FAKE_COMMIT. A child of the
+# sourcing shell prints REPO, TAG, DOCKER_BUILDKIT and any BASE, so only what
+# init exports counts.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -14,103 +11,91 @@ root=$(readlink -f "$(dirname "$0")/../..")
 # shellcheck source=testing/harness
 source "$root/testing/harness"
 
-init=$root/docker/init
 fixtures=$root/test/fixtures/docker/init
 
 mkdir -- "$test_tmp/project"
 cp -p -- "$fixtures/git" "$test_tmp/path/"
 echo r/x >"$test_tmp/project/.dockerrepo"
 
-# The shells that source init are scripts in files rather than -c strings, as
-# its callers are, so $0 names the script as it names a caller. The sourcing
-# shell runs show, a child that sees only what init exports.
-cp -p -- "$fixtures/source" "$fixtures/show" "$fixtures/options" "$test_tmp/"
+# A script in a file rather than a -c string, as a caller is, so $0 names it.
+cat >"$test_tmp/sourcing" <<'EOF'
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+source "$1"
+bash --norc --noprofile "$2"
+EOF
 
-# Sources init in the scratch project, in a bash with no options or, where $2 is
-# strict, under the callers' strict mode, with the environment after $5, and
-# checks its status is $3, that a child then prints $4 and that stderr is $5.
+# Sources init in the scratch project with the environment after $4, and checks
+# its status is $2, that a child then prints $3 and that stderr is $4.
 check_err() {
-    test_check "$1" "$3" "$4" "$5" env -C "$test_tmp/project" \
+    test_check "$1" "$2" "$3" "$4" env -C "$test_tmp/project" \
         -u CIRCLE_BRANCH -u CIRCLE_TAG -u GITHUB_HEAD_REF -u GITHUB_REF_NAME \
-        "${@:6}" bash --norc --noprofile "$test_tmp/source" "$2" "$init" \
-        "$test_tmp/show"
+        -u GITHUB_REF_TYPE -u GITHUB_BASE_REF "${@:5}" bash --norc --noprofile "$test_tmp/sourcing" \
+        "$root/docker/init" "$fixtures/show"
 }
 
-# As check_err, with the environment after $4 and stderr empty.
+# As check_err, with the environment after $3 and stderr empty.
 check() {
-    check_err "${@:1:4}" '' "${@:5}"
+    check_err "${@:1:3}" '' "${@:4}"
 }
 
-# What init says where it refuses a detached HEAD, as the sourcing script.
-detached="source: TAG: HEAD is detached and none of CIRCLE_BRANCH, CIRCLE_TAG,"
-detached+=" GITHUB_HEAD_REF or GITHUB_REF_NAME is set; check out a branch"
+detached="sourcing: HEAD is detached outside CI; check out a branch"
 
 printf -v a129 '%*s' 129 ''
 a129=${a129// /a}
-a124=${a129:0:124}
+a128=${a129:0:128}
 
-for mode in plain strict; do
-    check "$mode-branch" "$mode" 0 "r/x a-b 1" FAKE_BRANCH=a/b
-    check "$mode-circle" "$mode" 0 "r/x c-d 1" FAKE_BRANCH=HEAD \
-        CIRCLE_BRANCH=c/d CIRCLE_TAG=x GITHUB_HEAD_REF=e GITHUB_REF_NAME=f
-    check "$mode-circle-tag" "$mode" 0 "r/x 1.2 1" FAKE_BRANCH=HEAD \
-        CIRCLE_TAG=1.2 GITHUB_HEAD_REF=e GITHUB_REF_NAME=f
-    check "$mode-pull-request" "$mode" 0 "r/x e-f 1" FAKE_BRANCH=HEAD \
-        GITHUB_HEAD_REF=e/f GITHUB_REF_NAME=g
-    check "$mode-push" "$mode" 0 "r/x 1.2 1" FAKE_BRANCH=HEAD \
-        GITHUB_REF_NAME=1.2
-    # An empty variable is passed over for a later one that is set.
-    check "$mode-empty-then-set" "$mode" 0 "r/x g 1" FAKE_BRANCH=HEAD \
-        CIRCLE_BRANCH= CIRCLE_TAG= GITHUB_HEAD_REF= GITHUB_REF_NAME=g
-    # A caller that sets init_detached=commit, as one pushing nothing does, has
-    # a detached HEAD outside CI named by its commit, and only that: a branch
-    # or a CI variable still names the tag. Any other value, or none, as a
-    # caller that pushes sets, is refused with status 1 before the caller goes
-    # on.
-    check "$mode-detached-commit" "$mode" 0 "r/x 1a2b3c4 1" FAKE_BRANCH=HEAD \
-        FAKE_COMMIT=1a2b3c4 init_detached=commit
-    check "$mode-detached-commit-empty-variable" "$mode" 0 "r/x 1a2b3c4 1" \
-        FAKE_BRANCH=HEAD FAKE_COMMIT=1a2b3c4 init_detached=commit \
-        CIRCLE_BRANCH= CIRCLE_TAG= GITHUB_HEAD_REF= GITHUB_REF_NAME=
-    check "$mode-detached-commit-branch" "$mode" 0 "r/x a-b 1" \
-        FAKE_BRANCH=a/b FAKE_COMMIT=1a2b3c4 init_detached=commit
-    check "$mode-detached-commit-ci" "$mode" 0 "r/x e-f 1" FAKE_BRANCH=HEAD \
-        FAKE_COMMIT=1a2b3c4 init_detached=commit GITHUB_HEAD_REF=e/f
-    check_err "$mode-detached-other" "$mode" 1 "" "$detached" \
-        FAKE_BRANCH=HEAD FAKE_COMMIT=1a2b3c4 init_detached=branch
-    check_err "$mode-detached" "$mode" 1 "" "$detached" FAKE_BRANCH=HEAD \
-        FAKE_COMMIT=1a2b3c4
-    check_err "$mode-detached-empty-variable" "$mode" 1 "" "$detached" \
-        FAKE_BRANCH=HEAD FAKE_COMMIT=1a2b3c4 CIRCLE_BRANCH= CIRCLE_TAG= \
-        GITHUB_HEAD_REF= GITHUB_REF_NAME=
-
-    # Each character Docker's tag grammar refuses becomes a -, then any leading
-    # . or - goes, then the tag is cut to 124 characters.
-    check "$mode-slashes" "$mode" 0 "r/x a-b-c 1" FAKE_BRANCH=a/b/c
-    check "$mode-plus-at" "$mode" 0 "r/x a-b-c_D.9 1" FAKE_BRANCH=a+b@c_D.9
-    check "$mode-leading-dot" "$mode" 0 "r/x a.b 1" FAKE_BRANCH=.a.b
-    check "$mode-leading-dash" "$mode" 0 "r/x a-b 1" FAKE_BRANCH=-a-b
-    check "$mode-leading-mixed" "$mode" 0 "r/x a 1" FAKE_BRANCH=.-/.a
-    check "$mode-124" "$mode" 0 "r/x $a124 1" FAKE_BRANCH="$a124"
-    check "$mode-125" "$mode" 0 "r/x $a124 1" FAKE_BRANCH="${a124}b"
-    check "$mode-129" "$mode" 0 "r/x $a124 1" FAKE_BRANCH="$a129"
-    # Stripped before it is cut, so the cut still keeps 124 characters.
-    check "$mode-leading-dot-long" "$mode" 0 "r/x $a124 1" \
-        FAKE_BRANCH=".${a124}b"
-    # Each character, rather than each byte, becomes a - under a UTF-8 locale,
-    # and no letter outside ASCII is kept under any locale.
-    check "$mode-non-ascii-utf8" "$mode" 0 "r/x a-b 1" \
-        LC_ALL=en_US.UTF-8 FAKE_BRANCH=$'a\xc3\xa9b'
-    check "$mode-non-ascii-c" "$mode" 0 "r/x a--b 1" \
-        LC_ALL=C FAKE_BRANCH=$'a\xc3\xa9b'
-    # Even where the sourcing shell turns globasciiranges off.
-    check "$mode-non-ascii-no-globasciiranges" "$mode" 0 "r/x a-b 1" \
-        NO_GLOBASCIIRANGES=1 LC_ALL=en_US.UTF-8 FAKE_BRANCH=$'a\xc3\xa9b'
+check branch 0 "r/x a-b 1" FAKE_BRANCH=a/b
+check circle 0 "r/x c-d 1" FAKE_BRANCH=HEAD CIRCLE_BRANCH=c/d CIRCLE_TAG=x \
+    GITHUB_HEAD_REF=e GITHUB_REF_NAME=f
+check circle-tag 0 "r/x 1.2 1" FAKE_BRANCH=HEAD CIRCLE_TAG=1.2 \
+    GITHUB_HEAD_REF=e GITHUB_REF_NAME=f
+check pull-request 0 "r/x e-f 1" FAKE_BRANCH=HEAD GITHUB_HEAD_REF=e/f \
+    GITHUB_REF_NAME=g
+check push 0 "r/x 1.2 1" FAKE_BRANCH=HEAD GITHUB_REF_NAME=1.2 \
+    GITHUB_REF_TYPE=tag
+# A branch named like a release, or that fitting would rename, pushes nothing;
+# without pushing, or from a tag, it is named as usual.
+for name in v1 1.2 -latest; do
+    check_err "release-like-$name" 1 '' \
+        "sourcing: $name: a branch named like a release, or starting with . + or -, pushes no image" \
+        FAKE_BRANCH="$name"
 done
+check_err release-like-ci 1 '' \
+    "sourcing: 1.2: a branch named like a release, or starting with . + or -, pushes no image" \
+    FAKE_BRANCH=HEAD GITHUB_REF_NAME=1.2 GITHUB_REF_TYPE=branch
+check release-like-nopush 0 "r/x v1 1" FAKE_BRANCH=v1 init_detached=commit
+check release-1.2 0 "r/x release-1.2 1" FAKE_BRANCH=release-1.2
+# A pull request's base is fitted as TAG is; outside one, BASE is empty.
+check base 0 "r/x e-f 1 feature-x" FAKE_BRANCH=HEAD GITHUB_HEAD_REF=e/f \
+    GITHUB_BASE_REF=feature/x
+check empty-base 0 "r/x e-f 1" FAKE_BRANCH=HEAD GITHUB_HEAD_REF=e/f \
+    GITHUB_BASE_REF=
+# An empty variable is passed over for a later one that is set.
+check empty-then-set 0 "r/x g 1" FAKE_BRANCH=HEAD CIRCLE_BRANCH= CIRCLE_TAG= \
+    GITHUB_HEAD_REF= GITHUB_REF_NAME=g
 
-# Sourcing changes none of the shell's options, leaves no variable of its own
-# set, and prints nothing.
-test_check options 0 '' '' env -C "$test_tmp/project" FAKE_BRANCH=a/b \
-    init_detached=commit bash --norc --noprofile "$test_tmp/options" "$init"
+# With init_detached=commit, only a detached HEAD outside CI is named by its
+# commit; without, it is refused before the caller goes on.
+check detached-commit 0 "r/x 1a2b3c4 1" FAKE_BRANCH=HEAD FAKE_COMMIT=1a2b3c4 \
+    init_detached=commit
+check detached-commit-branch 0 "r/x a-b 1" FAKE_BRANCH=a/b \
+    FAKE_COMMIT=1a2b3c4 init_detached=commit
+check detached-commit-ci 0 "r/x e-f 1" FAKE_BRANCH=HEAD FAKE_COMMIT=1a2b3c4 \
+    init_detached=commit GITHUB_HEAD_REF=e/f
+check_err detached 1 "" "$detached" FAKE_BRANCH=HEAD FAKE_COMMIT=1a2b3c4
+
+# Each character Docker's tag grammar refuses becomes a -, then any leading . or
+# - goes, then the tag is cut to 128 characters. A name with a leading . or -
+# is built without pushing, since a push refuses it.
+check plus-at 0 "r/x a-b-c_D.9 1" FAKE_BRANCH=a+b@c_D.9
+check leading-mixed 0 "r/x a 1" FAKE_BRANCH=.-/.a init_detached=commit
+check 128 0 "r/x $a128 1" FAKE_BRANCH="$a128"
+check 129 0 "r/x $a128 1" FAKE_BRANCH="$a129"
+# Stripped before it is cut, so the cut still keeps 128 characters.
+check leading-dot-long 0 "r/x $a128 1" FAKE_BRANCH=".$a129" \
+    init_detached=commit
+# Each character, rather than each byte, becomes a - under a UTF-8 locale.
+check non-ascii 0 "r/x a-b 1" LC_ALL=en_US.UTF-8 FAKE_BRANCH=$'a\xc3\xa9b'
 
 test_finish

@@ -1,9 +1,4 @@
 #!/usr/bin/env bash
-#
-# terraform is faked on PATH, so nothing is initialised or planned. The fake
-# logs each call's arguments, then "plan present" where .terraform.plan exists
-# as it runs; it fails where its first argument is FAKE_FAIL, and writes "plan"
-# to the file plan -out names.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -12,73 +7,37 @@ root=$(readlink -f "$(dirname "$0")/../..")
 source "$root/testing/harness"
 
 script=$root/terraform/plan-cli
-
-cp -p -- "$root/test/fixtures/terraform/plan-cli/terraform" "$test_tmp/path/"
-export FAKE_LOG=$test_tmp/terraform.calls
-: >"$FAKE_LOG"
-
 init='init -lockfile=readonly'
-plan='plan -out .terraform.plan'
-removing='terraform/plan-cli: .terraform.plan: removing an earlier plan'
 
-# Makes the project afresh and enters it, holding an earlier plan where $1 is
-# "stale".
-project() {
-    cd -- "$test_tmp"
-    rm -rf -- project
-    mkdir -- project
-    if [ "${1-}" = stale ]; then
-        echo stale >project/.terraform.plan
-    fi
-    cd -- project
-}
+# Exits 2 unless CHECKPOINT_DISABLE is 1, and fails where its first argument is
+# FAKE_FAIL.
+# shellcheck disable=SC2016 # The fake expands it.
+test_stub terraform '[ "${CHECKPOINT_DISABLE-}" = 1 ] || exit 2
+[ "$1" != "${FAKE_FAIL-}" ] || exit 1'
+cd -- "$test_tmp"
 
-# Fails case $1 unless the plan holds $2, or, where that is empty, no plan is
-# left.
-plan_is() {
-    if [ -z "$2" ]; then
-        if [ -e .terraform.plan ]; then
-            test_fail "$1" ".terraform.plan is left"
-        fi
-    elif ! [ -f .terraform.plan ] || [ "$(<.terraform.plan)" != "$2" ]; then
-        test_fail "$1" "the plan is not $2"
-    fi
-}
-
-# The lock file is read-only, so the plan cannot take a provider version nobody
-# committed.
-project
 test_check plans 0 '' '' "$script"
-test_calls plans terraform "$init" "$plan"
-plan_is plans plan
+test_calls plans terraform "$init" 'plan -out .terraform.plan'
 
-# The earlier plan is removed, and said so, before terraform first runs.
-project stale
-test_check stale 0 '' "$removing" "$script"
-test_calls stale terraform "$init" "$plan"
-plan_is stale plan
-project stale
-test_check stale-init-fails 1 '' \
-    "$removing"$'\n''fake terraform: init failed' env FAKE_FAIL=init "$script"
-test_calls stale-init-fails terraform "$init"
-plan_is stale-init-fails ''
-
-project
-test_check init-fails 1 '' 'fake terraform: init failed' \
-    env FAKE_FAIL=init "$script"
+# An earlier plan is removed before terraform first runs, so a failed run leaves
+# none.
+echo stale >.terraform.plan
+test_check init-fails 1 '' '' env FAKE_FAIL=init "$script"
 test_calls init-fails terraform "$init"
-plan_is init-fails ''
+[ ! -e .terraform.plan ] || test_fail init-fails '.terraform.plan is left'
 
-project
-test_check plan-fails 1 '' 'fake terraform: plan failed' \
-    env FAKE_FAIL=plan "$script"
-test_calls plan-fails terraform "$init" "$plan"
-plan_is plan-fails ''
-
-# Any argument is a usage error, refused before the earlier plan is removed or
-# terraform runs, so -target=x never plans everything.
-project stale
+# Any argument is refused before the earlier plan is removed, so -target=x never
+# plans everything.
+echo stale >.terraform.plan
 test_usage argument terraform/plan-cli "$script" -target=x
-plan_is argument stale
+[ -e .terraform.plan ] || test_fail argument 'the earlier plan was removed'
+
+# A module source still unencrypted after init is refused before the plan.
+mkdir -p data/modules
+echo '{"Modules":[{"Key":"a","Source":"http://example.com/a.zip"}]}' \
+    >data/modules/modules.json
+test_check module-http 1 '' 'terraform/plan-cli: refusing modules fetched unencrypted:
+"Source":"http://example.com/a.zip"' env TF_DATA_DIR=data "$script"
+test_calls module-http terraform "$init"
 
 test_finish

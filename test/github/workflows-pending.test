@@ -5,14 +5,14 @@ shopt -s inherit_errexit failglob
 root=$(readlink -f "$(dirname "$0")/../..")
 # shellcheck source=testing/harness
 source "$root/testing/harness"
+# shellcheck source=test/helpers
+source "$root/test/helpers"
 
 pending=$root/github/workflows-pending
 
-# Nothing from the caller's configuration reaches the fixtures, and nothing
-# above the scratch dir is taken for a repository.
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-export GIT_CEILING_DIRECTORIES=$test_tmp
-# Fixes the order the glob lists entries in.
+# shellcheck disable=SC2119 # No key beyond its defaults.
+test_git_sandbox
+# Fixes the order ls lists entries in.
 export LC_ALL=C
 
 n=0
@@ -40,24 +40,25 @@ mkdir -p "$r/.github/workflows.new/dir"
 : >"$r/.github/workflows.new/build.yml"
 : >"$r/.github/workflows.new/.hidden"
 rel=$(realpath --relative-to="$r/sub" "$root/github")
-test_check pending 1 '' "github/workflows-pending: .github/workflows.new/.hidden
-github/workflows-pending: .github/workflows.new/build.yml
-github/workflows-pending: .github/workflows.new/dir
-github/workflows-pending: proposals pending; approve them with $rel/workflows-approve" \
+test_check pending 1 '' "github/workflows-pending: .hidden
+github/workflows-pending: build.yml
+github/workflows-pending: dir
+github/workflows-pending: proposals pending in .github/workflows.new; approve them with $rel/workflows-approve" \
     env -C "$r/sub" "$rel/workflows-pending"
+
+# A file in place of the directory is pending too.
+fixture
+mkdir "$r/.github"
+: >"$r/.github/workflows.new"
+test_check file 1 '' "github/workflows-pending: .github/workflows.new
+github/workflows-pending: proposals pending in .github/workflows.new; approve them with $root/github/workflows-approve" \
+    env -C "$r" "$pending"
 
 # Any argument is a usage error, even with proposals pending.
 fixture
 mkdir -p "$r/.github/workflows.new"
 : >"$r/.github/workflows.new/build.yml"
 test_usage usage github/workflows-pending env -C "$r" "$pending" x
-
-fixture
-mkdir -- "$r/.github"
-: >"$r/.github/workflows.new"
-test_check not-dir 1 '' \
-    'github/workflows-pending: .github/workflows.new is not a directory' \
-    env -C "$r" "$pending"
 
 # Outside a repository, git's failure stops the run, even where the directory
 # holds a pending proposal.

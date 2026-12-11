@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+#
+# Runs lint/dockerfile-pins on Dockerfiles in a scratch dir.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+root=$(readlink -f "$(dirname "$0")/../..")
+# shellcheck source=testing/harness
+source "$root/testing/harness"
+
+script=$root/lint/dockerfile-pins
+cd -- "$test_tmp"
+digest=sha256:$(printf '%064d' 0)
+
+# scratch, an earlier stage by name in any case or by index, and an image by
+# digest pass.
+cat >pinned <<EOF
+FROM scratch AS empty
+FROM --platform=\$BUILDPLATFORM debian@$digest AS Base
+COPY --from=base /a /a
+COPY --from=0 /b /b
+FROM base
+RUN --mount=type=cache,target=/c \\
+    --mount=type=bind,from=Base,target=/d true
+COPY --from=busybox@$digest /bin/sh /sh
+EOF
+test_check pinned 0 '' '' "$script" pinned
+
+# A stage is earlier only within its own file.
+cat >tagged <<'EOF'
+# syntax=docker/dockerfile:1
+FROM debian:13 AS base
+COPY --from=busybox /bin/sh /sh
+RUN --mount=type=cache,target=/c \
+    --mount=type=bind,target=/d,from=alpine:3 true
+FROM later
+FROM other AS later
+COPY --from=empty /e /e
+EOF
+want='tagged:1: # syntax= runs a frontend image
+tagged:2: debian:13 is not pinned by digest
+tagged:3: busybox is not pinned by digest
+tagged:5: alpine:3 is not pinned by digest
+tagged:6: later is not pinned by digest
+tagged:7: other is not pinned by digest
+tagged:8: empty is not pinned by digest'
+test_check tagged 1 "$want" '' "$script" pinned tagged
+
+test_usage usage "lint/dockerfile-pins FILE..." "$script"
+
+test_finish

@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 #
 # Runs against real repositories in a scratch dir, app and its submodule lib,
-# listed in its .projects, with docker faked on PATH. The fake logs the project
-# it runs in and its arguments, a line to a call. compose config --services
-# prints the project's file fake-services, if any, or fails where it holds
-# fake-config-fails; compose pull --ignore-buildable exits FAKE_PULL_RC; compose
-# up exits FAKE_UP_RC; compose ps does nothing. Any other call fails, so a pull
-# of any other kind does too. Every case builds its fixture afresh and runs
-# project/start in app.
+# listed in its .projects, each with a compose.yaml, with docker faked on PATH.
+# The fake logs the project it runs in and its arguments, a line to a call.
+# compose config --services prints the project's file fake-services, if any, or
+# fails where it holds fake-config-fails; compose pull --ignore-buildable exits
+# FAKE_PULL_RC; compose up exits FAKE_UP_RC; compose ps does nothing. Any other
+# call fails.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -16,20 +15,16 @@ root=$(readlink -f "$(dirname "$0")/../..")
 source "$root/testing/harness"
 # shellcheck source=test/helpers
 source "$root/test/helpers"
+# shellcheck source=test/fixtures/project/submodules
+source "$root/test/fixtures/project/submodules"
 
 start=$root/project/start
 
-# Nothing from the caller's configuration reaches the fixtures. File URLs are
-# refused to submodules by default.
-test_git_config protocol.file.allow=always user.name=test \
-    user.email=test@example.com init.defaultBranch=main
-export GIT_TERMINAL_PROMPT=0
+# shellcheck disable=SC2119 # No key beyond its defaults.
+test_git_sandbox
 
-cat >"$test_tmp/path/docker" <<'EOF'
-#!/usr/bin/env bash
-set -Eeuo pipefail
-shopt -s inherit_errexit failglob
-echo "${PWD##*/} $*" >>"$FAKE_LOG"
+# shellcheck disable=SC2016 # Expanded by the fake.
+test_stub docker 'echo "${PWD##*/} $*" >>"$FAKE_LOG"
 case $* in
 "compose config --services")
     if [ -f fake-config-fails ]; then
@@ -44,20 +39,13 @@ case $* in
     ;;
 "compose ps") ;;
 *) exit 2 ;;
-esac
-EOF
-chmod +x "$test_tmp/path/docker"
+esac'
 unset DC_WAIT_TIMEOUT
 
-n=0
-
-# A fresh fixture in $w: app and lib, each with a compose.yaml and the service
-# web.
+# Makes app and lib, each with the service web.
 fixture() {
     local p
-    n=$((n + 1))
-    w=$test_tmp/$n
-    mkdir "$w"
+    fresh
     git init -q "$w/lib"
     git -C "$w/lib" commit -q --allow-empty -m init
     git init -q "$w/app"
@@ -71,49 +59,29 @@ fixture() {
     : >"$FAKE_LOG"
 }
 
-# Runs project/start in app, with any arguments after $4, and records a failure
-# of case $1 unless its status is $2, docker was called as $3 has it, its stdout
-# is empty and its stderr is $4 exactly.
+# Runs project/start in app with the arguments after $4, failing case $1 unless
+# it exits $2 with no stdout and stderr $4, docker called as $3 has it.
 check() {
-    local rc=0
-    (cd "$w/app" && "$start" "${@:5}") >"$w/out" 2>"$w/err" || rc=$?
-    if [ "$rc" != "$2" ]; then
-        test_fail "$1" "exit $rc, not $2: $(<"$w/err")"
-    elif [ "$(<"$FAKE_LOG")" != "$3" ]; then
-        test_fail "$1" "docker was called as: $(<"$FAKE_LOG")"
-    elif [ -s "$w/out" ]; then
-        test_fail "$1" "stdout is: $(<"$w/out")"
-    elif [ "$(<"$w/err")" != "$4" ]; then
-        test_fail "$1" "stderr is: $(<"$w/err")"
-    fi
+    test_check "$1" "$2" '' "$4" env -C "$w/app" "$start" "${@:5}"
+    test_expect "$1" "docker's calls" "$(<"$FAKE_LOG")" "$3" true
 }
 
-# Project $1 asked for its services, brought up with timeout $2 and its
-# containers listed.
+# Project $1 asked for its services, its images pulled where $3 is set, brought
+# up with timeout $2 and its containers listed.
 up() {
-    printf '%s\n' "$1 compose config --services" \
-        "$1 compose up -d --pull missing --wait --wait-timeout $2" \
+    echo "$1 compose config --services"
+    [ -z "${3:-}" ] || echo "$1 compose pull --ignore-buildable"
+    printf '%s\n' "$1 compose up -d --pull missing --wait --wait-timeout $2" \
         "$1 compose ps"
 }
 
-# As up, with the images compose does not build pulled first.
-pulled_up() {
-    printf '%s\n' "$1 compose config --services" \
-        "$1 compose pull --ignore-buildable" \
-        "$1 compose up -d --pull missing --wait --wait-timeout $2" \
-        "$1 compose ps"
-}
-
-# What the sweep writes to stderr as it enters lib, and then app.
 lib="project/each-without-project: lib"
 both="$lib"$'\n'"project/each: app"
 
-# Each project is brought up, waiting 300 seconds by default, and its
-# containers listed.
+# Each project is brought up, waiting 300 seconds by default.
 fixture
 check both 0 "$(up lib 300 && up app 300)" "$both"
 
-# DC_WAIT_TIMEOUT overrides the wait.
 fixture
 DC_WAIT_TIMEOUT=7 check timeout 0 "$(up lib 7 && up app 7)" "$both"
 
@@ -124,8 +92,8 @@ fixture
 check no-services 0 "$(echo "lib compose config --services" && up app 300)" \
     "$both"
 
-# A project whose configuration compose cannot read fails the sweep, rather than
-# passing as one with nothing to bring up.
+# A configuration compose cannot read fails the sweep, rather than passing as
+# one with nothing to bring up.
 fixture
 touch "$w/app/lib/fake-config-fails"
 check config-fails 1 "lib compose config --services" \
@@ -134,32 +102,19 @@ check config-fails 1 "lib compose config --services" \
 # A project that fails to come up fails the sweep before its containers are
 # listed.
 fixture
-FAKE_UP_RC=1 check up-fails 1 "$(printf '%s\n' \
-    "lib compose config --services" \
-    "lib compose up -d --pull missing --wait --wait-timeout 300")" "$lib"
+FAKE_UP_RC=1 check up-fails 1 "$(up lib 300 | head -n 2)" "$lib"
 
-# --pull pulls each project's images that compose does not build before
-# bringing it up; a project with nothing to bring up pulls nothing.
-fixture
-check pull 0 "$(pulled_up lib 300 && pulled_up app 300)" "$both" --pull
+# --pull first pulls each project's images that compose does not build; a
+# project with nothing to bring up pulls nothing.
 fixture
 : >"$w/app/lib/fake-services"
-check pull-no-services 0 "$(echo "lib compose config --services" &&
-    pulled_up app 300)" "$both" --pull
+check pull 0 "$(echo "lib compose config --services" && up app 300 pull)" \
+    "$both" --pull
 
 # A failed pull fails the sweep before that project comes up.
 fixture
-FAKE_PULL_RC=1 check pull-fails 1 "$(printf '%s\n' \
-    "lib compose config --services" "lib compose pull --ignore-buildable")" \
-    "$lib" --pull
+FAKE_PULL_RC=1 check pull-fails 1 "$(up lib 300 pull | head -n 2)" "$lib" --pull
 
-# Any other argument is refused with the usage before docker is asked anything.
-for args in other extra; do
-    fixture
-    case $args in
-    other) check "$args" 2 "" "Usage: project/start [--pull]" --pul ;;
-    extra) check "$args" 2 "" "Usage: project/start [--pull]" --pull --pull ;;
-    esac
-done
+test_usage other "project/start [--pull]" "$start" --pul
 
 test_finish

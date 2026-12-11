@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+#
+# Shows, as a unified diff on stdout, each file named NUL-separated on stdin
+# that differs from what `TOOL ARG... FILE` writes of it, such as
+# `yq -P 'sort_keys(..)'` or `jq --sort-keys .`. Never writes.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+prog=lint/form-diff
+
+if [ $# -eq 0 ]; then
+    echo "Usage: $prog TOOL ARG... < PATHS" >&2
+    exit 2
+fi
+
+want=$(mktemp)
+trap 'rm -f -- "$want"' EXIT
+failed=0
+
+# Read whole first, so no tool run below can consume them.
+mapfile -d '' paths
+for f in "${paths[@]}"; do
+    # Not piped into diff, so an unreadable file is not called out of form.
+    if ! "$@" "$f" >"$want"; then
+        echo "$prog: $f: $1 could not read it" >&2
+        failed=1
+        continue
+    fi
+    diff -u --label "$f" --label "$f (formatted)" -- "$f" "$want" || {
+        rc=$?
+        [ "$rc" -eq 1 ] || exit "$rc"
+        echo "$prog: $f: not as formatted" >&2
+        failed=1
+    }
+done
+
+exit "$failed"

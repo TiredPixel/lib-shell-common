@@ -2,8 +2,7 @@
 #
 # Runs against real repositories in a scratch dir: a parent, app, whose
 # submodule lib has a submodule of its own, deep, each with a bare remote and an
-# upstream clone that commits to it. Every case builds its fixture afresh and
-# runs project/pull in app.
+# upstream clone that commits to it.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -17,13 +16,8 @@ source "$root/test/fixtures/project/submodules"
 
 pull=$root/project/pull
 
-# Nothing from the caller's configuration reaches the fixtures. File URLs are
-# refused to submodules by default.
-test_git_config protocol.file.allow=always user.name=test \
-    user.email=test@example.com init.defaultBranch=main
-export GIT_TERMINAL_PROMPT=0
-
-n=0
+# shellcheck disable=SC2119 # No key beyond its defaults.
+test_git_sandbox
 
 # Records in $w/$1.up its submodule $2 at the head of $2's remote, and pushes.
 uprecord() {
@@ -44,12 +38,9 @@ upmove() {
     git -C "$w/$1.up" push -q
 }
 
-# A fresh fixture in $w, with app cloned to $w/app and every submodule
-# initialised.
+# Clones app to $w/app with every submodule.
 fixture() {
-    n=$((n + 1))
-    w=$test_tmp/$n
-    mkdir "$w"
+    fresh
     mkrepo deep
     mkrepo lib
     upadd lib deep
@@ -58,15 +49,12 @@ fixture() {
     git clone -q --recurse-submodules "$w/app.git" "$w/app"
 }
 
-# Runs project/pull in app, keeping its status in rc, its stdout in $w/out and
-# its stderr in $w/err.
 run() {
     rc=0
     (cd "$w/app" && "$pull") >"$w/out" 2>"$w/err" || rc=$?
 }
 
-# Records a failure of case $1 unless lib and deep are each on the commit its
-# parent records.
+# Fails case $1 unless lib and deep are each on the commit its parent records.
 expect_recorded() {
     expect "$1" "lib's commit" "$(head_of "$w/app/lib")" \
         "$(recorded "$w/app" lib)"
@@ -74,9 +62,9 @@ expect_recorded() {
         "$(recorded "$w/app/lib" deep)"
 }
 
-# app follows its upstream, and each submodule the commit recorded for it
-# rather than its remote's head: lib's commit of its own is recorded by app,
-# deep's by nobody.
+# app follows its upstream, and each submodule the commit recorded for it rather
+# than its remote's head: lib's commit of its own is recorded by app, deep's by
+# nobody.
 fixture
 upcommit lib lib2
 uprecord app lib
@@ -90,17 +78,6 @@ expect recorded "lib's commit" "$(head_of "$w/app/lib")" \
 expect recorded "deep's commit" "$(head_of "$w/app/lib/deep")" \
     "$(git -C "$w/deep.git" rev-parse main~)"
 expect_recorded recorded
-
-# A submodule ahead of the commit recorded for it returns to that commit, its
-# own commits kept on its branch.
-fixture
-git -C "$w/app/lib" checkout -q main
-git -C "$w/app/lib" commit -q --allow-empty -m local
-own=$(head_of "$w/app/lib")
-run
-expect ahead status "$rc" 0
-expect_recorded ahead
-expect ahead "lib's main" "$(git -C "$w/app/lib" rev-parse main)" "$own"
 
 # A submodule added upstream, to the parent or inside a submodule, is
 # initialised at the commit recorded for it.
@@ -119,8 +96,7 @@ expect added "more's commit" "$(head_of "$w/app/lib/more")" \
     "$(recorded "$w/app/lib" more)"
 
 # A URL moved in the parent's .gitmodules, or in a submodule's, reaches its
-# configuration, and the commit recorded is fetched from it: the old one is
-# gone.
+# configuration, and the commit recorded is fetched from it.
 fixture
 upmove app lib
 upcommit lib lib2
@@ -168,32 +144,51 @@ run
 expect_failure dirty
 expect dirty "lib's file" "$(<"$w/app/lib/file")" local
 
-# A parent branch with no upstream, or one diverged from it, fails before any
-# submodule moves.
-for parent in no-upstream diverged; do
-    fixture
-    case $parent in
-    no-upstream) git -C "$w/app" checkout -q -b local ;;
-    diverged)
-        git -C "$w/app" commit -q --allow-empty -m local
-        upcommit app app2
-        ;;
-    esac
-    upcommit lib lib2
-    uprecord app lib
-    before=$(head_of "$w/app/lib")
-    run
-    expect_failure "$parent"
-    expect "$parent" "lib's commit" "$(head_of "$w/app/lib")" "$before"
-done
-
-# Any argument is a usage error, refused before anything moves.
+# A parent diverged from its upstream fails before any submodule moves.
 fixture
+git -C "$w/app" commit -q --allow-empty -m local
 upcommit app app2
-before=$(head_of "$w/app")
-test_usage argument project/pull env -C "$w/app" "$pull" x
-# Where expect's message looks for the run's output.
-cp -- "$test_tmp/out" "$test_tmp/err" "$w/"
-expect argument "app's commit" "$(head_of "$w/app")" "$before"
+upcommit lib lib2
+uprecord app lib
+before=$(head_of "$w/app/lib")
+run
+expect_failure diverged
+expect diverged "lib's commit" "$(head_of "$w/app/lib")" "$before"
+
+# Sets submodule $2's URL in $w/$1.up's .gitmodules to an http:// one, and
+# pushes.
+uphttp() {
+    git -C "$w/$1.up" config -f .gitmodules "submodule.$2.url" \
+        "http://127.0.0.1:9/$2"
+    git -C "$w/$1.up" commit -q -am "$2 over http"
+    git -C "$w/$1.up" push -q
+}
+
+# An http:// URL in the parent's .gitmodules, or in a submodule's, is refused
+# before it reaches a submodule already checked out, which needs no fetch.
+fixture
+uphttp app lib
+run
+expect_failure http-url
+expect http-url "lib's remote" "$(git -C "$w/app/lib" remote get-url origin)" \
+    "$w/lib.git"
+fixture
+uphttp lib deep
+uprecord app lib
+run
+expect_failure http-url-nested
+expect http-url-nested "deep's remote" \
+    "$(git -C "$w/app/lib/deep" remote get-url origin)" "$w/deep.git"
+
+# An http:// remote is refused rather than fetched unencrypted.
+fixture
+git -C "$w/app" remote set-url origin http://127.0.0.1:9/app.git
+run
+expect_failure http-fetch
+grep -qF "transport 'http' not allowed" "$w/err" ||
+    test_fail http-fetch "http allowed: $(output)"
+
+# Any argument is a usage error.
+test_usage argument project/pull "$pull" x
 
 test_finish

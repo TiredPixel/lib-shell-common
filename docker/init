@@ -1,51 +1,65 @@
 # shellcheck shell=bash
 #
 # Sourced by the docker/ scripts that build or push $REPO:$TAG images to export
-# REPO, from .dockerrepo through docker/repo, TAG, from the branch, and
-# DOCKER_BUILDKIT=1. Sets no shell options, since it runs under its caller's,
-# and unsets init_detached, which a caller may set as below.
+# DOCKER_BUILDKIT=1, REPO, from .dockerrepo, TAG, from the branch, and BASE,
+# from a GitHub pull request's base branch, empty elsewhere.
+
+# Prints $1 fitted to Docker's tag grammar, [A-Za-z0-9_][A-Za-z0-9_.-]{0,127}.
+# The letters are written out, since a bracket range can match others under some
+# locales.
+init_tag() {
+    local tag=${1//[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-]/-}
+
+    while [ "${tag#[.-]}" != "$tag" ]; do
+        tag=${tag#?}
+    done
+
+    echo "${tag:0:128}"
+}
 
 export DOCKER_BUILDKIT=1
+REPO=$(<.dockerrepo)
 
-source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/repo"
-
-# A pull request or a tag push checks out a detached HEAD, where rev-parse
-# answers HEAD, so TAG falls back to the CI's branch or tag variable.
+# A pull request or a tag push checks out a detached HEAD, so TAG then comes
+# from the CI's branch or tag variable.
 TAG=$(git rev-parse --abbrev-ref HEAD)
+init_branch=1
 
 if [ "$TAG" = HEAD ]; then
-    TAG=${CIRCLE_BRANCH:-${CIRCLE_TAG:-${GITHUB_HEAD_REF:-${GITHUB_REF_NAME:-}}}}
+    if [ -n "${CIRCLE_BRANCH:-}" ]; then
+        TAG=$CIRCLE_BRANCH
+    elif [ -n "${CIRCLE_TAG:-}" ]; then
+        TAG=$CIRCLE_TAG init_branch=
+    elif [ -n "${GITHUB_HEAD_REF:-}" ]; then
+        TAG=$GITHUB_HEAD_REF
+    else
+        TAG=${GITHUB_REF_NAME:-}
+        [ "${GITHUB_REF_TYPE:-}" != tag ] || init_branch=
+    fi
 
-    # A caller that pushes nothing sets init_detached=commit before sourcing,
-    # and its image is then named by the commit, so a build mid-bisect or
-    # mid-rebase, as a project's tests run one, needs no branch. A caller that
-    # pushes sets nothing, and is refused here, before it builds, so no
-    # registry collects an image for every commit. Checked and exited
-    # explicitly, as docker/repo's check is, so it exits 1 with or without
-    # errexit.
+    # A caller that pushes nothing sets init_detached=commit, so a build
+    # mid-bisect or mid-rebase is named by its commit. One that pushes is
+    # refused, so no registry collects an image for every commit.
     if [ -z "$TAG" ] && [ "${init_detached:-}" = commit ]; then
         TAG=$(git rev-parse --short HEAD)
     fi
 
     if [ -z "$TAG" ]; then
-        echo "${prog:-${0##*/}}: TAG: HEAD is detached and none of" \
-            "CIRCLE_BRANCH, CIRCLE_TAG, GITHUB_HEAD_REF or GITHUB_REF_NAME" \
-            "is set; check out a branch" >&2
+        echo "${prog:-${0##*/}}: HEAD is detached outside CI;" \
+            "check out a branch" >&2
         exit 1
     fi
 fi
-unset init_detached
 
-# Docker's tag grammar is [A-Za-z0-9_][A-Za-z0-9_.-]{0,127}. The letters are
-# written out, since a bracket range can match other characters under some
-# locales and the caller's shell options, and the cut is at 124 to leave room
-# for the .dev and .prd suffixes the build-dev and build-prd scripts add.
-init_tag=${TAG//[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-]/-}
+# A branch pushing under a release's name, or one the fitting below turns into
+# another branch's, would overwrite that image.
+if [ -n "$init_branch" ] && [ "${init_detached:-}" != commit ] &&
+    [[ $TAG =~ ^(v?[0123456789]+(\.[0123456789]+)*|[.+-].*)$ ]]; then
+    echo "${prog:-${0##*/}}: $TAG: a branch named like a release, or starting" \
+        "with . + or -, pushes no image" >&2
+    exit 1
+fi
 
-while [ "${init_tag#[.-]}" != "$init_tag" ]; do
-    init_tag=${init_tag#?}
-done
-
-TAG=${init_tag:0:124}
-unset init_tag
-export TAG
+TAG=$(init_tag "$TAG")
+BASE=$(init_tag "${GITHUB_BASE_REF:-}")
+export REPO TAG BASE

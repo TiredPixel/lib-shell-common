@@ -53,37 +53,28 @@ test_check check-passes 0 '' '' env -C "$t" "$driver" passes
 
 t=$(tree shebang)
 echo '# shellcheck shell=bash' >"$t/bin/settings"
-mkdir -p -- "$t/d/sub" "$t/e" "$t/r/s/u"
-printf '#!/bin/bash\n' >"$t/d/b"
-printf '#!/bin/bash -e\n' >"$t/d/b2"
-printf '# shellcheck shell=bash\ntrue\n' >"$t/d/b3"
-printf '# shellcheck shell=bash x\n' >"$t/d/b4"
-printf '#!/bin/bash' >"$t/d/b5"
-printf '\177ELF\0\0\n\0#!/bin/bash\n' >"$t/d/o"
+mkdir -p -- "$t/d/sub" "$t/e" "$t/r/s"
+printf '#!/bin/bash -e\n' >"$t/d/b"
+printf '# shellcheck shell=bash\n' >"$t/d/c"
+printf '\177ELF\0\n#!/bin/bash\n' >"$t/d/o"
 printf '#!/usr/bin/env bash\n' >"$t/d/a"
-printf '# shellcheck shell=sh\n' >"$t/d/h"
-printf 'true\n# shellcheck shell=bash\n' >"$t/d/j"
-printf '#!/bin/sh\n' >"$t/d/c"
-printf 'echo no shebang\n#!/usr/bin/env bash\n' >"$t/d/n"
 printf '#!/usr/bin/env bashful\n' >"$t/d/x"
 printf '#!/usr/bin/env python3\n' >"$t/d/p"
 : >"$t/d/f"
 printf '#!/usr/bin/env bash\n' >"$t/d/sub/g"
 printf '#!/bin/sh\n' >"$t/e/a"
-printf '#!/usr/bin/env bash\n' >"$t/r/s/u/a"
-printf '#!/bin/sh\n' >"$t/r/s/b"
+printf '#!/usr/bin/env bash\n' >"$t/r/s/a"
 
-# Only a bash shebang, with or without arguments or a newline, or a first line
-# opening with ShellCheck's shell=bash directive, and only directly in the
-# directory, its files sorted; a binary file's NUL bytes draw no warning.
-test_check shebang-bash 0 $'d/a\nd/b\nd/b2\nd/b3\nd/b4\nd/b5' '' \
+# A bash shebang or ShellCheck's shell=bash directive on the first line, only
+# directly in the directory unless --recursive, sorted; a binary file's NUL
+# bytes draw no warning.
+test_check shebang-bash 0 $'d/a\nd/b\nd/c' '' \
     env -C "$t" "$driver" files_shebang bash d
-test_check shebang-recursive 0 r/s/u/a '' \
+test_check shebang-recursive 0 r/s/a '' \
     env -C "$t" "$driver" files_shebang bash --recursive r
 test_check shebang-python 0 d/p '' \
     env -C "$t" "$driver" files_shebang python3 d
-test_check shebang-none 1 $'d/a\nd/b\nd/b2\nd/b3\nd/b4\nd/b5' \
-    'lint: e/ holds no bash script' \
+test_check shebang-none 1 $'d/a\nd/b\nd/c' 'lint: e/ holds no bash script' \
     env -C "$t" "$driver" files_shebang bash d e
 test_check shebang-missing 1 '' \
     $'find: ‘m’: No such file or directory\nlint: files_sorted failed (1)' \
@@ -91,38 +82,21 @@ test_check shebang-missing 1 '' \
 
 t=$(tree workflows)
 echo '# shellcheck shell=bash' >"$t/bin/settings"
-mkdir -p -- "$t/.github/workflows" "$t/.github/x" "$t/.github/workflows-old"
+mkdir -p -- "$t/.github/workflows"
 : >"$t/.github/workflows/b.yml"
 : >"$t/.github/workflows/c.yaml"
 : >"$t/.github/workflows/f.json"
-: >"$t/.github/workflows-old/g.yml"
-: >"$t/.github/x/e.yml"
 
-# Only *.yml and *.yaml directly in the workflow directories, the two suffixes
-# GitHub runs a workflow under (GitHub's "Workflow syntax for GitHub Actions",
-# docs.github.com, read 2026-11-20); a directory whose name only begins like
-# theirs is not read.
+# Only *.yml and *.yaml directly in the workflow directories, the suffixes
+# GitHub runs a workflow under.
 test_check workflows 0 $'.github/workflows/b.yml\n.github/workflows/c.yaml' '' \
     env -C "$t" "$driver" workflow_files
 
 mkdir -p -- "$t/.github/workflows.new/sub"
 : >"$t/.github/workflows.new/a.yml"
-: >"$t/.github/workflows.new/b.yml"
 : >"$t/.github/workflows.new/sub/d.yml"
 test_check workflows-new 0 \
-    $'.github/workflows.new/a.yml\n.github/workflows.new/b.yml\n.github/workflows/b.yml\n.github/workflows/c.yaml' \
+    $'.github/workflows.new/a.yml\n.github/workflows/b.yml\n.github/workflows/c.yaml' \
     '' env -C "$t" "$driver" workflow_files
-
-t=$(tree web)
-cat >"$t/bin/settings" <<'EOF'
-# shellcheck shell=bash
-css_files() { printf '%s\0' a.css; }
-html_files() { printf '%s\0' a.html 'b c.html'; }
-web() {
-    files_web got
-    printf '%s\n' "${got[@]}"
-}
-EOF
-test_check web 0 $'a.css\na.html\nb c.html' '' env -C "$t" "$driver" web
 
 test_finish

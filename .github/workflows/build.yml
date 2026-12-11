@@ -31,7 +31,7 @@ jobs:
       # build to reuse on the same daemon.
       - name: Build dev
         run: |
-          docker/build-dev-latest-nopush
+          docker/build dev
           make build
       - name: Test
         run: |
@@ -66,7 +66,7 @@ jobs:
           username: ${{ github.actor }}
       - name: Push dev
         run: |
-          docker/build-dev-latest
+          docker/build dev --push
     timeout-minutes: 15
 name: CI
 "on":

@@ -1,0 +1,13 @@
+# shellcheck shell=bash
+#
+# Sourced, by bash or by the sh git submodule foreach runs, before each git
+# submodule sync, which would hand an http:// or git:// URL in .gitmodules to
+# every later git in that submodule.
+
+if git config -f "$(git rev-parse --show-toplevel)/.gitmodules" \
+    --get-regexp '^submodule\..*\.url$' |
+    grep -Ei '^[^ ]+ (http|git)://' >&2; then
+    # shellcheck disable=SC2154 # Set by the sourcing script.
+    echo "$prog: refusing unencrypted submodule URLs" >&2
+    exit 1
+fi

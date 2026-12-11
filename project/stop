@@ -4,17 +4,15 @@ shopt -s inherit_errexit failglob
 
 prog=project/stop
 
-usage() {
+if [ $# -ne 0 ]; then
     echo "Usage: $prog" >&2
     exit 2
-}
-
-[ $# -eq 0 ] || usage
+fi
 
 dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 
-# stop tolerates an empty selection where up does not, but the two halves state
-# one policy rather than leaning on that difference.
+# Skipped with no services: in a project with no Compose file, compose would
+# find an ancestor's and stop that project.
 # shellcheck disable=SC2016 # Expanded by bash in each project.
 "$dir/each" bash -c '
     set -Eeuo pipefail

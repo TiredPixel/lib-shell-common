@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
 #
-# Refetches every tag with --force, so a tag that actions/checkout left
-# lightweight (actions/checkout#290) takes back its annotated object, which git
-# describe reads. It authenticates with GH_TOKEN for this fetch alone, so the
-# checkout need keep no credential, and does not recurse into submodules, which
-# that token cannot read where they are private. On a tag ref, as
-# GITHUB_REF_TYPE gives it, it then fails unless git describe names
-# GITHUB_REF_NAME, so nothing built from the tag is stamped with another
-# release.
+# Refetches every tag with --force, so a tag actions/checkout left lightweight
+# (actions/checkout#290) takes back the annotated object git describe reads.
+# GH_TOKEN authenticates this fetch alone, so the checkout keeps no credential,
+# and submodules are skipped, since that token cannot read private ones. On a
+# tag ref it then fails unless git describe names the tag, so nothing built from
+# it is stamped with another release.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -20,9 +18,16 @@ usage() {
 
 [ $# -eq 0 ] || usage
 
+# The header goes in the environment, which only this user may read, rather than
+# in arguments any user may, after any configuration the caller gives there, and
+# only to origin's own URLs rather than to all of github.com.
 auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
-git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
-    fetch --tags --force --no-recurse-submodules
+url=$(git remote get-url origin)
+n=${GIT_CONFIG_COUNT:-0}
+export "GIT_CONFIG_KEY_$n=http.$url.extraheader" \
+    "GIT_CONFIG_VALUE_$n=AUTHORIZATION: basic $auth"
+export GIT_CONFIG_COUNT=$((n + 1))
+git fetch --tags --force --no-recurse-submodules
 
 if [ "${GITHUB_REF_TYPE:-}" = tag ]; then
     describe=$(git describe)

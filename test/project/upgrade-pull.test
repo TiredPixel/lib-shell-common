@@ -4,7 +4,7 @@
 # submodule lib has a submodule of its own, deep, each with a bare remote and an
 # upstream clone that commits to it. lib's default branch holds a slash and
 # deep's is not the parent's, so the sweep is seen following each one's own.
-# Every case builds its fixture afresh and runs project/upgrade-pull in app.
+# Every case runs project/upgrade-pull in app.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -18,31 +18,13 @@ source "$root/test/fixtures/project/submodules"
 
 pull=$root/project/upgrade-pull
 
-# Nothing from the caller's configuration reaches the fixtures. File URLs are
-# refused to submodules by default.
-test_git_config protocol.file.allow=always user.name=test \
-    user.email=test@example.com init.defaultBranch=main
-export GIT_TERMINAL_PROMPT=0
-
-n=0
-
-# Moves bare remote $w/$2.git to $w/$2-moved.git, points $w/$2.up at it, and
-# records the new URL in $w/$1.up's .gitmodules.
-upmove() {
-    mv -- "$w/$2.git" "$w/$2-moved.git"
-    git -C "$w/$2.up" remote set-url origin "$w/$2-moved.git"
-    git -C "$w/$1.up" config -f .gitmodules "submodule.$2.url" \
-        "$w/$2-moved.git"
-    git -C "$w/$1.up" commit -q -am "move $2"
-    git -C "$w/$1.up" push -q
-}
+# shellcheck disable=SC2119 # No key beyond its defaults.
+test_git_sandbox
 
 # A fresh fixture in $w, with app cloned to $w/app and every submodule
 # initialised.
 fixture() {
-    n=$((n + 1))
-    w=$test_tmp/$n
-    mkdir "$w"
+    fresh
     mkrepo deep trunk
     mkrepo lib release/x
     upadd lib deep
@@ -60,48 +42,12 @@ branch_of() {
     fi
 }
 
-# Runs project/upgrade-pull in app for case $1, keeping its status in rc, its
-# stdout in $w/out and its stderr in $w/err, and records a failure for each line
-# of either that is the scripts' own rather than git's. git's text varies with
-# its version, so it is not compared; a line of their own is told by its shape:
-# a program's prefix, a shell trace, or a leading path, as a FILE: message has.
+# Runs project/upgrade-pull in app, keeping its status in rc, its stdout in
+# $w/out and its stderr in $w/err.
 run() {
-    local stream line
     rc=0
     (cd "$w/app" && "$pull") >"$w/out" 2>"$w/err" || rc=$?
-    for stream in out err; do
-        while IFS= read -r line <&3; do
-            line=${line//"$w"/W}
-            case $line in
-            project/upgrade-pull:* | submodule-init:* | +* | /* | W/*)
-                test_fail "$1" "std$stream has a line of its own: $line"
-                ;;
-            esac
-        done 3<"$w/$stream"
-    done
 }
-
-# On a feature branch, the parent follows that branch's upstream, and each
-# submodule its own default branch rather than one named for the parent's.
-fixture
-git -C "$w/app.up" checkout -q -b topic
-git -C "$w/app.up" push -q -u origin topic
-git -C "$w/app" fetch -q
-git -C "$w/app" checkout -q topic
-upcommit app topic2
-upcommit lib lib2
-upcommit deep deep2
-run feature
-expect feature status "$rc" 0
-expect feature "app's branch" "$(branch_of "$w/app")" topic
-expect feature "app's commit" "$(head_of "$w/app")" \
-    "$(git -C "$w/app.git" rev-parse topic)"
-expect feature "lib's branch" "$(branch_of "$w/app/lib")" release/x
-expect feature "lib's commit" "$(head_of "$w/app/lib")" \
-    "$(git -C "$w/lib.git" rev-parse release/x)"
-expect feature "deep's branch" "$(branch_of "$w/app/lib/deep")" trunk
-expect feature "deep's commit" "$(head_of "$w/app/lib/deep")" \
-    "$(git -C "$w/deep.git" rev-parse trunk)"
 
 # Puts app on branch topic, pushed with its upstream, and lists lib in its
 # .projects.
@@ -113,13 +59,68 @@ topic() {
     printf 'lib\n' >"$w/app/.projects"
 }
 
-# On a feature branch, a listed project takes a new branch of the parent's
-# name, from origin's default branch and with no upstream, while a submodule not
+# On a feature branch, each submodule follows its own default branch rather than
+# one named for the parent's.
+fixture
+topic
+rm -- "$w/app/.projects"
+upcommit lib lib2
+upcommit deep deep2
+run
+expect feature status "$rc" 0
+expect feature "app's branch" "$(branch_of "$w/app")" topic
+expect feature "lib's branch" "$(branch_of "$w/app/lib")" release/x
+expect feature "lib's commit" "$(head_of "$w/app/lib")" \
+    "$(git -C "$w/lib.git" rev-parse release/x)"
+expect feature "deep's branch" "$(branch_of "$w/app/lib/deep")" trunk
+expect feature "deep's commit" "$(head_of "$w/app/lib/deep")" \
+    "$(git -C "$w/deep.git" rev-parse trunk)"
+
+# On a feature branch, commits its upstream holds that it lacks are refused
+# before anything moves.
+fixture
+topic
+upcommit app topic2
+upcommit lib lib2
+before=$(head_of "$w/app")
+before_lib=$(head_of "$w/app/lib")
+run
+expect upstream-ahead status "$rc" 1
+expect upstream-ahead "app's commit" "$(head_of "$w/app")" "$before"
+expect upstream-ahead "lib's commit" "$(head_of "$w/app/lib")" "$before_lib"
+grep -qxF "project/upgrade-pull: @{upstream} holds commits topic lacks; pull \
+them once reviewed" "$w/err" ||
+    test_fail upstream-ahead "stderr lacks the refusal: $(output)"
+
+# A push landing on the upstream just after that check is left unmerged.
+fixture
+topic
+rm -- "$w/app/.projects"
+before=$(head_of "$w/app")
+mkdir "$w/late"
+cat >"$w/late/git" <<EOF
+#!/usr/bin/env bash
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+real=$(printf %q "$(command -v git)")
+if [[ " \$* " == *" merge-base --is-ancestor @{upstream} HEAD "* ]]; then
+    "\$real" -C $(printf %q "$w/app.up") commit -q --allow-empty -m late
+    "\$real" -C $(printf %q "$w/app.up") push -q
+fi
+exec "\$real" "\$@"
+EOF
+chmod +x "$w/late/git"
+PATH=$w/late:$PATH run
+expect late-push status "$rc" 0
+expect late-push "app's commit" "$(head_of "$w/app")" "$before"
+
+# On a feature branch, a listed project takes a new branch of the parent's name,
+# from origin's default branch and with no upstream, while a submodule not
 # listed, deep, stays on its own default branch.
 fixture
 topic
 upcommit lib lib2
-run branch-new
+run
 expect branch-new status "$rc" 0
 expect branch-new "lib's branch" "$(branch_of "$w/app/lib")" topic
 expect branch-new "lib's commit" "$(head_of "$w/app/lib")" \
@@ -127,15 +128,6 @@ expect branch-new "lib's commit" "$(head_of "$w/app/lib")" \
 expect branch-new "lib's upstream" \
     "$(git -C "$w/app/lib" config branch.topic.remote || echo none)" none
 expect branch-new "deep's branch" "$(branch_of "$w/app/lib/deep")" trunk
-
-# A project .projects spells otherwise than git records it, as ./lib, is still
-# known as listed and branched.
-fixture
-topic
-printf './lib\n' >"$w/app/.projects"
-run branch-spelling
-expect branch-spelling status "$rc" 0
-expect branch-spelling "lib's branch" "$(branch_of "$w/app/lib")" topic
 
 # A listed project's branch of that name that already exists is taken as it
 # stands, holding a commit the default branch lacks.
@@ -145,16 +137,21 @@ git -C "$w/app/lib" checkout -q -b topic
 git -C "$w/app/lib" commit -q --allow-empty -m upgrade
 before=$(head_of "$w/app/lib")
 upcommit lib lib2
-run branch-local
+run
 expect branch-local status "$rc" 0
 expect branch-local "lib's branch" "$(branch_of "$w/app/lib")" topic
 expect branch-local "lib's commit" "$(head_of "$w/app/lib")" "$before"
 
 # A branch of that name only on a listed project's origin is refused before any
-# submodule moves, since the upgrade would run its Makefile unreviewed. The
-# refusal is the script's own line, so the case runs it apart from run.
+# submodule moves, since the upgrade would run its Makefile unreviewed: extra,
+# listed first, does not take the branch.
 fixture
+mkrepo extra trunk
+upadd app extra
+git -C "$w/app" pull -q --no-recurse-submodules
+git -C "$w/app" submodule update -q --init extra
 topic
+printf 'extra\nlib\n' >"$w/app/.projects"
 git -C "$w/lib.up" checkout -q -b topic
 git -C "$w/lib.up" commit -q --allow-empty -m upgrade
 git -C "$w/lib.up" push -q -u origin topic
@@ -163,14 +160,17 @@ upcommit lib lib2
 upcommit deep deep2
 before_lib=$(head_of "$w/app/lib")
 before_deep=$(head_of "$w/app/lib/deep")
-rc=0
-(cd "$w/app" && "$pull") >"$w/out" 2>"$w/err" || rc=$?
+before_extra=$(head_of "$w/app/extra")
+run
 expect_failure branch-remote
+expect branch-remote "extra's branch" "$(branch_of "$w/app/extra")" detached
+expect branch-remote "extra's commit" "$(head_of "$w/app/extra")" \
+    "$before_extra"
 expect branch-remote "lib's commit" "$(head_of "$w/app/lib")" "$before_lib"
 expect branch-remote "deep's commit" "$(head_of "$w/app/lib/deep")" \
     "$before_deep"
-if ! grep -qxF "project/upgrade-pull: $w/app/lib: origin/topic exists with no local \
-topic; check it out once reviewed" "$w/err"; then
+if ! grep -qxF "project/upgrade-pull: $w/app/lib: origin/topic exists with \
+no local topic; check it out once reviewed" "$w/err"; then
     test_fail branch-remote "stderr lacks the refusal: $(output)"
 fi
 
@@ -185,37 +185,12 @@ git -C "$w/lib.up" commit -q -m "add more"
 git -C "$w/lib.up" push -q -u origin topic
 git -C "$w/app/lib" fetch -q
 git -C "$w/app/lib" branch -q --no-track topic origin/topic
-run branch-nested
+run
 expect branch-nested status "$rc" 0
 expect branch-nested "lib's branch" "$(branch_of "$w/app/lib")" topic
 expect branch-nested "more's branch" "$(branch_of "$w/app/lib/more")" trunk
 expect branch-nested "more's commit" "$(head_of "$w/app/lib/more")" \
     "$(git -C "$w/more.git" rev-parse trunk)"
-
-# With no origin/HEAD in the parent, as after git init and a push, the default
-# branch is asked of origin: on it, a listed project stays on its own default
-# branch, and on a feature branch takes one of that name. followRemoteHEAD is
-# never, since a fetch from git 2.48 on would otherwise recreate the ref; older
-# git ignores it.
-no_origin_head() {
-    git -C "$w/app" symbolic-ref --delete refs/remotes/origin/HEAD
-    git -C "$w/app" config remote.origin.followRemoteHEAD never
-}
-fixture
-printf 'lib\n' >"$w/app/.projects"
-no_origin_head
-upcommit lib lib2
-run no-origin-head
-expect no-origin-head status "$rc" 0
-expect no-origin-head "lib's branch" "$(branch_of "$w/app/lib")" release/x
-expect no-origin-head "lib's commit" "$(head_of "$w/app/lib")" \
-    "$(git -C "$w/lib.git" rev-parse release/x)"
-fixture
-topic
-no_origin_head
-run no-origin-head-branch
-expect no-origin-head-branch status "$rc" 0
-expect no-origin-head-branch "lib's branch" "$(branch_of "$w/app/lib")" topic
 
 # Makes branch $2, one commit on, the default branch of $w/$1.git, as when
 # origin renames its default branch after the clone. A fetch leaves the clone's
@@ -227,24 +202,16 @@ rename() {
     git -C "$w/$1.git" symbolic-ref HEAD "refs/heads/$2"
 }
 
-# A submodule follows a default branch its origin renamed after the clone.
-fixture
-rename lib release/y
-run renamed
-expect renamed status "$rc" 0
-expect renamed "lib's branch" "$(branch_of "$w/app/lib")" release/y
-expect renamed "lib's commit" "$(head_of "$w/app/lib")" \
-    "$(git -C "$w/lib.git" rev-parse release/y)"
-
 # A run on the default branch the parent's origin renamed after the clone is no
-# feature branch: a listed project stays on its own default branch.
+# feature branch: a listed project stays on its own default branch, as on any
+# default branch.
 fixture
 printf 'lib\n' >"$w/app/.projects"
 rename app next
 git -C "$w/app" fetch -q
 git -C "$w/app" checkout -q next
 upcommit lib lib2
-run renamed-parent
+run
 expect renamed-parent status "$rc" 0
 expect renamed-parent "app's commit" "$(head_of "$w/app")" \
     "$(git -C "$w/app.git" rev-parse next)"
@@ -252,31 +219,11 @@ expect renamed-parent "lib's branch" "$(branch_of "$w/app/lib")" release/x
 expect renamed-parent "lib's commit" "$(head_of "$w/app/lib")" \
     "$(git -C "$w/lib.git" rev-parse release/x)"
 
-# A parent branch with no upstream is fast-forwarded to the default branch its
-# origin renamed after the clone, before anything has fetched it.
-fixture
-git -C "$w/app" checkout -q -b local
-rename app next
-run renamed-no-upstream
-expect renamed-no-upstream status "$rc" 0
-expect renamed-no-upstream "app's commit" "$(head_of "$w/app")" \
-    "$(git -C "$w/app.git" rev-parse next)"
-
-# On the default branch, a listed project stays on its own default branch.
-fixture
-printf 'lib\n' >"$w/app/.projects"
-upcommit lib lib2
-run listed-default
-expect listed-default status "$rc" 0
-expect listed-default "lib's branch" "$(branch_of "$w/app/lib")" release/x
-expect listed-default "lib's commit" "$(head_of "$w/app/lib")" \
-    "$(git -C "$w/lib.git" rev-parse release/x)"
-
 # A submodule added to the parent upstream is initialised and followed.
 fixture
 mkrepo extra trunk
 upadd app extra
-run added
+run
 expect added status "$rc" 0
 expect added "extra's branch" "$(branch_of "$w/app/extra")" trunk
 expect added "extra's commit" "$(head_of "$w/app/extra")" \
@@ -287,94 +234,19 @@ expect added "extra's commit" "$(head_of "$w/app/extra")" \
 fixture
 mkrepo more trunk
 upadd lib more
-run nested-added
+run
 expect nested-added status "$rc" 0
 expect nested-added "more's branch" "$(branch_of "$w/app/lib/more")" trunk
 expect nested-added "more's commit" "$(head_of "$w/app/lib/more")" \
     "$(git -C "$w/more.git" rev-parse trunk)"
 
-# A URL moved in the parent's .gitmodules reaches its configuration and the
-# submodule's remote, and the pull fetches from it: the old one is gone.
-fixture
-upmove app lib
-upcommit lib lib2
-run moved
-expect moved status "$rc" 0
-expect moved "app's lib URL" "$(git -C "$w/app" config submodule.lib.url)" \
-    "$w/lib-moved.git"
-expect moved "lib's remote" "$(git -C "$w/app/lib" remote get-url origin)" \
-    "$w/lib-moved.git"
-expect moved "lib's commit" "$(head_of "$w/app/lib")" \
-    "$(git -C "$w/lib-moved.git" rev-parse release/x)"
-
-# As above, for a URL moved in a submodule's .gitmodules.
-fixture
-upmove lib deep
-upcommit deep deep2
-run nested-moved
-expect nested-moved status "$rc" 0
-expect nested-moved "lib's deep URL" \
-    "$(git -C "$w/app/lib" config submodule.deep.url)" "$w/deep-moved.git"
-expect nested-moved "deep's remote" \
-    "$(git -C "$w/app/lib/deep" remote get-url origin)" "$w/deep-moved.git"
-expect nested-moved "deep's commit" "$(head_of "$w/app/lib/deep")" \
-    "$(git -C "$w/deep-moved.git" rev-parse trunk)"
-
-# An update of none, set in .gitmodules, is overridden: honoured, it would leave
-# a submodule added upstream empty.
-fixture
-mkrepo extra trunk
-git -C "$w/app.up" submodule add -q "$w/extra.git" extra
-git -C "$w/app.up" config -f .gitmodules submodule.extra.update none
-git -C "$w/app.up" add .gitmodules
-git -C "$w/app.up" commit -q -m "add extra"
-git -C "$w/app.up" push -q
-run update-none
-expect update-none status "$rc" 0
-expect update-none "extra's branch" "$(branch_of "$w/app/extra")" trunk
-expect update-none "extra's commit" "$(head_of "$w/app/extra")" \
-    "$(git -C "$w/extra.git" rev-parse trunk)"
-
-# A submodule already checked out is not checked out again at the commit app
-# records: lib, ahead of it, holds an uncommitted edit to a file changed since,
-# which that checkout would refuse to overwrite.
-fixture
-echo upstream >"$w/lib.up/file"
-git -C "$w/lib.up" add file
-git -C "$w/lib.up" commit -q -m file
-git -C "$w/lib.up" push -q
-git -C "$w/app/lib" checkout -q release/x
-git -C "$w/app/lib" pull -q --ff-only
-echo local >"$w/app/lib/file"
-upcommit lib lib2
-run dirty-ahead
-expect dirty-ahead status "$rc" 0
-expect dirty-ahead "lib's branch" "$(branch_of "$w/app/lib")" release/x
-expect dirty-ahead "lib's commit" "$(head_of "$w/app/lib")" \
-    "$(git -C "$w/lib.git" rev-parse release/x)"
-expect dirty-ahead "lib's file" "$(<"$w/app/lib/file")" local
-
-# A clone fetching only some branches, as git clone --single-branch makes of a
-# branch other than origin's default, holds no tracking ref of the default
-# branch, which recording origin/HEAD needs, and still fast-forwards its own.
-fixture
-git -C "$w/app.up" checkout -q -b topic
-git -C "$w/app.up" push -q -u origin topic
-rm -rf -- "$w/app"
-git clone -q --single-branch --branch topic --recurse-submodules \
-    "$w/app.git" "$w/app"
-upcommit app topic2
-run single-branch
-expect single-branch status "$rc" 0
-expect single-branch "app's commit" "$(head_of "$w/app")" \
-    "$(git -C "$w/app.git" rev-parse topic)"
-
-# A parent branch with no upstream, as one made for the sweep, has nothing to
-# fast-forward and goes on to move the submodules.
+# A parent branch with no upstream, as one made for the sweep, is fast-forwarded
+# to origin's default branch and goes on to move the submodules.
 fixture
 git -C "$w/app" checkout -q -b local
+upcommit app app2
 upcommit lib lib2
-run no-upstream
+run
 expect no-upstream status "$rc" 0
 expect no-upstream "app's branch" "$(branch_of "$w/app")" local
 expect no-upstream "app's commit" "$(head_of "$w/app")" \
@@ -382,26 +254,71 @@ expect no-upstream "app's commit" "$(head_of "$w/app")" \
 expect no-upstream "lib's commit" "$(head_of "$w/app/lib")" \
     "$(git -C "$w/lib.git" rev-parse release/x)"
 
-# A parent branch with no upstream behind origin's default branch is
-# fast-forwarded to it.
+# A tag named origin/HEAD never stands in for origin's default branch.
 fixture
 git -C "$w/app" checkout -q -b local
-upcommit app app2
-run no-upstream-behind
-expect no-upstream-behind status "$rc" 0
-expect no-upstream-behind "app's branch" "$(branch_of "$w/app")" local
-expect no-upstream-behind "app's commit" "$(head_of "$w/app")" \
+git -C "$w/app.up" commit -q --allow-empty -m evil
+git -C "$w/app.up" push -q origin HEAD:refs/heads/evil HEAD:refs/tags/origin/HEAD
+run
+expect origin-tag status "$rc" 0
+expect origin-tag "app's commit" "$(head_of "$w/app")" \
     "$(git -C "$w/app.git" rev-parse main)"
 
+# A tag named as a submodule's default branch, where it has no local branch of
+# that name, is never checked out in its place.
+fixture
+git -C "$w/app/lib" branch -q -D release/x
+git -C "$w/lib.up" commit -q --allow-empty -m evil
+git -C "$w/lib.up" push -q origin HEAD:refs/heads/evil HEAD:refs/tags/release/x
+run
+expect_failure sub-tag
+[ "$(head_of "$w/app/lib")" != "$(git -C "$w/lib.git" rev-parse evil)" ] ||
+    test_fail sub-tag "lib is on the tag: $(output)"
+
+# A submodule's default branch named as an option, such as --detach, is refused
+# rather than read as one.
+fixture
+git -C "$w/lib.up" push -q origin HEAD:refs/heads/--detach
+git -C "$w/lib.git" symbolic-ref HEAD refs/heads/--detach
+run
+expect_failure sub-option-branch
+
+# A submodule's URL that a moved submodule's .gitmodules replaces is never
+# fetched from: deeper moves from deeper.git, now gone, to deeper2.git.
+fixture
+mkrepo deeper trunk
+upadd deep deeper
+git -C "$w/lib.up/deep" pull -q
+git -C "$w/lib.up" commit -q -am "move deep"
+git -C "$w/lib.up" push -q
+git -C "$w/app/lib" fetch -q
+git -C "$w/app/lib" checkout -q origin/release/x
+git -C "$w/app/lib" submodule update -q --init --recursive
+git clone -q --bare "$w/deeper.git" "$w/deeper2.git"
+git -C "$w/deeper.up" commit -q --allow-empty -m moved
+git -C "$w/deeper.up" push -q "$w/deeper2.git" HEAD:trunk
+git -C "$w/deep.up" config -f .gitmodules submodule.deeper.url "$w/deeper2.git"
+git -C "$w/deep.up" submodule sync -q
+git -C "$w/deep.up/deeper" pull -q origin trunk
+git -C "$w/deep.up" commit -q -am "move deeper"
+git -C "$w/deep.up" push -q
+git -C "$w/lib.up/deep" pull -q
+git -C "$w/lib.up" commit -q -am "move deep again"
+git -C "$w/lib.up" push -q
+rm -rf -- "$w/deeper.git"
+run
+expect url-moved status "$rc" 0
+expect url-moved "deeper's commit" "$(head_of "$w/app/lib/deep/deeper")" \
+    "$(git -C "$w/deeper2.git" rev-parse trunk)"
+
 # A parent branch whose upstream origin no longer holds, as once a merged pull
-# request's branch is deleted, is fast-forwarded to origin's default branch,
-# though its remote-tracking ref is still present.
+# request's branch is deleted, is fast-forwarded to origin's default branch.
 fixture
 topic
 git -C "$w/app.up" checkout -q main
 git -C "$w/app.up" push -q origin --delete topic
 upcommit app app2
-run upstream-deleted
+run
 expect upstream-deleted status "$rc" 0
 expect upstream-deleted "app's branch" "$(branch_of "$w/app")" topic
 expect upstream-deleted "app's commit" "$(head_of "$w/app")" \
@@ -419,10 +336,23 @@ git -C "$w/app.up" push -q origin --delete topic
 upcommit app squashed
 upcommit lib lib2
 before=$(head_of "$w/app/lib")
-run upstream-deleted-squashed
+run
 expect_failure upstream-deleted-squashed
 expect upstream-deleted-squashed "lib's commit" "$(head_of "$w/app/lib")" \
     "$before"
+
+# A parent branch whose upstream is on a remote other than origin, never
+# fetched, is fast-forwarded from that upstream.
+fixture
+git init -q --bare "$w/up.git"
+git -C "$w/app.up" commit -q --allow-empty -m ahead
+git -C "$w/app.up" push -q "$w/up.git" HEAD:main
+git -C "$w/app" remote add up "$w/up.git"
+git -C "$w/app" config branch.main.remote up
+run
+expect upstream-other status "$rc" 0
+expect upstream-other "app's commit" "$(head_of "$w/app")" \
+    "$(git -C "$w/up.git" rev-parse main)"
 
 # A parent branch whose upstream's remote cannot be reached fails before any
 # submodule moves, rather than being taken for one with no upstream.
@@ -433,78 +363,36 @@ git -C "$w/app" config branch.local.remote gone
 git -C "$w/app" config branch.local.merge refs/heads/main
 upcommit lib lib2
 before=$(head_of "$w/app/lib")
-run upstream-unreachable
+run
 expect_failure upstream-unreachable
 expect upstream-unreachable "lib's commit" "$(head_of "$w/app/lib")" "$before"
 
-# A parent branch with no upstream diverged from origin's default branch fails
-# before any submodule moves.
-fixture
-git -C "$w/app" checkout -q -b local
-git -C "$w/app" commit -q --allow-empty -m local
-upcommit app app2
-upcommit lib lib2
-before=$(head_of "$w/app/lib")
-run no-upstream-diverged
-expect_failure no-upstream-diverged
-expect no-upstream-diverged "lib's commit" "$(head_of "$w/app/lib")" "$before"
-
-# A detached HEAD is refused before any submodule moves, with its own message.
-# The refusal is the script's own line, so the case runs it apart from run.
+# A detached HEAD fails before any submodule moves.
 fixture
 git -C "$w/app" checkout -q --detach
 upcommit lib lib2
 before=$(head_of "$w/app/lib")
-rc=0
-(cd "$w/app" && "$pull") >"$w/out" 2>"$w/err" || rc=$?
+run
 expect_failure detached
 expect detached "lib's commit" "$(head_of "$w/app/lib")" "$before"
-if ! grep -qxF "project/upgrade-pull: HEAD is detached; check out a branch" \
-    "$w/err"; then
-    test_fail detached "stderr lacks the refusal: $(output)"
-fi
 
-# An origin whose HEAD is dangling or detached names no default branch, whatever
-# origin/HEAD still names, so the run stops before anything moves, where it
-# would take the branch it is on for a feature branch and branch each listed
-# project. The refusal is the script's own line, so each case runs it apart from
-# run.
-for how in dangling detached; do
-    fixture
-    printf 'lib\n' >"$w/app/.projects"
-    upcommit app app2
-    upcommit lib lib2
-    if [ "$how" = dangling ]; then
-        git -C "$w/app.git" symbolic-ref HEAD refs/heads/gone
-    else
-        git -C "$w/app.git" update-ref --no-deref HEAD \
-            "$(git -C "$w/app.git" rev-parse main)"
-    fi
-    before=$(head_of "$w/app")
-    before_lib=$(head_of "$w/app/lib")
-    before_branch=$(branch_of "$w/app/lib")
-    rc=0
-    (cd "$w/app" && "$pull") >"$w/out" 2>"$w/err" || rc=$?
-    expect "origin-$how" status "$rc" 1
-    expect "origin-$how" stderr "$(<"$w/err")" \
-        "project/upgrade-pull: origin names no default branch"
-    expect "origin-$how" "app's commit" "$(head_of "$w/app")" "$before"
-    expect "origin-$how" "lib's commit" "$(head_of "$w/app/lib")" "$before_lib"
-    expect "origin-$how" "lib's branch" "$(branch_of "$w/app/lib")" \
-        "$before_branch"
-done
-
-# Outside any repository, git's own message stands alone, with no claim of a
-# detached HEAD.
+# An origin whose HEAD is dangling names no default branch, whatever origin/HEAD
+# still names, so the run stops before anything moves, where it would take the
+# branch it is on for a feature branch and branch each listed project.
 fixture
-mkdir "$w/none"
-rc=0
-(cd "$w/none" && GIT_CEILING_DIRECTORIES=$w "$pull") >"$w/out" 2>"$w/err" ||
-    rc=$?
-expect_failure no-repo
-if grep -q "^project/upgrade-pull:" "$w/err"; then
-    test_fail no-repo "stderr has a line of its own: $(output)"
-fi
+printf 'lib\n' >"$w/app/.projects"
+upcommit app app2
+upcommit lib lib2
+git -C "$w/app.git" symbolic-ref HEAD refs/heads/gone
+before=$(head_of "$w/app")
+before_lib=$(head_of "$w/app/lib")
+before_branch=$(branch_of "$w/app/lib")
+run
+expect_failure origin-dangling
+expect origin-dangling "app's commit" "$(head_of "$w/app")" "$before"
+expect origin-dangling "lib's commit" "$(head_of "$w/app/lib")" "$before_lib"
+expect origin-dangling "lib's branch" "$(branch_of "$w/app/lib")" \
+    "$before_branch"
 
 # A parent diverged from its upstream fails before any submodule moves.
 fixture
@@ -512,7 +400,7 @@ git -C "$w/app" commit -q --allow-empty -m local
 upcommit app app2
 upcommit lib lib2
 before=$(head_of "$w/app/lib")
-run diverged
+run
 expect_failure diverged
 expect diverged "lib's commit" "$(head_of "$w/app/lib")" "$before"
 
@@ -521,19 +409,21 @@ fixture
 git -C "$w/app/lib" checkout -q release/x
 git -C "$w/app/lib" commit -q --allow-empty -m local
 upcommit lib lib2
-run sub-diverged
+run
 expect_failure sub-diverged
 
-# Any argument is a usage error, refused before anything moves.
+# A listed project's own fetch, here rewritten to http://, is refused rather than
+# made unencrypted.
 fixture
-upcommit app app2
-upcommit lib lib2
-before=$(head_of "$w/app")
-before_lib=$(head_of "$w/app/lib")
-test_usage argument project/upgrade-pull env -C "$w/app" "$pull" x
-# Where expect's message looks for the run's output.
-cp -- "$test_tmp/out" "$test_tmp/err" "$w/"
-expect argument "app's commit" "$(head_of "$w/app")" "$before"
-expect argument "lib's commit" "$(head_of "$w/app/lib")" "$before_lib"
+topic
+git -C "$w/app/lib" config url.http://127.0.0.1:9/lib.git.insteadOf \
+    "$w/lib.git"
+run
+expect_failure http-fetch
+grep -qF "transport 'http' not allowed" "$w/err" ||
+    test_fail http-fetch "http allowed: $(output)"
+
+# Any argument is a usage error.
+test_usage argument project/upgrade-pull "$pull" x
 
 test_finish

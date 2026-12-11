@@ -2,32 +2,16 @@
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
-prog=terraform/plan-cli
-
-usage() {
-    echo "Usage: $prog" >&2
+if [ $# -ne 0 ]; then
+    echo "Usage: terraform/plan-cli" >&2
     exit 2
-}
-
-[ $# -eq 0 ] || usage
-
-export CHECKPOINT_DISABLE=1
-
-f_plan=.terraform.plan
-
-# Removed first, so a run that fails leaves no earlier plan for
-# terraform/deploy-cli to apply.
-if [ -e $f_plan ]; then
-    echo "$prog: $f_plan: removing an earlier plan" >&2
-    rm -- $f_plan
 fi
+export CHECKPOINT_DISABLE=1
+dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+source "$dir/module-sources"
 
-# The lock file read-only, so no provider version reaches the plan, and through
-# terraform/deploy-cli the infrastructure, that nobody reviewed or committed:
-# init fails where it would change .terraform.lock.hcl. A plain terraform init,
-# run by hand and its lock committed, adds an entry that is missing.
-terraform init -lockfile=readonly
-
-# Saved for terraform/deploy-cli, run later in the same directory, so the change
-# applied is the one this run showed rather than a fresh plan.
-terraform plan -out $f_plan
+# Removed first, so a failed run leaves no plan for terraform/deploy-cli.
+rm -f .terraform.plan
+# The lock read-only, so no provider version nobody committed reaches the plan.
+module_init -lockfile=readonly
+terraform plan -out .terraform.plan

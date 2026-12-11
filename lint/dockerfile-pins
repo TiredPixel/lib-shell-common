@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+#
+# Names, as FILE:LINE on stdout, each image a Dockerfile takes by tag alone,
+# which its registry can change under it: a FROM, COPY --from= or RUN
+# --mount=...from= naming neither scratch, an earlier stage nor an image by
+# @sha256: digest. Also names each # syntax= line, whose frontend image runs the
+# build. Fails where it names any.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+if [ $# -eq 0 ]; then
+    echo "Usage: lint/dockerfile-pins FILE..." >&2
+    exit 2
+fi
+
+awk '
+    function check(image) {
+        if (image !~ /@sha256:/ && image != "scratch" && image !~ /^[0-9]+$/ &&
+            !(tolower(image) in stage)) {
+            print FILENAME ":" FNR ": " image " is not pinned by digest"
+            bad = 1
+        }
+    }
+    FNR == 1 { split("", stage) }
+    tolower($0) ~ /^[ \t]*#[ \t]*syntax[ \t]*=/ {
+        print FILENAME ":" FNR ": # syntax= runs a frontend image"
+        bad = 1
+    }
+    toupper($1) == "FROM" {
+        for (i = 2; $i ~ /^--/; i++);
+        check($i)
+        if (tolower($(i + 1)) == "as") stage[tolower($(i + 2))] = 1
+    }
+    {
+        rest = $0
+        while (match(rest, /--from=[^ \t]+/)) {
+            image = substr(rest, RSTART + 7, RLENGTH - 7)
+            rest = substr(rest, RSTART + RLENGTH)
+            check(image)
+        }
+        rest = $0
+        while (match(rest, /--mount=[^ \t]+/)) {
+            mount = "," substr(rest, RSTART + 8, RLENGTH - 8) ","
+            rest = substr(rest, RSTART + RLENGTH)
+            if (match(mount, /,from=[^,]+/))
+                check(substr(mount, RSTART + 6, RLENGTH - 6))
+        }
+    }
+    END { exit bad }
+' "$@"

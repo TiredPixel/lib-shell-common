@@ -1,23 +1,13 @@
 # shellcheck shell=bash
 #
-# Sourced by the test runners once prog is set. Sets workers to
-# PYTEST_XDIST_AUTO_NUM_WORKERS, which pytest-xdist also reads, or to the CPU
-# count where that is unset or empty, and refuses any value but a whole number
-# of at least 1, which xdist would take with only a warning.
+# Sourced by testing/run. Sets workers to PYTEST_XDIST_AUTO_NUM_WORKERS, which
+# pytest-xdist also reads, or, where that is unset or empty, to the CPU count.
+# The value is matched, never evaluated as arithmetic, which would run a command
+# substitution in it.
 
-# shellcheck disable=SC2034 # Read by the scripts that source this file.
-if [ -z "${PYTEST_XDIST_AUTO_NUM_WORKERS-}" ]; then
-    unset PYTEST_XDIST_AUTO_NUM_WORKERS
-    workers=$(nproc)
-elif [[ $PYTEST_XDIST_AUTO_NUM_WORKERS =~ ^[1-9][0-9]*$ ]]; then
-    workers=$PYTEST_XDIST_AUTO_NUM_WORKERS
-else
-    printf '%s: PYTEST_XDIST_AUTO_NUM_WORKERS is %q,' "${prog:-${0##*/}}" \
-        "$PYTEST_XDIST_AUTO_NUM_WORKERS" >&2
-    echo ' not a whole number of at least 1' >&2
+workers=${PYTEST_XDIST_AUTO_NUM_WORKERS:-$(nproc)}
+if [[ ! $workers =~ ^[1-9][0-9]*$ ]]; then
+    echo "${prog:-${0##*/}}: PYTEST_XDIST_AUTO_NUM_WORKERS is not a whole" \
+        number >&2
     exit 1
 fi
-
-is_shell_test() {
-    [[ $1 == test/*.test ]] && [ -f "$1" ]
-}

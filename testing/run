@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 #
 # Runs each named test, or every test/**/*.test, at most the worker count at a
-# time, showing each one's output once it ends; every test runs whatever the
-# others do, and each that fails is named. PROGRAM, the caller's name, heads
-# every line it prints. Runs from the root of the repository.
+# time, showing each one's output once it ends and naming each that fails.
+# PROGRAM, the caller's name, heads every line it prints. Runs from the root of
+# the repository.
 set -Eeuo pipefail
-shopt -s inherit_errexit failglob
+shopt -s inherit_errexit failglob globstar dotglob
 
 prog=testing/run
 
@@ -20,29 +20,22 @@ shift
 # shellcheck source=SCRIPTDIR/common
 source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/common"
 
-tests=("$@")
-for t in "${tests[@]}"; do
-    if ! is_shell_test "$t"; then
-        echo "Usage: $prog [test/PATH.test...]" >&2
-        exit 2
-    fi
-done
+# failglob fails a run that finds no test.
+if [ $# -gt 0 ]; then
+    for t; do
+        if [[ $t != test/*.test || ! -f $t ]]; then
+            echo "Usage: $prog [test/PATH.test...]" >&2
+            exit 2
+        fi
+    done
+    tests=("$@")
+else
+    tests=(test/**/*.test)
+fi
+echo "$prog: running ${#tests[@]} shell test(s)" >&2
 
 logs=$(mktemp -d)
 trap 'rm -rf -- "$logs"' EXIT
-
-if [ ${#tests[@]} -eq 0 ]; then
-    # A link is listed whatever its target, so a dangling one fails when run
-    # rather than passing unseen.
-    find test \( -type f -o -type l \) -name '*.test' -print0 |
-        LC_ALL=C sort -z >"$logs/list"
-    mapfile -t -d '' tests <"$logs/list"
-    if [ ${#tests[@]} -eq 0 ]; then
-        echo "$prog: no test/**/*.test found" >&2
-        exit 1
-    fi
-fi
-echo "$prog: running ${#tests[@]} shell test(s)" >&2
 
 declare -A running=()
 failed=()
@@ -74,6 +67,4 @@ for t in "${failed[@]}"; do
     echo "$prog: $t failed" >&2
 done
 echo "$prog: $((${#tests[@]} - ${#failed[@]})) of ${#tests[@]} passed" >&2
-if [ ${#failed[@]} -gt 0 ]; then
-    exit 1
-fi
+[ ${#failed[@]} -eq 0 ]

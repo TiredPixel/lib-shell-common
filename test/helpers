@@ -2,8 +2,7 @@
 #
 # Sourced by this repository's own tests after testing/harness, for helpers they
 # share. They are kept out of testing/harness, since other projects source it
-# and come to rely on what it defines. Sets no shell options: the test has set
-# its own.
+# and come to rely on what it defines.
 
 # Keeps git from reading the caller's global and system configuration, giving it
 # instead each KEY=VALUE argument, split at the first =, in the order given, as
@@ -17,6 +16,60 @@ test_git_config() {
         i=$((i + 1))
     done
     export GIT_CONFIG_COUNT=$i
+}
+
+# Sets git up for fixture repositories in the scratch dir: test_git_config with
+# an identity, main as the default branch, file URLs allowed to submodules,
+# which refuse them by default, and each KEY=VALUE argument after those; no
+# credential prompt, and no repository found above $test_tmp.
+test_git_sandbox() {
+    test_git_config user.name=test user.email=test@example.com \
+        init.defaultBranch=main protocol.file.allow=always "$@"
+    # shellcheck disable=SC2154 # Set by testing/harness, sourced first.
+    export GIT_TERMINAL_PROMPT=0 GIT_CEILING_DIRECTORIES=$test_tmp
+}
+
+# For the runner tests: fakes command $1, or $2 after --stdin, as test_stub
+# does, also logging its name to $test_tmp/order.calls and exiting 7 where
+# FAKE_FAIL lists it, then running the shell code after the name.
+test_runner_fake() {
+    local -a stdin=()
+    if [ "$1" = --stdin ]; then
+        stdin=(--stdin)
+        shift
+    fi
+    test_stub "${stdin[@]}" "$1" "echo $1 >>$(printf %q "$test_tmp/order.calls")
+[[ \" \${FAKE_FAIL-} \" != *' $1 '* ]] || exit 7
+${2-}"
+}
+
+# For the runner tests: fakes each command named as test_runner_fake does, and
+# ansible-lint, which also logs to $test_tmp/ansible.calls its arguments from
+# --fix or -- on, the part a runner passes, then the ANSIBLE_CONFIG it sees.
+test_runner_fakes() {
+    local tool calls
+
+    for tool; do
+        test_runner_fake "$tool"
+    done
+    calls=$(printf %q "$test_tmp/ansible.calls")
+    # shellcheck disable=SC2016 # The fake expands it.
+    test_runner_fake ansible-lint 'until [ "$1" = -- ] || [ "$1" = --fix ]; do
+    shift
+done
+printf -v line " %q" "$@"
+echo "${line# }" >>'"$calls"'
+echo "ANSIBLE_CONFIG=${ANSIBLE_CONFIG-}" >>'"$calls"
+    : >"$test_tmp/order.calls"
+}
+
+# For the runner tests: makes a tree at $test_tmp/$1 with one workflow, and
+# prints its path; each case writes the tree's bin/settings.
+test_runner_tree() {
+    local t=$test_tmp/$1
+    mkdir -p -- "$t/bin" "$t/.github/workflows"
+    echo 'on: push' >"$t/.github/workflows/build.yml"
+    echo "$t"
 }
 
 # Fails case $1 where $3 is not $4, $2 naming what was compared, the message

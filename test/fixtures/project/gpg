@@ -1,13 +1,22 @@
 #!/usr/bin/env bash
 #
 # Stands in for gpg as git's gpg.program, signing as test-key. Answers only the
-# call git makes to sign, with the status line git looks for after a newline.
+# calls git makes to sign and to verify, finding any signature good, with the
+# status lines git looks for after a newline.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
-if [ "$*" != "--status-fd=2 -bsau test-key" ]; then
+case $* in
+"--status-fd=2 -bsau test-key")
+    cat >/dev/null
+    printf '[GNUPG:] KEY_CONSIDERED FAKE 0\n[GNUPG:] SIG_CREATED D 1 8 00 0 FAKE\n' >&2
+    printf -- '-----BEGIN PGP SIGNATURE-----\n\nfake\n-----END PGP SIGNATURE-----\n'
+    ;;
+*"--status-fd=1 --verify "*" -")
+    cat >/dev/null
+    printf '[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG FAKE test\n[GNUPG:] TRUST_ULTIMATE 0 pgp\n'
+    ;;
+*)
     echo "fake gpg: unexpected arguments: $*" >&2
     exit 2
-fi
-cat >/dev/null
-printf '[GNUPG:] KEY_CONSIDERED FAKE 0\n[GNUPG:] SIG_CREATED D 1 8 00 0 FAKE\n' >&2
-printf -- '-----BEGIN PGP SIGNATURE-----\n\nfake\n-----END PGP SIGNATURE-----\n'
+    ;;
+esac

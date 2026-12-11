@@ -2,19 +2,12 @@
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
-prog=terraform/deploy-cli
-
-usage() {
-    echo "Usage: $prog" >&2
+if [ $# -ne 0 ]; then
+    echo "Usage: terraform/deploy-cli" >&2
     exit 2
-}
-
-[ $# -eq 0 ] || usage
-
+fi
 export CHECKPOINT_DISABLE=1
-
-f_plan=.terraform.plan
 
 # The plan terraform/plan-cli saved, so only the change it showed is applied;
 # Terraform refuses a saved plan once the state has moved on since it was made.
-terraform apply $f_plan
+terraform apply .terraform.plan

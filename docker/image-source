@@ -1,17 +1,10 @@
 # shellcheck shell=bash
 #
-# Sourced by the docker/ scripts that pass GIT_DESCRIBE, to set image_source to
-# the building checkout's own repository, as https://github.com/OWNER/REPO, for
-# the IMAGE_SOURCE build argument, so an image built from a Dockerfile another
-# repository wrote names the repository that built it. Taken from the origin
-# remote, in its https or its git@ form, with or without .git. Sets no shell
-# options, since it runs under its caller's.
-#
-# Unlike an untagged HEAD, whose empty stamp describe allows, a checkout whose
-# origin names no GitHub repository has no right source to give, so it has its
-# reason given and exits 1, with or without errexit, rather than label an image
-# with nothing or with another repository. The URL is not echoed, since an https
-# origin can carry a credential.
+# Sourced by the docker/ build scripts to set image_source, for the IMAGE_SOURCE
+# build argument, to the origin as https://github.com/OWNER/REPO, so an image
+# built from another repository's Dockerfile names the one that built it. Any
+# other origin, a user:token@ one included, is refused, and never echoed, since
+# it can carry a credential.
 
 image_source=$(git remote get-url origin)
 
@@ -22,17 +15,14 @@ git@github.com:*) image_source=${image_source#git@github.com:} ;;
 esac
 image_source=${image_source%.git}
 
-# GitHub's owner and repository name characters, the letters written out as
-# docker/init's are, since a bracket range can match others under some locales.
+# GitHub's owner and repository name characters, the letters written out, since
+# a bracket range can match others under some locales.
 image_source_alnum=ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789
 image_source_path="^[${image_source_alnum}-]+/[${image_source_alnum}_.-]+\$"
 
 if ! [[ $image_source =~ $image_source_path ]]; then
-    echo "${prog:-${0##*/}}: IMAGE_SOURCE: origin is no GitHub repository" \
-        "URL, such as https://github.com/OWNER/REPO or" \
-        "git@github.com:OWNER/REPO.git" >&2
+    echo "${prog:-${0##*/}}: IMAGE_SOURCE: origin is no GitHub repository" >&2
     exit 1
 fi
 
 image_source=https://github.com/$image_source
-unset image_source_alnum image_source_path

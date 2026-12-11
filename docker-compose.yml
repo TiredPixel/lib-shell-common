@@ -1,6 +1,6 @@
 ---
 services:
-  # make format binds the tree's own paths over the copy at run time.
+  # make format writes through these mounts to the tree on the host.
   tooling:
     build: &tooling_build
       args:
@@ -13,6 +13,27 @@ services:
     profiles:
       - test
     user: ${DC_BIND_USER:-}
+    volumes:
+      - ./.env.example:/home/x/r/.env.example
+      - ./.github:/home/x/r/.github
+      - ./.hadolint.yaml:/home/x/r/.hadolint.yaml
+      - ./.mdformat.toml:/home/x/r/.mdformat.toml
+      - ./.yamllint.yaml:/home/x/r/.yamllint.yaml
+      - ./Dockerfile:/home/x/r/Dockerfile
+      - ./README.md:/home/x/r/README.md
+      - ./ansible:/home/x/r/ansible
+      - ./bin:/home/x/r/bin
+      - ./docker:/home/x/r/docker
+      - ./docker-compose.yml:/home/x/r/docker-compose.yml
+      - ./github:/home/x/r/github
+      - ./helm:/home/x/r/helm
+      - ./lint:/home/x/r/lint
+      - ./project:/home/x/r/project
+      - ./runner:/home/x/r/runner
+      - ./shell:/home/x/r/shell
+      - ./terraform:/home/x/r/terraform
+      - ./test:/home/x/r/test
+      - ./testing:/home/x/r/testing
   # No mount, so what a run checks cannot change under it.
   tooling_test:
     build: *tooling_build

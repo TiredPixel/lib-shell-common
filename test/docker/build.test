@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+root=$(readlink -f "$(dirname "$0")/../..")
+# shellcheck source=testing/harness
+source "$root/testing/harness"
+
+script=$root/docker/build
+
+# shellcheck disable=SC2016 # The fakes expand it.
+test_stub docker 'case $1 in
+build)
+    echo "fake docker: building" >&2
+    echo "fake docker: built"
+    exit "${FAKE_BUILD:-0}"
+    ;;
+push) echo "fake docker: pushed $2" ;;
+*) exit 2 ;;
+esac'
+# HEAD is on branch a/b, or FAKE_BRANCH, "HEAD" where that is the detached state
+# at 1a2b3c4, with status FAKE_STATUS, and described as FAKE_DESCRIBE.
+# shellcheck disable=SC2016 # The fake expands it.
+test_stub git 'case $* in
+*status*) printf %s "${FAKE_STATUS:-}" ;;
+"rev-parse --abbrev-ref HEAD") echo "${FAKE_BRANCH:-a/b}" ;;
+"rev-parse --short HEAD") echo 1a2b3c4 ;;
+describe) echo "$FAKE_DESCRIBE" ;;
+"remote get-url origin") echo https://github.com/o/r.git ;;
+*) exit 2 ;;
+esac'
+
+mkdir -- "$test_tmp/project"
+echo r/x >"$test_tmp/project/.dockerrepo"
+cd "$test_tmp/project"
+
+export FAKE_DESCRIBE=v1.2-3-gabcdef0
+# A CI running these tests names its own branch, tag or base in them, which
+# would name the detached cases' images or add cache.
+unset CIRCLE_BRANCH CIRCLE_TAG GITHUB_HEAD_REF GITHUB_REF_NAME GITHUB_BASE_REF
+
+# Runs docker/build with the arguments after $5 and checks its status is $2,
+# docker was called as $3 has it, a line to a call, and its stdout is $4 and its
+# stderr $5.
+check() {
+    local calls=$3
+    test_check "$1" "$2" "$4" "$5" "$script" "${@:6}"
+    test_calls "$1" docker ${calls:+"$calls"}
+}
+
+# The docker build call for stage $1 tagged $2, cached from the tags after it.
+build() {
+    local stage=$1 tag=$2 cache
+    shift 2
+    printf %s "build --target $stage"
+    for cache in "$@"; do
+        printf %s " --cache-from=r/x:$cache"
+    done
+    echo " --build-arg BUILDKIT_INLINE_CACHE=1" \
+        "--build-arg GIT_DESCRIBE=$FAKE_DESCRIBE" \
+        "--build-arg IMAGE_SOURCE=https://github.com/o/r -t r/x:$tag ."
+}
+
+dev=$(build dev a-b.dev a-b.dev)
+prd=$(build prd a-b.prd a-b.dev a-b.prd)
+
+check dev 0 "$dev" "fake docker: built" "fake docker: building" dev
+
+check dev-push 0 "$dev"$'\n'"push r/x:a-b.dev" \
+    "fake docker: built"$'\n'"fake docker: pushed r/x:a-b.dev" \
+    "fake docker: building" dev --push
+
+# Any other stage takes cache from its own images and the dev ones.
+check prd-push 0 "$prd"$'\n'"push r/x:a-b.prd" \
+    "fake docker: built"$'\n'"fake docker: pushed r/x:a-b.prd" \
+    "fake docker: building" prd --push
+
+# In a pull request, from its base's too.
+GITHUB_BASE_REF=feature/x check base 0 \
+    "$(build prd a-b.prd a-b.dev a-b.prd feature-x.dev feature-x.prd)" \
+    "fake docker: built" "fake docker: building" prd
+
+# A failed build is not pushed.
+FAKE_BUILD=3 check build-fails 3 "$dev" "fake docker: built" \
+    "fake docker: building" dev --push
+
+# The branch and base are cut so each tag and its .STAGE suffix fit in 128
+# characters, as a .dev image's are, which a stage other than dev takes cache
+# from.
+printf -v long '%*s' 128 ''
+long=${long// /a}
+cut=${long:0:123}
+base=b${long:0:127}
+FAKE_BRANCH=$long GITHUB_BASE_REF=$base check long 0 \
+    "$(build test "$cut.test" "${long:0:124}.dev" "$cut.test" \
+        "${base:0:124}.dev" "${base:0:123}.test")" \
+    "fake docker: built" "fake docker: building" test
+
+# On a detached HEAD outside CI, a build that pushes nothing is named by the
+# commit, and one that pushes is refused before docker is called, so no registry
+# collects an image for every commit.
+FAKE_BRANCH=HEAD check detached 0 "${dev//a-b.dev/1a2b3c4.dev}" \
+    "fake docker: built" "fake docker: building" dev
+FAKE_BRANCH=HEAD check detached-push 1 "" "" \
+    "docker/build: HEAD is detached outside CI; check out a branch" dev --push
+
+# A tree with changes is refused a push before docker is called.
+FAKE_STATUS=$' M t\n?? u' check changed-push 1 "" "" \
+    $'docker/build: refusing to push, since the tree has changes:\n M t\n?? u' \
+    dev --push
+
+usage="docker/build STAGE [--push]"
+test_usage no-stage "$usage" "$script"
+test_usage empty-stage "$usage" "$script" ""
+test_usage option-stage "$usage" "$script" --push
+test_usage argument "$usage" "$script" dev --help
+
+test_finish

@@ -2,16 +2,15 @@
 # TRACK USES actions/create-github-app-token@v3
 # TRACK USES TiredPixel/lib-shell-common@latest
 # One run at a time per pull request, none cancelled once running: each reads
-# the pull request afresh, so the last posts its current state. Waiting runs
-# queue rather than the newest cancelling the one waiting, since only a
-# pull_request_target run puts the review check on the head, and only a
-# synchronize run gives the head the push moved the pull request from.
+# the pull request afresh, so the last posts its current state.
 concurrency:
   cancel-in-progress: false
   group: review-${{ github.event.number || github.event.issue.number }}
-  queue: max
 jobs:
   review:
+    # Holds the review app's key, readable only on the branches pull requests
+    # target.
+    environment: review
     # A comment on a plain issue has no checks to post, and the gate fails on a
     # number naming no pull request.
     if: github.event.pull_request || github.event.issue.pull_request
@@ -38,10 +37,8 @@ jobs:
       - name: Post review checks
         # A full commit SHA cannot be wrapped.
         # yamllint disable-line rule:line-length
-        uses: TiredPixel/lib-shell-common/github/review@67aad6e752b5372e6344cd903a3abbd471a5abbc
+        uses: TiredPixel/lib-shell-common/github/review@d4a27856e9ac873e227eedb808630a1019507ac6
         with:
-          app: ${{ steps.token.outputs.app-slug }}
-          checks: ${{ vars.REVIEW_GATE_CHECKS }}
           token: ${{ steps.token.outputs.token }}
     timeout-minutes: 5
 name: Review
@@ -56,14 +53,9 @@ name: Review
   # this event explicitly (lib-shell-common's README, Setting a repository up).
   pull_request_target:
     types:
-      # Closing a pull request lets another open one on the same head commit,
-      # whose checks it shared, pass.
-      - closed
-      # A change of base raises edited, and a review of the diff against the old
-      # base no longer counts.
+      # A change of base raises edited, which fails the checks.
       - edited
       - opened
       - ready_for_review
       - reopened
-      # A push leaves any other pull request on the old head free to pass.
       - synchronize
