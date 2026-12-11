@@ -1,18 +1,28 @@
 #!/usr/bin/env bash
 #
 # Fast-forwards the repository, then moves every submodule, recursively, to the
-# head of its origin's current default branch. From a branch other than the
-# default, each listed project takes a branch of the same name instead, and the
-# repository refuses commits its upstream holds that it lacks.
+# head of its origin's current default branch, save each --hold PATH and every
+# submodule inside it. From a branch other than the default, each listed project
+# takes a branch of the same name instead, and the repository refuses commits
+# its upstream holds that it lacks.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
 prog=project/upgrade-pull
 
-if [ $# -ne 0 ]; then
-    echo "Usage: $prog" >&2
+usage() {
+    echo "Usage: $prog [--hold PATH]..." >&2
     exit 2
-fi
+}
+
+hold=()
+while [ $# -gt 0 ]; do
+    if [ "$1" != --hold ] || [ -z "${2:-}" ]; then
+        usage
+    fi
+    hold+=("$2")
+    shift 2
+done
 
 # Nothing is fetched unencrypted, by this git or by any it runs, nested
 # submodules' included, since git passes its -c settings on to them. Exported,
@@ -23,6 +33,25 @@ git() {
 export -f git
 
 dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+top=$(git rev-parse --show-toplevel)
+
+# Each PATH, from the top, names a checked-out submodule's root exactly, so a
+# mistyped one holds nothing back unseen, and no project .projects lists, since
+# its release moves it with the repository. Checked before anything moves.
+export PROJECT_HOLD=
+for p in "${hold[@]}"; do
+    if [ "$(git -C "$top/$p" rev-parse --show-toplevel)" != "$top/$p" ] ||
+        [ -z "$(git -C "$top/$p" rev-parse \
+            --show-superproject-working-tree)" ]; then
+        echo "$prog: $p: not a checked-out submodule" >&2
+        exit 1
+    fi
+    if [ -f "$top/.projects" ] && grep -qxF -- "$p" "$top/.projects"; then
+        echo "$prog: $p: listed in .projects, whose release moves it" >&2
+        exit 1
+    fi
+    PROJECT_HOLD+=$top/$p$'\n'
+done
 
 # Fetches leave submodules alone, whose URLs submodule-init has yet to sync. The
 # branch's own remote is fetched too, so an upstream there is seen. The prune
@@ -57,7 +86,6 @@ fi
 # its Makefile and anyone able to push could have put it there. A new one has no
 # upstream, so a push names its own.
 export PROJECT_BRANCH=
-top=$(git rev-parse --show-toplevel)
 if [ "$branch" != "$default" ] && [ -f "$top/.projects" ]; then
     PROJECT_BRANCH=$branch
     # shellcheck disable=SC2016 # Expanded by bash in each project.
@@ -82,14 +110,18 @@ if [ "$branch" != "$default" ] && [ -f "$top/.projects" ]; then
 fi
 
 # Every submodule, listed or not, to its origin's default head, one on the
-# sweep's branch staying on it. A level at a time, so each one's URL is synced
-# from its parent's new .gitmodules before it is fetched.
+# sweep's branch, or held or inside one held, staying where it is. A level at a
+# time, so each one's URL is synced from its parent's new .gitmodules before it
+# is fetched.
 export PROJECT_DIR=$dir
 # shellcheck disable=SC2016 # Expanded by the sh foreach runs.
 git submodule foreach --recursive '
     set -e
-    if [ -z "$PROJECT_BRANCH" ] ||
-        [ "$(git symbolic-ref -q --short HEAD)" != "$PROJECT_BRANCH" ]; then
+    held=$(printf %s "$PROJECT_HOLD" | while IFS= read -r h; do
+        case $toplevel/$sm_path/ in "$h"/*) echo held ;; esac
+    done)
+    if [ -z "$held" ] && { [ -z "$PROJECT_BRANCH" ] ||
+        [ "$(git symbolic-ref -q --short HEAD)" != "$PROJECT_BRANCH" ]; }; then
         git fetch -q --no-recurse-submodules origin
         git remote set-head origin --auto >&2
         default=$(git symbolic-ref refs/remotes/origin/HEAD)
