@@ -201,13 +201,34 @@ git -C "$w/app" tag -s -m 1.2 1.2
 run latest 1.2
 expect_refused moved "project/release: $w/app: tag 1.2 is not on the"
 
-# A release whose push origin declines is finished by running it again.
+# push.followTags sends no tag but the release's: an annotated tag on each
+# project's HEAD that was never pushed stays local.
 fixture
-printf '#!/bin/sh\nexit 1\n' >"$w/app.git/hooks/pre-receive"
-chmod +x "$w/app.git/hooks/pre-receive"
+for r in app app/lib; do
+    git -C "$w/$r" tag -a -m local local
+    git -C "$w/$r" config push.followTags true
+done
+run latest 1.2
+expect_release follow-tags
+for r in app lib; do
+    expect follow-tags "$r's origin's local" \
+        "$(git -C "$w/$r.git" tag -l local)" ''
+done
+
+# A release whose push origin declines is finished by running it again. app's
+# origin refuses latest alone, so the atomic push leaves it without 1.2 too,
+# while lib, pushed before it, has both.
+fixture
+cat >"$w/app.git/hooks/update" <<'EOF'
+#!/bin/sh
+[ "$1" != refs/heads/latest ]
+EOF
+chmod +x "$w/app.git/hooks/update"
 run latest 1.2
 expect declined status "$rc" 1
-rm "$w/app.git/hooks/pre-receive"
+expect declined "app's origin's 1.2" "$(git -C "$w/app.git" tag -l 1.2)" ''
+expect declined "lib's origin's 1.2" "$(git -C "$w/lib.git" tag -l 1.2)" 1.2
+rm "$w/app.git/hooks/update"
 run latest 1.2
 expect_release resumed
 
