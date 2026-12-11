@@ -32,8 +32,8 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.repository.default_branch }}
-      # Minted here, in the workflow only a person may change, so the key never
-      # leaves the workflow.
+      # Minted here, where a change shows in the pull request's diff, so the key
+      # never leaves the workflow.
       - id: token
         name: Mint review app token
         # A full commit SHA cannot be wrapped.
