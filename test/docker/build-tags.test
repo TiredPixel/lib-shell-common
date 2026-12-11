@@ -75,10 +75,11 @@ check() {
 # after it, in order, cached from the images of each of stages and from base's
 # too where base is set, each pushed in turn where push is --push, and want_out
 # and want_err to what a run that goes through prints. The image repository is
-# repo, IMAGE_SOURCE source, the Dockerfile file, if any, and the context
-# context.
+# repo, IMAGE_SOURCE source, the build arguments build_args, the Dockerfile
+# file, if any, and the context context.
 repo=r/x
 source=https://github.com/o/r
+build_args=
 file=
 context=.
 stages=(dev prd)
@@ -99,7 +100,8 @@ expect() {
     done
     calls+=" --build-arg BUILDKIT_INLINE_CACHE=1"
     calls+=" --build-arg GIT_DESCRIBE=$version"
-    calls+=" --build-arg IMAGE_SOURCE=$source ${file:+-f $file }$context"
+    calls+=" --build-arg IMAGE_SOURCE=$source ${build_args:+$build_args }"
+    calls+="${file:+-f $file }$context"
     want_out=$repo:$1
     want_err="fake docker: building"$'\n'"fake docker: built"
     if [ "$push" = --push ]; then
@@ -177,6 +179,25 @@ repo=r/x source=https://github.com/o/r file='' context=.
 stages=(dev prd)
 opts=()
 
+# Each --build-arg goes to docker, save GIT_DESCRIBE and IMAGE_SOURCE, which the
+# script sets itself, and every BUILDKIT_ name, which BuildKit reads.
+build_args="--build-arg A=1 --build-arg B=x=y"
+opts=(--build-arg A=1 --build-arg B=x=y)
+expect 1.2 a-b 1.2 1
+check build-args 0 a/b 1.2 1.2 "$calls"
+build_args=""
+want_out=""
+want_err="docker/build-tags: refusing --build-arg GIT_DESCRIBE, since the stamp comes from git"
+opts=(--build-arg GIT_DESCRIBE=v1)
+check build-arg-describe 2 a/b 1.2 1.2 ""
+want_err="docker/build-tags: refusing --build-arg IMAGE_SOURCE, since the source comes from --image-source"
+opts=(--build-arg IMAGE_SOURCE)
+check build-arg-source 2 a/b 1.2 1.2 ""
+want_err="docker/build-tags: refusing --build-arg BUILDKIT_INLINE_CACHE, since BuildKit reads it"
+opts=(--build-arg BUILDKIT_INLINE_CACHE=0)
+check build-arg-buildkit 2 a/b 1.2 1.2 ""
+opts=()
+
 # A detached HEAD with no CI branch or tag variable stops the run before docker
 # is called.
 want_out=""
@@ -217,7 +238,8 @@ expect 1.2-3-gabcdef0 1a2b3c4
 check nopush-detached 0 HEAD 1.2-3-gabcdef0 1.2 "$calls"
 
 usage="docker/build-tags [--file FILE] [--context DIR] [--repo REPO]"
-usage+=" [--cache-stage STAGE]... [--image-source URL] --push | --no-push"
+usage+=" [--cache-stage STAGE]... [--build-arg NAME=VALUE]..."
+usage+=" [--image-source URL] --push | --no-push"
 test_usage bare "$usage" "$dir/build-tags"
 test_usage argument "$usage" "$dir/build-tags" --help
 test_usage push-twice "$usage" "$dir/build-tags" --push --push

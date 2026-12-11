@@ -677,6 +677,7 @@ Both take these options before their other arguments, so a second image, or one 
 - `--context DIR`: the build context, by default `.`; a `FILE.dockerignore` beside `--file`, or else the context's `Dockerfile.dockerignore`, replaces the context's `.dockerignore`, so it repeats the dot-path rules above
 - `--repo REPO`: the image repository, in place of `.dockerrepo`'s
 - `--cache-stage STAGE`, repeatable: a stage whose branch images are cache, in place of the defaults above; `docker/build-tags` takes those `docker/build` pushes
+- `--build-arg NAME=VALUE`, repeatable: a build argument docker passes to the `Dockerfile`, other than `GIT_DESCRIBE`, which comes from git, `IMAGE_SOURCE`, which comes from `--image-source`, and any name starting `BUILDKIT_`, since `BUILDKIT_SYNTAX` would take a frontend image by tag past `lint/dockerfile-pins` and `BUILDKIT_INLINE_CACHE` would leave out the cache later builds read
 - `--image-source URL`: the `IMAGE_SOURCE` build argument, in place of the one from the repository's own remote, unchecked
 
 ```sh

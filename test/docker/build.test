@@ -70,10 +70,11 @@ check() {
 }
 
 # The docker build call for stage $1 tagged $2, cached from the tags after it,
-# with image repository repo, IMAGE_SOURCE source, Dockerfile file, if any, and
-# context context.
+# with image repository repo, IMAGE_SOURCE source, the build arguments
+# build_args, Dockerfile file, if any, and context context.
 repo=r/x
 source=https://github.com/o/r
+build_args=
 file=
 context=.
 build() {
@@ -85,7 +86,8 @@ build() {
     done
     echo " --build-arg BUILDKIT_INLINE_CACHE=1" \
         "--build-arg GIT_DESCRIBE=$FAKE_DESCRIBE" \
-        "--build-arg IMAGE_SOURCE=$source -t $repo:$tag" \
+        "--build-arg IMAGE_SOURCE=$source ${build_args:+$build_args }-t" \
+        "$repo:$tag" \
         "${file:+-f $file }$context"
 }
 
@@ -194,8 +196,26 @@ check cache-stages 0 "$(build prd a-b.prd a-b.prd a-b.base)" \
     "fake docker: built" "fake docker: building" --cache-stage prd \
     --cache-stage base prd
 
+# Each --build-arg goes to docker, save GIT_DESCRIBE and IMAGE_SOURCE, which the
+# script sets itself, and every BUILDKIT_ name, which BuildKit reads, refused
+# with or without a value.
+build_args="--build-arg A=1 --build-arg B=x=y"
+check build-args 0 "$(build dev a-b.dev a-b.dev)" "fake docker: built" \
+    "fake docker: building" --build-arg A=1 --build-arg B=x=y dev
+build_args=
+check build-arg-describe 2 "" "" \
+    "docker/build: refusing --build-arg GIT_DESCRIBE, since the stamp comes from git" \
+    --build-arg GIT_DESCRIBE=v1 dev
+check build-arg-source 2 "" "" \
+    "docker/build: refusing --build-arg IMAGE_SOURCE, since the source comes from --image-source" \
+    --build-arg IMAGE_SOURCE dev
+check build-arg-buildkit 2 "" "" \
+    "docker/build: refusing --build-arg BUILDKIT_SYNTAX, since BuildKit reads it" \
+    --build-arg BUILDKIT_SYNTAX=docker/dockerfile:1 dev
+
 usage="docker/build [--file FILE] [--context DIR] [--repo REPO]"
-usage+=" [--cache-stage STAGE]... [--image-source URL] STAGE [--push]"
+usage+=" [--cache-stage STAGE]... [--build-arg NAME=VALUE]..."
+usage+=" [--image-source URL] STAGE [--push]"
 test_usage no-stage "$usage" "$script"
 test_usage empty-stage "$usage" "$script" ""
 test_usage option-stage "$usage" "$script" --push
