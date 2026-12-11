@@ -116,11 +116,14 @@ for file; do
         "ARG sha256:"*)
             if [ ${#w[@]} -gt 3 ]; then
                 # Read to the end, since curl fails once its reader has gone;
-                # the first line naming the file wins.
+                # the first line naming the file wins, a BSD-style line only
+                # where it is SHA256's, since such a file can list a line for
+                # each of many algorithms, CRC32 first.
                 value=$(fetch -L --url "${w[3]}" | awk -v f="${w[2]##*/}" '
                     { n = $2; sub(/^\*/, "", n); sub(/.*\//, "", n) }
                     v == "" && n == f { v = tolower($1) }
-                    v == "" && $2 == "(" f ")" { v = tolower($4) }
+                    v == "" && $1 == "SHA256" && $2 == "(" f ")" {
+                        v = tolower($4) }
                     END { print v }')
             else
                 value=$(fetch -L --url "${w[2]#sha256:}" | sha256sum)

@@ -121,9 +121,9 @@ RUN case $(uname -m) in \
         && tar -xzf /tmp/dotenv-linter.tar.gz -C /usr/local/bin dotenv-linter \
         && rm /tmp/dotenv-linter.tar.gz
 
-ARG HADOLINT_SHA256_AMD64=c7187db94eeeeca956519a6af171adc31453941a1e777961f6e680f697c8c507
-ARG HADOLINT_SHA256_ARM64=f6198ef8090f404dbb771abfee086eb8c48ac177f30da7fd3510aca35b344b5d
-ARG HADOLINT_VERSION=2.15.1
+ARG HADOLINT_SHA256_AMD64=a61d39d96e6567f80066a978f37374116392ebae7024f1e09130eb1c96402244
+ARG HADOLINT_SHA256_ARM64=1456de767eff1cdd566a4a2f73d600f98d9f7af7e010212de98b40a02e02802e
+ARG HADOLINT_VERSION=2.16.1
 RUN case $(uname -m) in \
         aarch64) arch=arm64 sha256=${HADOLINT_SHA256_ARM64} ;; \
         x86_64) arch=x86_64 sha256=${HADOLINT_SHA256_AMD64} ;; \
