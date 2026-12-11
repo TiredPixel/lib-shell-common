@@ -78,12 +78,13 @@ expect_refused() {
     expect "$1" "app's HEAD" "$(git -C "$w/app" rev-parse HEAD)" "$init"
 }
 
-usage='project/release BRANCH [TAG]'
+usage='project/release [--check] BRANCH [TAG]'
 test_usage none "$usage" "$release"
 test_usage three "$usage" "$release" latest 1.2 1.3
 test_usage empty-branch "$usage" "$release" '' 1.2
 test_usage empty-tag "$usage" "$release" latest ''
 test_usage option "$usage" "$release" latest --help
+test_usage check-alone "$usage" "$release" --check
 
 fixture
 run latest 1.2
@@ -112,6 +113,24 @@ mkdir "$w/app/docs"
 git -C "$w/app" config diff.relative true
 sub=docs run latest 1.2
 expect_release subdirectory
+
+# A check stops after the push's dry run, having committed, signed and pushed
+# nothing.
+fixture
+run --check latest 1.2
+expect check status "$rc" 0
+expect check "app's HEAD" "$(git -C "$w/app" rev-parse HEAD)" "$init"
+for r in app app/lib app.git lib.git; do
+    expect check "$r's 1.2" "$(git -C "$w/$r" tag -l 1.2)" ''
+done
+expect check "app's origin's latest" "$(git -C "$w/app.git" rev-parse latest)" \
+    "$init"
+
+# The dry run is part of the check.
+fixture
+upcommit app ahead
+run --check latest 1.2
+expect_refused check-origin-ahead '[rejected]'
 
 fixture
 touch "$w/app/lib/stray"

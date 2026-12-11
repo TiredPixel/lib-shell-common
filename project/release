@@ -4,17 +4,22 @@
 # every project .projects lists: commits moved submodule pointers as "Release
 # TAG", signs TAG where it is not on HEAD, and pushes it with HEAD as BRANCH,
 # atomically per project, once origin says the branch push fast-forwards, so
-# nothing is pulled in. Each step passes over what is done, so running a failed
-# release again finishes it.
+# nothing is pulled in; --check stops there, having only fetched. Each step
+# passes over what is done, so running a failed release again finishes it.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
 prog=project/release
 dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 
+check=
+if [ "${1:-}" = --check ]; then
+    check=1
+    shift
+fi
 if [ $# -eq 0 ] || [ $# -gt 2 ] || [[ $1 == "" || $1 == -* ]] ||
     [[ $# -eq 2 && ($2 == "" || $2 == -*) ]]; then
-    echo "Usage: $prog BRANCH [TAG]" >&2
+    echo "Usage: $prog [--check] BRANCH [TAG]" >&2
     exit 2
 fi
 branch=$1
@@ -87,6 +92,7 @@ fi
 # Fetch refuses a BRANCH origin lacks.
 "$dir/each" git fetch -q origin "refs/heads/$branch"
 "$dir/each" git push -q --dry-run origin "HEAD:refs/heads/$branch"
+[ -z "$check" ] || exit 0
 
 # Each path named, unlike -a or ., commits a pointer whatever
 # submodule.<name>.ignore says.

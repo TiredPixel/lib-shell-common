@@ -642,14 +642,14 @@ The sweep's start and stop then run the repository's own services on the old pin
 
 ## Releasing
 
-`project/release BRANCH [TAG]`, run on `BRANCH`, such as `latest`, `main` or `master`, releases `HEAD` there as `TAG` in every project `.projects` lists and in the repository itself, and given no `TAG` takes the one `project/tag-next` prints, naming it on stderr. A repository names its branch in its own `Makefile`, so `make release` or `make release TAG=1.2` releases it:
+`project/release [--check] BRANCH [TAG]` releases `HEAD`, such as `latest`'s, onto `BRANCH`, such as `latest`, `main` or `master`, as `TAG` in every project `.projects` lists and in the repository itself, and given no `TAG` takes the one `project/tag-next` prints, naming it on stderr. A repository names its branch in its own `Makefile`, so `make release` or `make release TAG=1.2` releases it:
 
 ```make
 release:
 	lib/shell-common/project/release latest $(TAG)
 ```
 
-Before anything moves, a release refuses a tree carrying anything but the pointers of the projects `.projects` lists, printing it, such as a submodule's own work, nested submodules' included, whatever `submodule.<name>.ignore` says; and, in any of them, a merge, cherry-pick, revert, rebase, `git am` or bisect in progress, a `TAG`, there or on its origin, that is not on the commit to release or that `git verify-tag` refuses, and a `BRANCH` its origin lacks or would not take as a fast-forward, so nothing is pulled in. It names on stderr the submodules `.projects` does not list, which it does not release.
+Before anything moves, a release refuses a tree carrying anything but the pointers of the projects `.projects` lists, printing it, such as a submodule's own work, nested submodules' included, whatever `submodule.<name>.ignore` says; and, in any of them, a merge, cherry-pick, revert, rebase, `git am` or bisect in progress, a `TAG`, there or on its origin, that is not on the commit to release or that `git verify-tag` refuses, and a `BRANCH` its origin lacks or would not take as a fast-forward, so nothing is pulled in. It names on stderr the submodules `.projects` does not list, which it does not release. Given `--check`, it stops once these checks pass, having fetched from each origin but committed, signed and pushed nothing, so a repository's own release steps, such as stamping the version into its files, can run it before they commit.
 
 It then commits the pointers the repository's tree has moved as `Release TAG`, signs the tag with `git tag -s` wherever it is not on `HEAD`, so a signing key must be available, and pushes the tag with `HEAD` as `BRANCH` to each origin in one atomic push, so an origin that refuses either takes neither. Projects are pushed one after another, the repository last, so a refusal leaves those pushed before it released. Each step passes over what is done, so running a failed release again with the same `TAG` finishes it.
 
