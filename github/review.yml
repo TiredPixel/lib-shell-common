@@ -20,8 +20,9 @@ jobs:
     permissions: {}
     runs-on: ubuntu-latest
     steps:
-      # Minted here, in the workflow only a person may change, so the key never
-      # leaves the workflow.
+      # Minted here, where a change shows in the pull request's diff, rather
+      # than in the submodule, whose pin moves with an ordinary commit that
+      # shows only its id, so the key never leaves the workflow.
       - id: token
         name: Mint review app token
         # A full commit SHA cannot be wrapped.
@@ -33,7 +34,7 @@ jobs:
           permission-pull-requests: read
           private-key: ${{ secrets.REVIEW_APP_PRIVATE_KEY }}
       # Pinned by full SHA rather than run from the submodule, so the code
-      # holding the token moves only through a workflow approval.
+      # holding the token moves only through a change to this workflow.
       - name: Post review checks
         # A full commit SHA cannot be wrapped.
         # yamllint disable-line rule:line-length

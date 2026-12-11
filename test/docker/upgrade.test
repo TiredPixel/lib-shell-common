@@ -128,10 +128,9 @@ holds npm-lock Dockerfile.lock/js/package.json <<EOF
 EOF
 
 # A peeled tag before the tag, and a branch where there is no tag, never a ref
-# merely ending in its name; only the proposal changes.
+# merely ending in its name; a live workflow is re-pinned in place.
 test_check workflow 0 "" "" "$upgrade" --workflows .github/workflows/ci.yml
-holds workflow .github/workflows/ci.yml <"$fixtures/workflow.yml"
-holds workflow .github/workflows.new/ci.yml <<EOF
+holds workflow .github/workflows/ci.yml <<EOF
 $(sed -n '1,/^jobs:/p' "$fixtures/workflow.yml")
   x:
     uses: o/b/.github/workflows/w.yml@4
@@ -142,11 +141,7 @@ $(sed -n '1,/^jobs:/p' "$fixtures/workflow.yml")
       - uses: o/ab@v0
       - uses: ./local
 EOF
-
-echo edited >.github/workflows.new/ci.yml
-test_check pending 1 "" "docker/upgrade: .github/workflows.new/ci.yml: already pending; approve or remove it first" \
-    "$upgrade" .github/workflows/ci.yml
-holds pending .github/workflows.new/ci.yml <<<edited
+[ ! -e .github/workflows.new ] || test_fail workflow "a proposal was written"
 
 printf '%s\n' "# TRACK USES o/a@v1" "- uses: o/a@v0" "- uses: \"o/a@v0\"" >a.yml
 test_check uses-quoted 1 "" \
@@ -242,7 +237,10 @@ test_check sums-missing 1 "" \
 
 printf '%s\n' "# TRACK USES o/b@main" "- uses: o/b@4" >.github/workflows/b.yml
 test_check unmoved 0 "" "" "$upgrade" --workflows .github/workflows/b.yml
-[ ! -e .github/workflows.new/b.yml ] || test_fail unmoved "a proposal was written"
+holds unmoved .github/workflows/b.yml <<EOF
+# TRACK USES o/b@main
+- uses: o/b@4
+EOF
 
 # A Dockerfile that is a symbolic link would carry the write out of the file.
 mv Dockerfile real

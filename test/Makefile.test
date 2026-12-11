@@ -57,34 +57,31 @@ refused untracked
 rm "$r/.netrc"
 
 # Without upgrade-pre, upgrade-post commits nothing, and upgrade-discard reverts
-# a tracked edit but keeps an untracked proposal.
+# a tracked edit but keeps an untracked lock.
 head=$(git -C "$r" rev-parse HEAD)
 echo '# edit' >>"$r/.github/workflows/build.yml"
 run upgrade-post
 [ "$rc" -ne 0 ] || test_fail unbegun "upgrade-post passed"
-mkdir "$r/.github/workflows.new"
-echo 'on: push' >"$r/.github/workflows.new/review.yml"
+mkdir "$r/Dockerfile.lock/z"
+echo z >"$r/Dockerfile.lock/z/requirements.txt"
 run upgrade-discard
 ok unbegun
-[ "$(git -C "$r" status --porcelain)" = '?? .github/workflows.new/' ] ||
+[ "$(git -C "$r" status --porcelain)" = '?? Dockerfile.lock/z/' ] ||
     test_fail unbegun "status is $(git -C "$r" status --porcelain)"
 [ "$(git -C "$r" rev-parse HEAD)" = "$head" ] || test_fail unbegun "HEAD moved"
-rm -r "$r/.github/workflows.new"
+rm -r "$r/Dockerfile.lock/z"
 
 # upgrade-post refuses, listing it, an untracked file docker/upgrade does not
 # write, then commits once it is gone.
 run upgrade-pre
 ok strays
-mkdir -p "$r/Dockerfile.lock/y" "$r/.github/workflows.new"
+mkdir "$r/Dockerfile.lock/y"
 echo y >"$r/Dockerfile.lock/y/requirements.txt"
 echo y >"$r/Dockerfile.lock/y/notes.txt"
-echo 'on: push' >"$r/.github/workflows.new/build.yml"
-echo secret >"$r/.github/workflows.new/.netrc"
 run upgrade-post
-want=$'.github/workflows.new/.netrc\nDockerfile.lock/y/notes.txt'
-test_expect strays stdout "$out" "$want" cat "$test_tmp/err"
+test_expect strays stdout "$out" Dockerfile.lock/y/notes.txt cat "$test_tmp/err"
 [ "$(git -C "$r" rev-parse HEAD)" = "$head" ] || test_fail strays "HEAD moved"
-rm "$r/Dockerfile.lock/y/notes.txt" "$r/.github/workflows.new/.netrc"
+rm "$r/Dockerfile.lock/y/notes.txt"
 run upgrade-post
 ok strays
 [ "$(git -C "$r" log -1 --format=%s)" = 'Upgrade pins' ] ||

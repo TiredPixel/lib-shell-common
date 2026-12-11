@@ -2,7 +2,7 @@
 description: Posts a pull request's review checks with github/review-gate.
 # The caller mints the review app's token in its own workflow, where the key
 # stays. A copy of github/review.yml calls this action pinned by full SHA, so
-# only a workflow approval moves the code holding the token; this repository's
+# only a change to that copy moves the code holding the token; this repository's
 # own workflow runs it from its default branch, where a change to it shows in
 # the diff. It takes only the short-lived token, never the key, and reads no
 # secrets or vars itself.

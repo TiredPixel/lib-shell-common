@@ -1,6 +1,6 @@
 # lib-shell-common
 
-Shell scripts a repository takes as a submodule to pin and upgrade its Dockerfile and workflows, lint, format and test its files, build and push its images, approve proposed workflows, gate merges on reviews, work across and release several projects together, check its Ansible, install Helm charts, and plan and apply its Terraform. The sections up to and including *Planning and applying Terraform* are for such a repository; *Working on this repository* covers working on this one.
+Shell scripts a repository takes as a submodule to pin and upgrade its Dockerfile and workflows, lint, format and test its files, build and push its images, gate merges on reviews, work across and release several projects together, check its Ansible, install Helm charts, and plan and apply its Terraform. The sections up to and including *Planning and applying Terraform* are for such a repository; *Working on this repository* covers working on this one.
 
 ## Adding the library to a repository
 
@@ -186,23 +186,22 @@ upgrade-post:
 # a credential.
 upgrade-check:
 	test -e tmp/upgrading
-	! git ls-files -o --exclude-standard -- Dockerfile.lock .github/workflows.new \
-		| grep -Ev -e '^Dockerfile\.lock/[^/]+/(package(-lock)?\.json|requirements\.txt)$$' \
-		-e '^\.github/workflows\.new/[^/.][^/]*\.ya?ml$$'
+	! git ls-files -o --exclude-standard -- Dockerfile.lock \
+		| grep -Ev '^Dockerfile\.lock/[^/]+/(package(-lock)?\.json|requirements\.txt)$$'
 upgrade-commit:
-	git add -A -- Dockerfile.lock $(wildcard .github/workflows.new)
+	git add -A -- Dockerfile.lock
 	git diff --quiet HEAD || git commit -a -m 'Upgrade pins'
 	rm tmp/upgrading
 upgrade-discard:
 	git reset --hard
 	git submodule update --checkout --recursive $(UPGRADE_SUBMODULES)
-	test ! -e tmp/upgrading || git clean -fd -- Dockerfile.lock .github/workflows.new
+	test ! -e tmp/upgrading || git clean -fd -- Dockerfile.lock
 	rm -f tmp/upgrading
 ```
 
 `upgrade-pre` refuses a tree with changes, untracked files included, but passes over submodules, since a sweep from a repository holding this one moves them first (*Working across projects*). The `git submodule` line checks each submodule out at the URL `.gitmodules` names, so a fresh clone has the library to run; a second check then refuses changes inside `lib/shell-common`, since the upgrade runs it. `upgrade-pre` marks the upgrade begun in `tmp/upgrading`, which the repository's `.gitignore` keeps out by naming `/tmp/`. `project/submodule-upgrade` moves each submodule, fast-forward only, to the head of its origin's default branch, and `docker/upgrade` re-pins the files named (*Pinning versions*).
 
-A repository re-pinning a file other than `Dockerfile` names it in `upgrade-pre`, and its lock, such as `docker/app.Dockerfile.lock`, in place of `Dockerfile.lock` throughout, `upgrade-check`'s pattern included; one with no lock drops `Dockerfile.lock` from the `git add` line, since `git add` refuses a path matching nothing. A step of the repository's own ends by adding what it writes with `git add -A -- PATH...`, as `upgrade-providers` does, so a file it creates is committed with the pins and removed by `upgrade-discard`.
+A repository re-pinning a file other than `Dockerfile` names it in `upgrade-pre`, and its lock, such as `docker/app.Dockerfile.lock`, in place of `Dockerfile.lock` throughout, `upgrade-check`'s pattern included; one with no lock drops the `git add` line, since `git add` refuses a path matching nothing. A step of the repository's own ends by adding what it writes with `git add -A -- PATH...`, as `upgrade-providers` does, so a file it creates is committed with the pins and removed by `upgrade-discard`.
 
 The upgrade targets are the repository's own to change:
 
@@ -256,10 +255,9 @@ An old `make upgrade` stops once it has moved the submodules, at `docker/upgrade
 - `project/release-branch-ready BRANCH`, `project/tag-create TAG` and `project/release-commit-submodules TAG`: `project/release BRANCH TAG`
 - `project/tag-create --no-push TAG`: `project/each git tag -s TAG -m TAG`, since `project/release` pushes
 - `project/tag-list-origin`: `git ls-remote --refs --tags origin`
-- a `workflows-approve` target in the repository's own `Makefile`: none; drop it, since it runs the branch's own copy of the script on the host with a credential that can write workflows, and approve with `TRUSTED/github/workflows-approve`, `TRUSTED` a trusted checkout of this library (*Approving workflows*)
+- `github/workflows-approve`: none
+- a `workflows-approve` target in the repository's own `Makefile`: none; drop it, since the script it ran is gone
 - the review action's `app` and `checks` inputs, and `github/review-gate`'s `APP`: none, the action failing when given either; once `make upgrade-pre` has moved `lib/shell-common`, copy `github/review.yml` again before `make upgrade-post`, which commits it with the pins, its key moving to the `review` environment (*Setting a repository up*); once that is merged, delete the repository's own `REVIEW_APP_PRIVATE_KEY` secret and the `REVIEW_GATE_CHECKS` variable, and drop from the ruleset any check `checks` named, which nothing posts
-
-A workflow changes to the new names through a proposal in `.github/workflows.new/`, committed with the other changes (*Approving workflows*); the upgrade re-pins the proposal rather than the live workflow (*Pinning versions*), and CI fails on the old names until the proposal is approved.
 
 ### Passing the checks an upgrade adds
 
@@ -271,7 +269,6 @@ These checks are new or stricter:
 - the `project/` scripts refuse a submodule URL or fetch over `http://` or `git://`, the `terraform/` scripts a module source over either, and `helm/upgrade` a chart repository URL not starting `https://`
 - `docker/upgrade` refuses a named file, or its `FILE.lock`, that is a symbolic link, a `FROM` continued over lines in a file with a `# TRACK FROM`, and a lock whose image lacks pip or npm and has neither apt-get nor dnf to install it, as an Alpine or UBI minimal image may
 - the review gate fails a head Codex submitted a findings review on until a new commit, whatever Codex posts after, fails until Codex's next review once Codex posts its failure comment or a comment the gate does not know, and fails a pull request for good once a Codex comment other than a review comment is deleted, or a Codex comment, review or review comment is edited by anyone else, so the change moves to a new pull request, the old one closed; once one of two open pull requests on a head closes, the other's checks move only at its next event, such as a comment
-- `github/workflows-approve` refuses a proposal pinning an action, under a `# TRACK USES OWNER/REPO@REF` line, to a commit outside `REF`'s history, as a fork's commit GitHub serves under its parent's name
 
 A build takes its cache from the branch's own images and, in a pull request, its base branch's (*Building and pushing images*), not from the `latest`, `testing` and `stable` images whatever the branch, so the first CI builds after upgrading run colder.
 
@@ -286,7 +283,7 @@ An upgrade never edits these files, so a repository brings them into line by han
 
 ## Pinning versions
 
-`docker/upgrade [FILE...]` re-pins each `# TRACK` comment line of each file named, `Dockerfile` by default, and rewrites the file in place where a pin moved, except a live workflow in `.github/workflows/`, which is proposed whole as `.github/workflows.new/NAME` (*Approving workflows*), the run failing where that proposal is already pending. `--workflows` before the files changes nothing. The run fails where a file named or its `FILE.lock` is a symbolic link, or `FILE.lock` is or holds a submodule, which would keep the lock it pins. A `# TRACK` line not of these forms, or a comment such as `# track from` that reads as a mistyped one, fails the run, as does one that finds nothing, matches no line or tracks what another already does:
+`docker/upgrade [FILE...]` re-pins each `# TRACK` comment line of each file named, `Dockerfile` by default, and rewrites the file in place where a pin moved. `--workflows` before the files changes nothing. The run fails where a file named or its `FILE.lock` is a symbolic link, or `FILE.lock` is or holds a submodule, which would keep the lock it pins. A `# TRACK` line not of these forms, or a comment such as `# track from` that reads as a mistyped one, fails the run, as does one that finds nothing, matches no line or tracks what another already does:
 
 - `# TRACK FROM IMAGE:TAG`: each `FROM IMAGE`, in any case, with or without options such as `--platform` before it, takes `IMAGE@DIGEST`, the digest `docker pull IMAGE:TAG` gives now; any other `FROM` of `IMAGE`, such as one with no tag, and any `FROM` continued over lines fail the run
 - `# TRACK ARG VAR github:OWNER/REPO`: `ARG VAR=` takes the tag of the repository's latest GitHub release, its leading `v` dropped
@@ -500,9 +497,9 @@ VERSION=1.2.3 lib/shell-common/lint/version-assert --parts 3
 
 On a push, a run checks only the commits that push added, so commits whose run fails or is cancelled are not checked by the next push's run.
 
-## Approving workflows
+## Checking for workflow proposals in CI
 
-An agent's GitHub credential may be set up without the `workflow` scope or the Workflows permission, so that no push it makes can touch `.github/workflows/` (GitHub's documentation, *Scopes for OAuth apps* and *Permissions required for GitHub Apps*, read 2026-11-20); a change to a workflow is therefore proposed as the whole file in `.github/workflows.new/`, which the lint covers as it does the live workflows. CI fails while a proposal is pending, through `github/workflows-pending`, which lists each pending file. A repository runs it as its build job's last step, so the job's other results still report beside a pending proposal, after a checkout that takes submodules, since without them `lib/shell-common` is an empty directory:
+`github/workflows-pending` fails while anything is in `.github/workflows.new/`, listing each entry, so a workflow proposal, a workflow left there to be moved into `.github/workflows/` by hand, cannot pass CI; a repository that never writes proposals always passes it. A repository runs it as its build job's last step, so the job's other results still report beside a proposal, after a checkout that takes submodules, since without them `lib/shell-common` is an empty directory:
 
 ```yaml
 - name: Check out
@@ -512,16 +509,8 @@ An agent's GitHub credential may be set up without the `workflow` scope or the W
     submodules: recursive
 - name: Test
   run: make test
-- name: Check no workflow is pending
+- name: Check for workflow proposals
   run: lib/shell-common/github/workflows-pending
-```
-
-`github/workflows-approve` shows each proposal as a diff against its live workflow, asks on the terminal whether to approve it, moves each approved file into place, commits that move as `Approve workflows` and pushes; what it refuses is at the top of `github/workflows-approve`. It needs only bash and git, and runs on the host, since it asks on the terminal and pushes with the user's credential. Run it from the user's own trusted checkout of this library, `TRUSTED` below, in a fresh clone of the pushed branch taken without `--recurse-submodules`, never through the branch's `Makefile` or its `lib/shell-common`: the branch chooses both, so either would run code it chose on the host with that credential.
-
-```sh
-git clone --branch BRANCH https://github.com/OWNER/REPO.git
-cd REPO
-TRUSTED/github/workflows-approve
 ```
 
 ## Gating merges on reviews
@@ -542,7 +531,7 @@ A check run counts towards a required check only when it comes from the GitHub A
 
 ### Setting a repository up
 
-A repository adopting the gate needs a review app to post the checks, Codex reviewing its pull requests, a ruleset requiring the checks, and a copy of the workflow. It already takes this library as a submodule at `lib/shell-common` (*Adding the library to a repository*) and approves workflows with `github/workflows-approve` (*Approving workflows*).
+A repository adopting the gate needs a review app to post the checks, Codex reviewing its pull requests, a ruleset requiring the checks, and a copy of the workflow. It already takes this library as a submodule at `lib/shell-common` (*Adding the library to a repository*).
 
 Create a GitHub App, owned by the account or organisation owning the repository, with only the repository permissions Checks: Read & write, Pull requests: Read-only and Metadata: Read-only, and no webhook, its Active box cleared. Install it on the repository.
 
@@ -557,16 +546,13 @@ Connect the repository to Codex, whose GitHub app, `chatgpt-codex-connector`, th
 
 Add a ruleset on each branch pull requests target, such as the default branch, requiring the status checks `review/codex/code` and `review/codex/security`, each from the review app, so that no other source can pass them. The ruleset also requires a pull request, allows no bypass, blocks force pushes and deletion, and restricts creating the branches it covers, so no change reaches them without the checks. The workflow's own job posts a check named `review` too, which the ruleset may also require.
 
-Copy the workflow as a proposal:
+Copy the workflow:
 
 ```sh
-mkdir -p .github/workflows.new
-cp lib/shell-common/github/review.yml .github/workflows.new/review.yml
+cp lib/shell-common/github/review.yml .github/workflows/review.yml
 ```
 
-Once that is committed and pushed, approve it (*Approving workflows*).
-
-GitHub runs a `pull_request_target` or `issue_comment` workflow only from the default branch, so the gate starts once the approval reaches it. The workflow runs, always from the default branch's code, never the pull request's, when a pull request is opened, reopened, edited, marked ready for review or pushed to, and when a comment on it is created, edited or deleted.
+GitHub runs a `pull_request_target` or `issue_comment` workflow only from the default branch, so the gate starts once the copy reaches it. The workflow runs, always from the default branch's code, never the pull request's, when a pull request is opened, reopened, edited, marked ready for review or pushed to, and when a comment on it is created, edited or deleted.
 
 That is why the gate takes `pull_request_target` rather than `pull_request`: under `pull_request`, GitHub runs the pull request's own copy of the workflow, which its author could change to take the review app's key, and gives a pull request from a fork no secrets at all.
 
@@ -574,7 +560,7 @@ A public repository therefore needs an Actions event policy that explicitly allo
 
 The policy allows the gate's `pull_request_target` and `issue_comment`, and every event the repository's other workflows use, since it lets workflows run on no other.
 
-The workflow is copied rather than shared because GitHub reads workflows only from the repository's own tree, where a submodule is only a commit id. The copy is a workflow, which only a person may change, while the submodule's pin changes with an ordinary commit, so neither of its steps runs code from the submodule. The token step mints the token by an action pinned by full SHA, so the private key never leaves the workflow. The last step runs the gate as the composite action `github/review/action.yml` from this library pinned by full SHA: it holds the token, enough to post passing review checks on any open pull request, so a change to the gate's code reaches a repository only through a workflow approval. The copy's `# TRACK USES` lines let `docker/upgrade` propose both pins moved with the repository's other workflows (*Upgrading the library*), while any other change to the template reaches a repository only when it copies the template again.
+The workflow is copied rather than shared because GitHub reads workflows only from the repository's own tree, where a submodule is only a commit id. A change to the copy shows in the pull request's diff, while the submodule's pin moves with an ordinary commit that shows only its id, so neither of its steps runs code from the submodule. The token step mints the token by an action pinned by full SHA, so the private key never leaves the workflow. The last step runs the gate as the composite action `github/review/action.yml` from this library pinned by full SHA: it holds the token, enough to post passing review checks on any open pull request, so a change to the gate's code reaches a repository only through a change to its copy. The copy's `# TRACK USES` lines let `docker/upgrade` move both pins with the repository's other workflows (*Upgrading the library*), while any other change to the template reaches a repository only when it copies the template again.
 
 ## Checking out private submodules in CI
 
@@ -619,7 +605,7 @@ In a private repository's Actions settings, leave the fork pull request workflow
 
 Keep the token step in each workflow, by an action pinned by full SHA, never in an action in a submodule: a pull request's workflow runs the pull request's own submodule pin, which an ordinary commit showing only its id can move to any commit, so code there would receive the key, while a change to the workflow itself shows in the pull request's diff. The review gate's token step stays in its copy for the same reason (*Setting a repository up*).
 
-The workflow names the tag each action follows on comment lines at its top, where it does not already, so `docker/upgrade` proposes both pins moved with the repository's other workflows (*Upgrading the library*):
+The workflow names the tag each action follows on comment lines at its top, where it does not already, so `docker/upgrade` moves both pins with the repository's other workflows (*Upgrading the library*):
 
 ```yaml
 # TRACK USES actions/checkout@v7
@@ -751,7 +737,7 @@ lib/shell-common/project/each-without-project --from web make upgrade
 make projects-upgrade-post
 ```
 
-A repository that also pins a `Dockerfile` and workflows of its own (*Upgrading the library*) re-pins them after the sweep, in a target of its own, rather than in `upgrade-pre`: `project/upgrade-pull` pulls the repository, and a proposed workflow is the whole file, built from the live one, so one built before the pull would undo origin's newer edits once approved, and the pull would refuse a change to a file the re-pinning has just written.
+A repository that also pins a `Dockerfile` and workflows of its own (*Upgrading the library*) re-pins them after the sweep, in a target of its own, rather than in `upgrade-pre`, since `project/upgrade-pull` pulls the repository, and the pull would refuse a change to a file the re-pinning has just written.
 
 ```make
 UPGRADE_SUBMODULES = lib/shell-common
@@ -779,12 +765,11 @@ upgrade-post:
 # a credential.
 upgrade-check:
 	test -e tmp/upgrading
-	! git ls-files -o --exclude-standard -- Dockerfile.lock .github/workflows.new \
-		| grep -Ev -e '^Dockerfile\.lock/[^/]+/(package(-lock)?\.json|requirements\.txt)$$' \
-		-e '^\.github/workflows\.new/[^/.][^/]*\.ya?ml$$'
+	! git ls-files -o --exclude-standard -- Dockerfile.lock \
+		| grep -Ev '^Dockerfile\.lock/[^/]+/(package(-lock)?\.json|requirements\.txt)$$'
 upgrade-commit:
 	git add -u -- . $(addprefix :!,$(shell cat .projects))
-	git add -A -- Dockerfile.lock $(wildcard .github/workflows.new)
+	git add -A -- Dockerfile.lock
 	git diff --cached --quiet || git commit -m 'Upgrade pins'
 	rm tmp/upgrading
 ```
@@ -947,7 +932,7 @@ make build
 
 ### Upgrading
 
-`make upgrade` refuses a tree with changes, re-pins each `# TRACK` line in the `Dockerfile`, the workflows and `github/review.yml`, a live workflow's in a proposal in `.github/workflows.new/` (*Pinning versions*), then builds, formats, tests and commits the result as `Upgrade pins`. It refuses an untracked file in `Dockerfile.lock/` or `.github/workflows.new/` that the upgrade did not write, and never pushes:
+`make upgrade` refuses a tree with changes, re-pins each `# TRACK` line in the `Dockerfile`, the workflows and `github/review.yml` (*Pinning versions*), then builds, formats, tests and commits the result as `Upgrade pins`. It refuses an untracked file in `Dockerfile.lock/` that the upgrade did not write, and never pushes:
 
 ```sh
 make upgrade

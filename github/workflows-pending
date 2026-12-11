@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
-# Fails while anything waits at .github/workflows.new of the repository holding
-# the current directory, listing it, so CI cannot pass with a proposal left
-# unapproved. Passes when that path is absent or an empty directory.
+# Fails while anything is at .github/workflows.new of the repository holding the
+# current directory, listing it, so CI cannot pass with a workflow proposal left
+# in the tree. Passes when that path is absent or an empty directory.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -25,6 +25,6 @@ pending=$(ls -A -- "$new")
 [ -n "$pending" ] || exit 0
 mapfile -t entries <<<"$pending"
 printf '%s\n' "${entries[@]/#/$prog: }" >&2
-echo "$prog: proposals pending in $new; approve them as lib-shell-common's" \
-    "README says under Approving workflows" >&2
+echo "$prog: workflow proposals in $new; move them into .github/workflows or" \
+    "remove them" >&2
 exit 1

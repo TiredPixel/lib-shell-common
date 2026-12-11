@@ -198,10 +198,5 @@ for file; do
         [ -n "$hit" ] || die "# TRACK $t matches no line"
     done
     [ "$(printf '%s\n' "${lines[@]}")" != "$(<"$file")" ] || continue
-    if [[ "$file" =~ (^|/)\.github/workflows/[^/]+$ ]]; then
-        file=${file%/*}.new/${file##*/}
-        [ ! -e "$file" ] || die "already pending; approve or remove it first"
-        mkdir -p "${file%/*}"
-    fi
     printf '%s\n' "${lines[@]}" >"$file"
 done
