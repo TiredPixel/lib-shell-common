@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
-# Runs the upgrade targets of a copy of the Makefile in a scratch repository, r,
-# with fakes of docker and of the scripts it runs.
+# Runs the upgrade targets of copies of the Makefile and upgrade.mk in a scratch
+# repository, r, with fakes of docker and of the scripts they run; the fake
+# docker/upgrade writes one new lock file, marked as the real one marks it.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -17,14 +18,20 @@ test_stub docker
 
 r=$test_tmp/r
 mkdir -p "$r/docker" "$r/.github/workflows" "$r/Dockerfile.lock/x"
-cp "$root/Makefile" "$r"
+cp "$root/Makefile" "$root/upgrade.mk" "$r"
 echo /tmp/ >"$r/.gitignore"
 echo 'on: push' >"$r/.github/workflows/build.yml"
 echo x >"$r/Dockerfile.lock/x/requirements.txt"
-for fake in docker/build-compose docker/upgrade; do
-    printf '#!/bin/sh\n' >"$r/$fake"
-    chmod +x "$r/$fake"
-done
+printf '#!/bin/sh\n' >"$r/docker/build-compose"
+cat >"$r/docker/upgrade" <<'EOF'
+#!/bin/sh
+set -e
+mkdir -p Dockerfile.lock/y
+: >Dockerfile.lock/y/requirements.txt
+git add -N -- Dockerfile.lock/y/requirements.txt
+echo y >Dockerfile.lock/y/requirements.txt
+EOF
+chmod +x "$r/docker/build-compose" "$r/docker/upgrade"
 git init -q "$r"
 git -C "$r" add -A
 git -C "$r" commit -q -m init
@@ -47,11 +54,15 @@ refused() {
     [ ! -e "$r/tmp/upgrading" ] || test_fail "$1" "the mark is left"
 }
 
-# upgrade-pre refuses a tracked edit, which upgrade-post would commit, and an
-# untracked file, whatever status.showUntrackedFiles says.
+# upgrade-pre refuses a tracked edit, which upgrade-post would commit, a staged
+# submodule pointer, which its git status passes over, and an untracked file,
+# whatever status.showUntrackedFiles says.
 echo '# edit' >>"$r/.github/workflows/build.yml"
 refused tracked
 git -C "$r" checkout -q -- .github/workflows/build.yml
+git -C "$r" update-index --add --cacheinfo "160000,$(printf '%040d' 1),sub"
+refused staged-pointer
+git -C "$r" read-tree HEAD
 echo secret >"$r/.netrc"
 refused untracked
 git -C "$r" config status.showUntrackedFiles no
@@ -74,35 +85,36 @@ ok unbegun
 [ "$(git -C "$r" rev-parse HEAD)" = "$head" ] || test_fail unbegun "HEAD moved"
 rm -r "$r/Dockerfile.lock/z"
 
-# upgrade-post refuses, listing it, an untracked file docker/upgrade does not
-# write, then commits once it is gone.
+# In an upgrade, upgrade-discard also removes the lock docker/upgrade marked.
+run upgrade-pre
+ok discard
+run upgrade-pin
+ok discard
+echo '# edit' >>"$r/.github/workflows/build.yml"
+run upgrade-discard
+ok discard
+[ -z "$(git -C "$r" status --porcelain --untracked-files=all)" ] ||
+    test_fail discard "status is $(git -C "$r" status --porcelain)"
+[ ! -e "$r/tmp/upgrading" ] || test_fail discard "the mark is left"
+
+# upgrade-post commits the lock docker/upgrade marked, but neither a file named
+# as a lock nor a credential that appeared unmarked during the upgrade.
 run upgrade-pre
 ok strays
-mkdir "$r/Dockerfile.lock/y"
-echo y >"$r/Dockerfile.lock/y/requirements.txt"
-echo y >"$r/Dockerfile.lock/y/notes.txt"
-run upgrade-post
-test_expect strays stdout "$out" Dockerfile.lock/y/notes.txt cat "$test_tmp/err"
-[ "$(git -C "$r" rev-parse HEAD)" = "$head" ] || test_fail strays "HEAD moved"
-rm "$r/Dockerfile.lock/y/notes.txt"
+run upgrade-pin
+ok strays
+echo s >"$r/Dockerfile.lock/x/package.json"
+echo s >"$r/.netrc"
 run upgrade-post
 ok strays
 [ "$(git -C "$r" log -1 --format=%s)" = 'Upgrade pins' ] ||
     test_fail strays "no commit"
-[ -z "$(git -C "$r" status --porcelain)" ] ||
+[ "$(git -C "$r" show --format= --name-only HEAD)" = \
+    Dockerfile.lock/y/requirements.txt ] ||
+    test_fail strays "committed $(git -C "$r" show --format= --name-only HEAD)"
+[ "$(git -C "$r" status --porcelain)" = "?? .netrc
+?? Dockerfile.lock/x/package.json" ] ||
     test_fail strays "status is $(git -C "$r" status --porcelain)"
 [ ! -e "$r/tmp/upgrading" ] || test_fail strays "the mark is left"
-
-# In an upgrade, upgrade-discard also removes what the upgrade wrote.
-run upgrade-pre
-ok discard
-mkdir "$r/Dockerfile.lock/z"
-echo z >"$r/Dockerfile.lock/z/requirements.txt"
-echo '# edit' >>"$r/.github/workflows/build.yml"
-run upgrade-discard
-ok discard
-[ -z "$(git -C "$r" status --porcelain)" ] ||
-    test_fail discard "status is $(git -C "$r" status --porcelain)"
-[ ! -e "$r/tmp/upgrading" ] || test_fail discard "the mark is left"
 
 test_finish

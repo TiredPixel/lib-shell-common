@@ -23,6 +23,12 @@ make_files() {
     printf '%s\0' Makefile
 }
 
+# upgrade.mk, which a repository's Makefile includes, against a config without
+# minphony, since the test target it requires is the including Makefile's.
+lint_extra() {
+    check checkmake checkmake --config checkmake-include.ini upgrade.mk
+}
+
 yaml_files() {
     printf '%s\0' .hadolint.yaml .yamllint.yaml docker-compose.yml \
         github/review/action.yml
