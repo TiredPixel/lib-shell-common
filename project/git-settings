@@ -1,0 +1,9 @@
+# shellcheck shell=bash
+#
+# Sourced by the project/ scripts that fetch. Nothing is fetched unencrypted, by
+# their git or by any it runs, nested submodules' included, since git passes its
+# -c settings on to them.
+
+git() {
+    command git -c protocol.http.allow=never -c protocol.git.allow=never "$@"
+}

@@ -13,16 +13,11 @@ if [ $# -ne 0 ]; then
     exit 2
 fi
 
-# Nothing is fetched unencrypted, by this git or by any it runs, nested
-# submodules' included, since git passes its -c settings on to them.
-git() {
-    command git -c protocol.http.allow=never -c protocol.git.allow=never "$@"
-}
-
-# The URL check is read before anything moves and run from that copy, since the
-# pull and the checkouts below can move this library to commits no review has
-# passed, whose code must not run.
+# The git settings and the URL check are read before anything moves and run from
+# that copy, since the pull and the checkouts below can move this library to
+# commits no review has passed, whose code must not run.
 dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+source "$dir/git-settings"
 PROJECT_URLS=$(<"$dir/submodule-urls")
 export PROJECT_URLS prog
 

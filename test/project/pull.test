@@ -162,14 +162,17 @@ mkrepo deep
 mkrepo lib
 upadd lib deep
 mkdir "$w/lib.up/project"
-cp -- "$pull" "$root/project/submodule-urls" "$w/lib.up/project/"
+cp -- "$pull" "$root/project/git-settings" "$root/project/submodule-urls" \
+    "$w/lib.up/project/"
 git -C "$w/lib.up" add project
 git -C "$w/lib.up" commit -q -m project
 git -C "$w/lib.up" push -q
 mkrepo app
 upadd app lib
 git clone -q --recurse-submodules "$w/app.git" "$w/app"
-printf 'echo ran >>%q\n' "$w/ran" >>"$w/lib.up/project/submodule-urls"
+for f in git-settings submodule-urls; do
+    printf 'echo ran >>%q\n' "$w/ran" >>"$w/lib.up/project/$f"
+done
 git -C "$w/lib.up" commit -q -am "run code"
 git -C "$w/lib.up" push -q
 uprecord app lib
