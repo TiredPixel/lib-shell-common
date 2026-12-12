@@ -2,8 +2,8 @@
 #
 # Re-pins the fixture Dockerfile and workflow in a scratch repository, with
 # docker, curl and git faked on PATH: each answers only the exact calls
-# docker/upgrade should make, and exits 2 at any other, save git's ls-files,
-# which the real git answers.
+# docker/upgrade should make, and exits 2 at any other, save git's ls-files and
+# its marking of each lock file intent-to-add, which the real git answers.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -47,6 +47,7 @@ test_stub docker 'case "$1 ${8-} ${11-}" in
     "docker.io/library/fedora@sha256:d44 "*)
         [[ ${12} == *"rpm -K"* ]] || exit 2
         [[ ${15} == *"&protocol=https"* ]] || exit 2
+        [[ " ${*:17} " != *" fail "* ]] || exit 1
         echo "$7 ${14} ${16} ${*:17} < $(cat)" ;;
     *) exit 2 ;;
     esac ;;
@@ -114,7 +115,15 @@ case $* in
         6 1.3.0 ;;
 "ls-remote --sort=refname https://github.com/o/b refs/heads/main refs/tags/main refs/tags/main^{}")
     printf "%s\trefs/%s\n" 4 heads/main 5 tags/x/refs/heads/main ;;
-"-C . ls-files -s -- Dockerfile.lock") exec '"$(printf %q "$git")"' "$@" ;;
+"-C . ls-files -s -- Dockerfile.lock" | \
+    "-C Dockerfile.lock/md add -N -- requirements.txt" | \
+    "-C Dockerfile.lock/js add -N -- package-lock.json" | \
+    "-C Dockerfile.lock/js add -N -- package.json" | \
+    "-C Dockerfile.lock/tools add -N -- amd64" | \
+    "-C Dockerfile.lock/tools add -N -- arm64" | \
+    "-C Dockerfile.lock/tools add -N -- snapshot.sources" | \
+    "-C Dockerfile.lock/tools add -N -- fedora.repo")
+    exec '"$(printf %q "$git")"' "$@" ;;
 *) exit 2 ;;
 esac'
 
@@ -122,6 +131,17 @@ esac'
 holds() {
     local diff
     diff=$(diff -u - "$2" 2>&1) || test_fail "$1" "$diff"
+}
+# Fails case $1 unless each file after it is marked intent-to-add, then drops
+# every mark.
+added() {
+    local case=$1 f
+    shift
+    for f; do
+        [ "$("$git" status --porcelain -- "$f")" = " A $f" ] ||
+            test_fail "$case" "$f is not marked intent-to-add"
+    done
+    "$git" read-tree --empty
 }
 
 mkdir -p "$test_tmp/r/.github/workflows"
@@ -161,6 +181,8 @@ holds npm-lock Dockerfile.lock/js/package.json <<EOF
   "private": true
 }
 EOF
+added locks-added Dockerfile.lock/md/requirements.txt \
+    Dockerfile.lock/js/package-lock.json Dockerfile.lock/js/package.json
 
 # A peeled tag before the tag, and a branch where there is no tag, never a ref
 # merely ending in its name; a live workflow is re-pinned in place.
@@ -324,6 +346,7 @@ test_calls debian-calls docker "pull docker.io/library/debian:13" "$version" \
     "cp c-amd64:/var/lib/dpkg/status -" "rm c-amd64" \
     "create --platform linux/arm64 docker.io/library/debian@sha256:d13" \
     "cp c-arm64:/var/lib/dpkg/status -" "rm c-arm64"
+added debian-added Dockerfile.lock/tools/{amd64,arm64,snapshot.sources}
 
 # With nothing held, the newest runs alone, whatever the lock named before.
 printf '%s\n' "# TRACK FROM docker.io/library/debian:13" \
@@ -341,6 +364,18 @@ docker/upgrade: Dockerfile: # TRACK LOCK tools debian:fail failed to resolve for
     "$upgrade"
 grep -q '^rm c-amd64$' "$test_tmp/docker.calls" ||
     test_fail debian-fail "its container was not removed"
+
+# A lock file written before a later resolve fails is removed with the rest of
+# the upgrade.
+printf '%s\n' "# TRACK FROM docker.io/library/fedora:44" \
+    "# TRACK LOCK tools fedora:fail" "FROM docker.io/library/fedora:44" >Dockerfile
+test_check fedora-fail 1 "" "44: Pulling from x
+Digest: sha256:d44
+docker/upgrade: Dockerfile: # TRACK LOCK tools fedora:fail failed to resolve for amd64" \
+    "$upgrade"
+"$git" reset -q --hard
+[ -z "$("$git" status --porcelain -- Dockerfile.lock/tools)" ] ||
+    test_fail fedora-fail "the reset left: $("$git" status --porcelain -- Dockerfile.lock/tools)"
 
 # Fedora's Updates Archive while resolving only where a spec gives a version or
 # pattern, which dnf takes as written.
@@ -374,6 +409,7 @@ cost=10000
 countme=0
 gpgcheck=1
 EOF
+added fedora-added Dockerfile.lock/tools/{amd64,arm64,fedora.repo}
 printf '%s\n' "# TRACK FROM docker.io/library/fedora:44" "# TRACK LOCK tools fedora:git" \
     "FROM docker.io/library/fedora:44" >Dockerfile
 test_check fedora-unheld 0 "" "44: Pulling from x
@@ -407,9 +443,11 @@ ln -s .. Dockerfile.lock
 test_check linked-lock 1 "" \
     "docker/upgrade: Dockerfile: it or its .lock is a symbolic link" "$upgrade"
 
-# A submodule would keep the lock it pins.
+# A submodule would keep the lock it pins; the marks earlier cases left, paths
+# under it, are dropped first.
 rm Dockerfile.lock
 mkdir Dockerfile.lock
+"$git" read-tree --empty
 "$git" update-index --add --cacheinfo "160000,$(printf '%040d' 1),Dockerfile.lock"
 printf '%s\n' "# TRACK FROM docker.io/library/debian:13" \
     "# TRACK LOCK md pypi:mdformat" "FROM docker.io/library/debian:13" >Dockerfile

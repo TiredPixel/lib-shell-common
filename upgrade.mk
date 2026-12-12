@@ -1,0 +1,80 @@
+# The upgrade targets, as the README's "Upgrading the library" sets out. A
+# repository's Makefile includes this file after the Makefile's own first
+# target, so that target stays the default goal. upgrade runs each step in a
+# separate make, and each make reads the make files afresh. Where upgrade-pre
+# moves the library, the steps after it then use the upgrade.mk of the library's
+# new commit.
+#
+# Each setting is read only as a recipe runs, so a Makefile may set it before or
+# after the include. UPGRADE_SUBMODULES names the submodules upgrade-pre checks
+# out and moves, the library by default. upgrade-pre checks out but does not
+# move those UPGRADE_HOLD also names. Where UPGRADE_SUBMODULES is empty,
+# upgrade-pre and upgrade-discard skip their git submodule commands, since git
+# submodule given no path would act on every submodule. UPGRADE_PIN_ARGS names
+# the files upgrade-pin re-pins with docker/upgrade. Where it is empty,
+# upgrade-pin skips docker/upgrade, since docker/upgrade given no file would
+# re-pin ./Dockerfile. UPGRADE_STEPS names the repository's own targets, run in
+# turn after upgrade-pin.
+#
+# SHELL_COMMON is the library's path, taken from where this file was included:
+# lib/shell-common in a repository, . in the library itself.
+SHELL_COMMON := $(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST))))
+UPGRADE_SUBMODULES ?= $(SHELL_COMMON)
+UPGRADE_PIN_ARGS ?= Dockerfile $(wildcard .github/workflows/*.yml .github/workflows/*.yaml)
+upgrade_move = $(filter-out $(UPGRADE_HOLD),$(UPGRADE_SUBMODULES))
+
+# One step at a time even under -j, since each needs the one before it done. A
+# repository with a .projects file, which sweeps the projects it lists, runs
+# projects-upgrade before upgrade-pin, since project/upgrade-pull pulls the
+# repository and would refuse a change to a file the re-pinning wrote.
+upgrade:
+	$(MAKE) upgrade-pre
+	$(if $(wildcard .projects),$(MAKE) projects-upgrade)
+	$(MAKE) upgrade-pin
+	for step in $(UPGRADE_STEPS); do $(MAKE) "$$step" || exit; done
+	$(MAKE) upgrade-post
+# A clean index and tree first, since upgrade-commit commits every tracked
+# change, and a clean library, since the upgrade runs it. git diff --cached
+# refuses any staged change. The git status test refuses any other change,
+# untracked files included. The including repository may be a project that
+# another repository lists in its .projects file. That other repository's sweep
+# moves each project's submodules, then runs make upgrade in each project. So,
+# in a repository with no .projects file, --ignore-submodules=all makes the git
+# status test pass over a submodule checked out at a commit other than the one
+# the repository records. A repository with a .projects file refuses such a
+# submodule instead. --ignore-submodules=all also hides from git status a staged
+# change to a submodule's recorded commit, but git diff --cached still refuses
+# that change. tmp/upgrading, created once the checks pass, lets upgrade-post
+# run only once an upgrade has begun.
+upgrade-pre:
+	git diff --cached --quiet && test -z "$$(git status --porcelain --untracked-files=normal $(if $(wildcard .projects),,--ignore-submodules=all))"
+	$(if $(UPGRADE_SUBMODULES),git submodule sync $(UPGRADE_SUBMODULES) && git submodule update --init --checkout --recursive $(UPGRADE_SUBMODULES))
+	test -z "$$(git -C $(SHELL_COMMON) status --porcelain --untracked-files=normal)"
+	mkdir -p tmp && touch tmp/upgrading
+	$(if $(upgrade_move),$(SHELL_COMMON)/project/submodule-upgrade $(upgrade_move))
+upgrade-pin:
+	$(if $(UPGRADE_PIN_ARGS),$(SHELL_COMMON)/docker/upgrade $(UPGRADE_PIN_ARGS))
+upgrade-post:
+	test -e tmp/upgrading
+	$(MAKE) build
+	$(MAKE) format
+	$(MAKE) test
+	$(MAKE) upgrade-commit
+# Commits every change to a tracked file, those make format made included, and
+# each new file marked intent-to-add with git add -N, but no other untracked
+# file. In a repository with a .projects file, upgrade-commit does not stage the
+# change to each listed project's recorded submodule commit. A release commits
+# that change.
+upgrade-commit:
+	git add -u -- . $(addprefix :!,$(if $(wildcard .projects),$(shell cat .projects)))
+	git diff --cached --quiet || git commit -m 'Upgrade pins'
+	rm tmp/upgrading
+# git reset --hard discards every change to a tracked file and removes each new
+# file marked intent-to-add with git add -N; an unmarked untracked file stays.
+# Each submodule UPGRADE_SUBMODULES names then returns to the commit HEAD
+# records.
+upgrade-discard:
+	git reset --hard
+	$(if $(UPGRADE_SUBMODULES),git submodule update --checkout --recursive $(UPGRADE_SUBMODULES))
+	rm -f tmp/upgrading
+.PHONY: upgrade upgrade-pre upgrade-pin upgrade-post upgrade-commit upgrade-discard

@@ -1,5 +1,8 @@
 SHELL := bash
 .SHELLFLAGS := -Eeuo pipefail -O inherit_errexit -O failglob -c
+# This repository is the library, so the upgrade moves no submodule.
+UPGRADE_SUBMODULES =
+UPGRADE_PIN_ARGS = Dockerfile .github/workflows/*.yml github/review.yml
 
 build:
 	docker/build-compose --profile test
@@ -9,36 +12,5 @@ lint:
 	docker compose --profile test run --rm --build -T tooling_test lint
 test:
 	docker compose --profile test run --rm --build -T tooling_test test $(TESTS)
-# A clean tree first, since upgrade-post commits every tracked change. The mark
-# lets upgrade-post commit, and upgrade-discard remove untracked files, only
-# once an upgrade has begun.
-upgrade-pre:
-	test -z "$$(git status --porcelain --untracked-files=normal)"
-	mkdir -p tmp && touch tmp/upgrading
-	docker/upgrade Dockerfile .github/workflows/*.yml github/review.yml
-# One step at a time even under -j, since each needs the one before it done.
-upgrade:
-	$(MAKE) upgrade-pre
-	$(MAKE) upgrade-post
-upgrade-post:
-	$(MAKE) upgrade-check
-	$(MAKE) build
-	$(MAKE) format
-	$(MAKE) test
-	$(MAKE) upgrade-commit
-# Refuses, listing it, an untracked file docker/upgrade does not write, such as
-# a credential.
-upgrade-check:
-	test -e tmp/upgrading
-	! git ls-files -o --exclude-standard -- Dockerfile.lock \
-		| grep -Ev '^Dockerfile\.lock/[^/]+/(package(-lock)?\.json|requirements\.txt|amd64|arm64|snapshot\.sources|fedora\.repo)$$'
-upgrade-commit:
-	git add -A -- Dockerfile.lock
-	git diff --quiet HEAD || git commit -a -m 'Upgrade pins'
-	rm tmp/upgrading
-upgrade-discard:
-	git reset --hard
-	test ! -e tmp/upgrading || git clean -fd -- Dockerfile.lock
-	rm -f tmp/upgrading
-.PHONY: build format lint test upgrade-pre upgrade upgrade-post \
-	upgrade-check upgrade-commit upgrade-discard
+.PHONY: build format lint test
+include upgrade.mk

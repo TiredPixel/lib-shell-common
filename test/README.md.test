@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # Runs the README's make recipes for a repository in scratch repositories, with
-# fakes of the library's scripts and empty build, format and test targets.
+# a library holding upgrade.mk and fakes of the scripts it runs, and empty
+# build, format and test targets.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -16,49 +17,95 @@ source "$root/test/fixtures/project/submodules"
 # shellcheck disable=SC2119 # No key beyond its defaults.
 test_git_sandbox
 
-# Writes to $2/Makefile the README's make block holding line $1, then empty
-# build, format and test targets, and commits it with a .gitignore naming /tmp/.
+# Writes to $1/Makefile empty build, format and test targets, then the README's
+# make blocks holding each line after it, in turn, and commits it with a
+# .gitignore naming /tmp/.
 makefile() {
-    awk -v line="$1" '
-        /^```make$/ { block = ""; in_block = 1; next }
-        in_block && /^```$/ { if (hit) { printf "%s", block; exit } in_block = 0 }
-        in_block { block = block $0 "\n"; if ($0 == line) hit = 1 }
-    ' "$root/README.md" >"$2/Makefile"
-    echo 'build format test:' >>"$2/Makefile"
-    echo /tmp/ >"$2/.gitignore"
-    git -C "$2" add -A
-    git -C "$2" commit -q -m init
+    local dir=$1 line
+    shift
+    {
+        echo 'build format test:'
+        for line; do
+            awk -v line="$line" '
+                /^```make$/ { block = ""; in_block = 1; next }
+                in_block && /^```$/ { if (hit) { printf "%s", block; exit } in_block = 0 }
+                in_block { block = block $0 "\n"; if ($0 == line) hit = 1 }
+            ' "$root/README.md"
+        done
+    } >"$dir/Makefile"
+    echo /tmp/ >"$dir/.gitignore"
+    git -C "$dir" add -A
+    git -C "$dir" commit -q -m init
 }
 
-# Runs make $3 in $2, failing case $1 where make fails.
+# Runs make with each argument after $2 in $2, failing case $1 where make fails.
 ok() {
-    make -s -C "$2" "$3" >"$test_tmp/out" 2>&1 ||
-        test_fail "$1" "make $3 failed: $(<"$test_tmp/out")"
+    make -s -C "$2" "${@:3}" >"$test_tmp/out" 2>&1 ||
+        test_fail "$1" "make ${*:3} failed: $(<"$test_tmp/out")"
 }
 
-# upgrade-pre passes over a submodule a sweep has moved.
+# Fails case $1 unless the fakes were called as the lines after it say, in turn,
+# then empties their log.
+called() {
+    local case=$1
+    shift
+    [ "$(<"$w/calls")" = "$(printf '%s\n' "$@")" ] ||
+        test_fail "$case" "called $(<"$w/calls")"
+    : >"$w/calls"
+}
+
+# Fails case $1 unless upgrade-pre in $2 refused, marking no upgrade begun.
+refused() {
+    if make -s -C "$2" upgrade-pre >"$test_tmp/out" 2>&1; then
+        test_fail "$1" "upgrade-pre passed"
+    fi
+    [ ! -e "$2/tmp/upgrading" ] || test_fail "$1" "the mark is left"
+}
+
+# Makes $w/lib, the library: the real upgrade.mk, and fakes of the scripts it
+# and the README's blocks run, each logging its name and arguments to $w/calls,
+# with a terraform/upgrade writing a file new to the tree, as a first lock would
+# be.
+mklib() {
+    local fake
+    mkrepo lib
+    cp "$root/upgrade.mk" "$w/lib.up"
+    for fake in project/submodule-upgrade project/upgrade-pull \
+        project/each-without-project project/start project/stop \
+        docker/upgrade; do
+        mkdir -p "$w/lib.up/${fake%/*}"
+        printf '#!/bin/sh\necho %s "$@" >>%s\n' "$fake" "$w/calls" \
+            >"$w/lib.up/$fake"
+        chmod +x "$w/lib.up/$fake"
+    done
+    : >"$w/calls"
+    mkdir "$w/lib.up/terraform"
+    printf '#!/bin/sh\necho lock >.terraform.lock.hcl\n' \
+        >"$w/lib.up/terraform/upgrade"
+    chmod +x "$w/lib.up/terraform/upgrade"
+    git -C "$w/lib.up" add -A
+    git -C "$w/lib.up" commit -q -m fakes
+    git -C "$w/lib.up" push -q
+}
+
 fresh
-mkrepo lib
-for fake in project/submodule-upgrade docker/upgrade; do
-    mkdir -p "$w/lib.up/${fake%/*}"
-    printf '#!/bin/sh\n' >"$w/lib.up/$fake"
-    chmod +x "$w/lib.up/$fake"
-done
-# Writes a file new to the tree, as a first lock would be.
-mkdir "$w/lib.up/terraform"
-printf '#!/bin/sh\necho lock >.terraform.lock.hcl\n' >"$w/lib.up/terraform/upgrade"
-chmod +x "$w/lib.up/terraform/upgrade"
-git -C "$w/lib.up" add -A
-git -C "$w/lib.up" commit -q -m fakes
-git -C "$w/lib.up" push -q
+mklib
 git init -q "$w/app"
 git -C "$w/app" submodule add -q "$w/lib.git" lib/shell-common
-mkdir -p "$w/app/Dockerfile.lock/x"
-echo x >"$w/app/Dockerfile.lock/x/requirements.txt"
-makefile upgrade-providers: "$w/app"
+makefile "$w/app" 'include lib/shell-common/upgrade.mk'
+
+# A fresh clone checks the library out before make reads upgrade.mk.
+git clone -q "$w/app" "$w/clone"
+ok fresh "$w/clone" upgrade-pre
+[ -e "$w/clone/lib/shell-common/upgrade.mk" ] ||
+    test_fail fresh "the library is not checked out"
+
+# upgrade-pre passes over a submodule a sweep has moved, then moves the library.
 upcommit lib on
 git -C "$w/app/lib/shell-common" pull -q
+: >"$w/calls"
 ok moved "$w/app" upgrade-pre
+called moved 'project/submodule-upgrade lib/shell-common'
 
 # upgrade-discard returns a moved submodule to the commit the tree records.
 recorded=$(git -C "$w/app" rev-parse HEAD:lib/shell-common)
@@ -69,42 +116,80 @@ ok discard "$w/app" upgrade-discard
 [ "$(git -C "$w/app/lib/shell-common" rev-parse HEAD)" = "$recorded" ] ||
     test_fail discard "lib is not at $recorded"
 
+# upgrade-pre moves no submodule UPGRADE_HOLD names.
+ok hold "$w/app" upgrade-pre UPGRADE_HOLD=lib/shell-common
+called hold
+ok hold "$w/app" upgrade-discard
+
+# upgrade-pre refuses a moved submodule's pointer once staged, which the tree's
+# check passes over, since upgrade-post would commit it.
+git -C "$w/app/lib/shell-common" pull -q origin HEAD
+git -C "$w/app" add lib/shell-common
+refused staged "$w/app"
+git -C "$w/app" reset -q
+ok staged "$w/app" upgrade-discard
+
 # upgrade-pre refuses changes in the library's own checkout, which the tree's
 # check passes over, before marking an upgrade begun.
 echo x >"$w/app/lib/shell-common/stray"
-if make -s -C "$w/app" upgrade-pre >"$test_tmp/out" 2>&1; then
-    test_fail edited-lib "upgrade-pre passed"
-fi
-[ ! -e "$w/app/tmp/upgrading" ] || test_fail edited-lib "the mark is left"
+refused edited-lib "$w/app"
 rm "$w/app/lib/shell-common/stray"
 
-# A file a step of the repository's own writes is committed with the pins.
-for target in upgrade-pre upgrade-providers upgrade-post; do
-    ok step "$w/app" "$target"
-done
+# A file a step of the repository's own writes and marks is committed with the
+# pins.
+ok step "$w/app" upgrade
 [ "$(git -C "$w/app" log -1 --format=%s)" = 'Upgrade pins' ] ||
     test_fail step "no commit"
+[ "$(git -C "$w/app" show --format= --name-only HEAD)" = .terraform.lock.hcl ] ||
+    test_fail step "committed $(git -C "$w/app" show --format= --name-only HEAD)"
 [ -z "$(git -C "$w/app" status --porcelain)" ] ||
     test_fail step "status is $(git -C "$w/app" status --porcelain)"
+called step 'project/submodule-upgrade lib/shell-common' \
+    'docker/upgrade Dockerfile'
+
+# upgrade-pin re-pins Dockerfile and each workflow by default, and nothing where
+# UPGRADE_PIN_ARGS is empty.
+mkdir -p "$w/app/.github/workflows"
+touch "$w/app/.github/workflows/"{a.yml,b.yaml}
+ok pin "$w/app" upgrade-pin
+called pin \
+    'docker/upgrade Dockerfile .github/workflows/a.yml .github/workflows/b.yaml'
+ok no-pin "$w/app" upgrade-pin UPGRADE_PIN_ARGS=
+called no-pin
+rm -r "$w/app/.github"
 
 # A sweep's upgrade-post leaves the listed projects' pointers for a release to
 # commit.
 fresh
+mklib
 mkrepo api
 git init -q "$w/multi"
+git -C "$w/multi" submodule add -q "$w/lib.git" lib/shell-common
 git -C "$w/multi" submodule add -q "$w/api.git" api
 echo api >"$w/multi/.projects"
 echo x >"$w/multi/x"
-mkdir -p "$w/multi/Dockerfile.lock/x"
-echo x >"$w/multi/Dockerfile.lock/x/requirements.txt"
-makefile upgrade-pin: "$w/multi"
+makefile "$w/multi" 'include lib/shell-common/upgrade.mk' 'projects-upgrade:'
+
+# A sweep's upgrade passes on the submodules held, and runs the sweep after
+# upgrade-pre and before the re-pinning.
+: >"$w/calls"
+ok sweep "$w/multi" upgrade UPGRADE_HOLD=lib/shell-common
+called sweep 'project/upgrade-pull --hold lib/shell-common' \
+    'project/each-without-project make upgrade' \
+    'project/each-without-project make build' 'project/start --pull' \
+    'project/stop' 'docker/upgrade Dockerfile'
+
+# A sweep's upgrade-pre refuses a moved submodule.
 upcommit api on
 git -C "$w/multi/api" pull -q
+refused sweep-moved "$w/multi"
 echo edit >>"$w/multi/x"
-mkdir "$w/multi/tmp"
+mkdir -p "$w/multi/tmp"
 touch "$w/multi/tmp/upgrading"
 ok pointers "$w/multi" upgrade-post
 [ "$(git -C "$w/multi" status --porcelain)" = ' M api' ] ||
     test_fail pointers "status is $(git -C "$w/multi" status --porcelain)"
+[ "$(git -C "$w/multi" show --format= --name-only HEAD)" = x ] ||
+    test_fail pointers "committed $(git -C "$w/multi" show --format= --name-only HEAD)"
 
 test_finish

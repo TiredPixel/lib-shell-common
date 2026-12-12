@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # Re-pins FILE..., ./Dockerfile by default, as README's "Pinning versions" sets
-# out. Runs on macOS too, so uses no GNU-only form.
+# out, marking each lock file with git add -N before writing it. Runs on macOS
+# too, so uses no GNU-only form.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 # So git ls-remote fails at once rather than ask, and fetches over https alone,
@@ -14,6 +15,15 @@ fetch() {
 die() {
     echo "docker/upgrade: $file: $*" >&2
     exit 1
+}
+# Writes stdin to FILE. Before writing, save creates FILE empty and marks it
+# intent-to-add with git add -N, which needs the file to exist. The mark lets
+# git add -u stage a new FILE and git reset --hard remove it, even where the
+# command piping into save fails or is interrupted.
+save() {
+    : >"$1"
+    git -C "$(dirname -- "$1")" add -N -- "$(basename -- "$1")"
+    cat >"$1"
 }
 # Run as root in a lock's image, installing pip or npm if missing, with KIND
 # SPEC...: prints pip's report or npm's lock.
@@ -240,7 +250,7 @@ dist() {
             done
         fi
     else
-        printf '%s\n' "$fedora_repo" >"$dir/fedora.repo"
+        printf '%s\n' "$fedora_repo" | save "$dir/fedora.repo"
         # A held version or pattern, which updates may no longer serve, from
         # the archive too; a name such as java-21-openjdk reads as one, at no
         # cost but time.
@@ -260,7 +270,7 @@ dist() {
             die "# TRACK $t failed to resolve for $arch"
         }
         docker rm "$cid" >/dev/null
-        grep -v '^run ' <<<"$out" >"$dir/$arch"
+        grep -v '^run ' <<<"$out" | save "$dir/$arch"
         used+=$(sed -n 's/^run //p' <<<"$out")$'\n'
     done
     [ "$kind" = debian ] || return 0
@@ -270,7 +280,7 @@ dist() {
         add_run "$archive" "$r"
     done <<<"$used"
     "${run[@]}" "$script" sh sources "$debian" "$security" \
-        </dev/null >"$dir/snapshot.sources"
+        </dev/null | save "$dir/snapshot.sources"
 }
 
 usage() {
@@ -403,9 +413,9 @@ for file; do
                 -e DEBIAN_FRONTEND=noninteractive "$image" -c "$resolve" sh
                 "${1%%:*}" "${@#*:}")
             if [ "${1%%:*}" = npm ]; then
-                "${run[@]}" >"$dir/package-lock.json"
+                "${run[@]}" | save "$dir/package-lock.json"
                 jq -S '.packages[""] | {dependencies, private: true}' \
-                    "$dir/package-lock.json" >"$dir/package.json"
+                    "$dir/package-lock.json" | save "$dir/package.json"
             else
                 # All wheels' hashes, for any CPU, sorted as pip-compile sorts.
                 # A name or version holding a newline would add curl options.
@@ -417,7 +427,7 @@ for file; do
                     | ascii_downcase | gsub("[-_.]+"; "-")), "==\(.info.version)"
                     + ([.urls[] | select(.packagetype == "bdist_wheel")
                     | " --hash=sha256:" + .digests.sha256] | unique | add)])
-                    | sort[] | add' >"$dir/requirements.txt"
+                    | sort[] | add' | save "$dir/requirements.txt"
             fi
             continue
             ;;
