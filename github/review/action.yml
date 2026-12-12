@@ -38,6 +38,7 @@ runs:
       shell: bash -Eeuo pipefail -O inherit_errexit -O failglob {0}
     - env:
         ACTION: ${{ github.event.action }}
+        BEFORE: ${{ github.event.before }}
         GH_TOKEN: ${{ inputs.token }}
         HEAD: ${{ github.event.pull_request.head.sha }}
         NUMBER: ${{ github.event.number || github.event.issue.number }}
@@ -46,10 +47,12 @@ runs:
       run: |
         # The head the pull request closed on, in the run for its close alone,
         # so a later event on it fails no pass an open one on that head has
-        # earned since.
+        # earned since, or the one a push moved it from.
         left=
         if [ "$ACTION" = closed ]; then
             left=$HEAD
+        elif [ "$ACTION" = synchronize ]; then
+            left=$BEFORE
         fi
         "$GITHUB_ACTION_PATH/../review-gate" "$REPO" "$NUMBER" ${left:+"$left"}
       # Strict as the gate is, which GitHub's default shell is not; a composite

@@ -9,11 +9,12 @@
 # the rule names. Each run reads the pull request afresh and posts new runs, the
 # latest of a name being the one GitHub counts. Check runs belong to a commit,
 # not a pull request, so one opened on a commit another left would carry that
-# one's pass: LEFT, the head the pull request closed on, gets those required
-# failed before the head is judged, in case LEFT is the head again. A pull
-# request that is not open gets none otherwise, since its head may be an open
-# one's, and the action passes LEFT only in the run for its close, so a later
-# event on it does not fail a pass an open one on that head has earned since.
+# one's pass: LEFT, the head the pull request closed on or a push moved it from,
+# gets those required failed before the head is judged, in case LEFT is the head
+# again. A pull request that is not open gets none otherwise, since its head may
+# be an open one's, and the action passes its head as LEFT only in the run for
+# its close, so a later event on it does not fail a pass an open one on that
+# head has earned since.
 #
 # Only comments and reviews by Codex's GitHub App, chatgpt-codex-connector, of
 # user id 199175422, are read. A clean receipt opens with the receipt marker and
@@ -68,14 +69,14 @@
 #
 # The gate cannot close three windows, each lasting until a later run posts. A
 # pull request whose head becomes a commit that already passes, as one opened on
-# it or pushed back to it, carries that pass until its own run posts the wait or
-# failure; a closed pull request's head passes until the run for the close
-# posts, which, should it post after that of one opened on the head, fails that
-# one until its next event. A change of base leaves the head's checks as they
-# were until the run for that change posts the failure. The workflow runs on
-# comments and pull request events, not on reviews or review comments, so a
-# findings review Codex submits, or an edit of a review or review comment, with
-# nothing after it is read only at the next such event.
+# it, carries that pass until its own run posts the wait or failure; a commit a
+# pull request leaves, by closing or by a push, passes until the run for that
+# event posts, which, should it post after that of one opened on that commit,
+# fails that one until its next event. A change of base leaves the head's checks
+# as they were until the run for that change posts the failure. The workflow
+# runs on comments and pull request events, not on reviews or review comments,
+# so a findings review Codex submits, or an edit of a review or review comment,
+# with nothing after it is read only at the next such event.
 #
 # Each check posted is named on stderr. Needs gh and jq.
 set -Eeuo pipefail

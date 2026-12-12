@@ -67,4 +67,6 @@ name: Review
       - opened
       - ready_for_review
       - reopened
+      # Also fails the checks on the head the push moved from, which a pull
+      # request opened on it would otherwise carry.
       - synchronize
