@@ -69,7 +69,7 @@ fi
 
 # A tool given no path fails or reads something else, so an empty list skips it.
 collect workflow --may-be-empty workflow_files
-echo "$prog: checking ${#workflow[@]} workflow(s)" >&2
+say 'checking %d workflow(s)' "${#workflow[@]}"
 if [ ${#workflow[@]} -gt 0 ]; then
     check yaml-keys "$lib/lint/form-diff" yq "${yq_args[@]}" \
         < <(printf '%s\0' "${workflow[@]}")
@@ -97,8 +97,8 @@ fi
 
 if defines toml_files; then
     take toml 'checking %d TOML file(s)'
-    check taplo-fmt taplo fmt --check --diff "${toml[@]}"
-    check taplo-lint taplo lint "${toml[@]}"
+    check taplo-fmt env RUST_LOG=warn taplo fmt --check --diff "${toml[@]}"
+    check taplo-lint env RUST_LOG=warn taplo lint "${toml[@]}"
 fi
 
 if defines md_files; then
@@ -108,7 +108,7 @@ fi
 
 if defines dotenv_files; then
     take dotenv 'checking %d dotenv file(s)'
-    check dotenv-linter dotenv-linter check "${dotenv[@]}"
+    check dotenv-linter dotenv-linter check -q "${dotenv[@]}"
 fi
 
 if defines python_files; then
@@ -124,18 +124,18 @@ fi
 
 if defines css_files; then
     take css 'checking %d CSS file(s)'
-    check prettier prettier --check "${css[@]}"
+    check prettier prettier --log-level warn --check "${css[@]}"
 fi
 
 if defines html_files; then
     take html 'checking %d HTML file(s)'
-    check prettier prettier --check "${html[@]}"
+    check prettier prettier --log-level warn --check "${html[@]}"
 fi
 
 # Empty where the whole tree is the Ansible project: ansible-lint gets no path.
 if defines ansible_files; then
     collect ansible --may-be-empty ansible_files
-    echo "$prog: checking Ansible" >&2
+    say 'checking Ansible'
     check ansible-lint env "${ansible_env[@]}" "$lib/ansible/test" \
         "${ansible_lint_args[@]}" -- "${ansible[@]}"
 fi

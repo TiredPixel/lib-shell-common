@@ -53,21 +53,39 @@ for f in s.sh .envrc a.yml u.yml a.json o.json; do
 done
 
 progress='format: formatting 1 shell file(s)
+format:   shfmt ok
 format: formatting 1 direnv file(s)
+format:   shfmt ok
 format: formatting 1 Dockerfile(s)
+format:   dockerfmt ok
 format: formatting 1 YAML file(s)
+format:   yq ok
 format: formatting 1 unsorted YAML file(s)
+format:   yq ok
 format: formatting 1 workflow(s)
+format:   yq ok
 format: formatting 1 JSON file(s)
+format:   jq ok
 format: formatting 1 ordered JSON file(s)
+format:   jq ok
 format: formatting 1 TOML file(s)
+format:   taplo ok
 format: formatting 1 Markdown file(s)
+format:   mdformat ok
 format: formatting 1 dotenv file(s)
+format:   dotenv-linter ok
 format: formatting 1 Python file(s)
+format:   ruff ok
+format:   ruff-format ok
 format: formatting 1 JavaScript file(s)
+format:   semistandard ok
 format: formatting 1 CSS file(s)
+format:   prettier ok
 format: formatting 1 HTML file(s)
-format: formatting Ansible'
+format:   prettier ok
+format: formatting Ansible
+format:   ansible-lint ok
+format:   extra ok'
 
 passes=(shfmt shfmt dockerfmt yq yq yq jq jq taplo mdformat dotenv-linter ruff
     ruff semistandard prettier prettier ansible-lint extra)
@@ -80,10 +98,11 @@ test_calls full yq "-P sort_keys\\(..\\)" '-P .' "-P sort_keys\\(..\\)"
 test_calls full jq '--sort-keys .' .
 test_calls full taplo 'fmt a.toml'
 test_calls full mdformat README.md
-test_calls full dotenv-linter 'fix --no-backup .env.example'
+test_calls full dotenv-linter 'fix -q --no-backup .env.example'
 test_calls full ruff 'check --fix-only a.py' 'format a.py'
 test_calls full semistandard '--fix a.js'
-test_calls full prettier '--write a.css' '--write a.html'
+test_calls full prettier '--log-level warn --write a.css' \
+    '--log-level warn --write a.html'
 test_calls full ansible "--fix=all $ansible_defaults -- play p\\ q" \
     ANSIBLE_CONFIG=play/ansible.cfg
 test_calls full extra ''
@@ -94,8 +113,11 @@ if [ "$(<"$t/a.yml")" != $'a.yml\nrewritten' ]; then
 fi
 test_calls rewrite order "${passes[@]}"
 
-# A failing pass is named at the end, and every pass after it still runs.
-test_check fails 1 '' "$progress"$'\nformat: failed: ruff ruff-format' \
+# A failing pass says so, is named at the end, and every pass after it still
+# runs.
+failing=${progress/'format:   ruff ok'/'format:   ruff failed'}
+failing=${failing/'format:   ruff-format ok'/'format:   ruff-format failed'}
+test_check fails 1 '' "$failing"$'\nformat: failed: ruff ruff-format' \
     env -C "$t" FAKE_FAIL=ruff "$script"
 test_calls fails order "${passes[@]}"
 
@@ -116,9 +138,13 @@ json_ordered_files() { printf '%s\0' o.json; }
 ansible_files() { :; }
 EOF
 test_check overrides 0 '' 'format: formatting 1 unsorted YAML file(s)
+format:   yq ok
 format: formatting 1 workflow(s)
+format:   yq ok
 format: formatting 1 ordered JSON file(s)
-format: formatting Ansible' env -C "$t" "$script"
+format:   jq ok
+format: formatting Ansible
+format:   ansible-lint ok' env -C "$t" "$script"
 test_calls overrides order yq yq jq ansible-lint
 test_calls overrides yq '-P -I4 .' "-P sort_keys\\(..\\)"
 test_calls overrides jq '--indent 4 .'
@@ -131,7 +157,10 @@ cat >"$t/bin/settings" <<'EOF'
 # shellcheck shell=bash
 ansible_files() { :; }
 EOF
-test_check bare 0 '' $'format: formatting 1 workflow(s)\nformat: formatting Ansible' \
+test_check bare 0 '' 'format: formatting 1 workflow(s)
+format:   yq ok
+format: formatting Ansible
+format:   ansible-lint ok' \
     env -C "$t" "$script"
 test_calls bare order yq ansible-lint
 test_calls bare ansible "--fix=all $ansible_defaults --" ANSIBLE_CONFIG=
