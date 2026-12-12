@@ -49,7 +49,7 @@ main() {
     fi
 
     collect workflow --may-be-empty workflow_files
-    echo "$prog: formatting ${#workflow[@]} workflow(s)" >&2
+    say 'formatting %d workflow(s)' "${#workflow[@]}"
     for f in "${workflow[@]}"; do
         check yq rewrite "$f" yq "${yq_args[@]}"
     done
@@ -70,7 +70,7 @@ main() {
 
     if defines toml_files; then
         take toml 'formatting %d TOML file(s)'
-        check taplo taplo fmt "${toml[@]}"
+        check taplo env RUST_LOG=warn taplo fmt "${toml[@]}"
     fi
 
     if defines md_files; then
@@ -80,7 +80,7 @@ main() {
 
     if defines dotenv_files; then
         take dotenv 'formatting %d dotenv file(s)'
-        check dotenv-linter dotenv-linter fix --no-backup "${dotenv[@]}"
+        check dotenv-linter dotenv-linter fix -q --no-backup "${dotenv[@]}"
     fi
 
     if defines python_files; then
@@ -97,18 +97,18 @@ main() {
 
     if defines css_files; then
         take css 'formatting %d CSS file(s)'
-        check prettier prettier --write "${css[@]}"
+        check prettier prettier --log-level warn --write "${css[@]}"
     fi
 
     if defines html_files; then
         take html 'formatting %d HTML file(s)'
-        check prettier prettier --write "${html[@]}"
+        check prettier prettier --log-level warn --write "${html[@]}"
     fi
 
     # Empty where the tree is the Ansible project: no path for ansible-lint.
     if defines ansible_files; then
         collect ansible --may-be-empty ansible_files
-        echo "$prog: formatting Ansible" >&2
+        say 'formatting Ansible'
         check ansible-lint env "${ansible_env[@]}" "$lib/ansible/format" \
             "${ansible_lint_args[@]}" -- "${ansible[@]}"
     fi

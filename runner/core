@@ -68,16 +68,42 @@ take() {
     local -n take_into=$1
 
     collect "$1" "$1_files"
-    # shellcheck disable=SC2059 # The format is the caller's.
-    printf "%s: $2\n" "$prog" "${#take_into[@]}" >&2
+    say "$2" "${#take_into[@]}"
 }
 
-# Records pass $1 as failed, once, where the command after it fails, so every
-# pass runs.
+# The status line check printed last, which one the same directly after it,
+# such as the next file's where a pass runs file by file, leaves unprinted.
+check_said=''
+
+# Prints a heading through the printf format $1 and the arguments after it,
+# after which check prints its next status line whatever it printed last.
+say() {
+    # shellcheck disable=SC2059 # The format is the caller's.
+    printf "%s: $1\n" "$prog" "${@:2}" >&2
+    check_said=''
+}
+
+# Runs the command after $1 as pass $1, printing whether it passed or failed,
+# then anything it printed, between blank lines. A failed pass is recorded once,
+# so every pass runs.
 check() {
-    local name=$1
+    local name=$1 out said
     shift
-    "$@" || [[ " ${failed[*]} " == *" $name "* ]] || failed+=("$name")
+    said="$prog:   $name ok"
+    if ! out=$("$@" 2>&1); then
+        said="$prog:   $name failed"
+        [[ " ${failed[*]} " == *" $name "* ]] || failed+=("$name")
+    fi
+    if [ "$said" != "$check_said" ]; then
+        echo "$said" >&2
+        check_said=$said
+    fi
+    # Without its leading blank lines; $() drops the trailing ones.
+    out=${out#"${out%%[!$'\n']*}"}
+    if [ -n "$out" ]; then
+        printf '\n%s\n\n' "$out" >&2
+        check_said=''
+    fi
 }
 
 finish() {
