@@ -6,7 +6,7 @@
 # Runs terraform init with the arguments given, its git refusing http:// and
 # git:// module sources before any fetch, then fails, naming each, where
 # Terraform's record of the sources holds one, such as a plain http:// source,
-# already fetched by then.
+# which Terraform fetches itself (#137).
 module_init() {
     local n=${GIT_CONFIG_COUNT:-0} sources
     env "GIT_CONFIG_COUNT=$((n + 2))" \

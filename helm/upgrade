@@ -28,8 +28,7 @@ helm repo add "$repo" "$url"
 helm repo update "$repo"
 # VERSION may be a constraint, such as '^1', which helm resolves from the index,
 # so the list shows the version installed. HELM_ARGs come before --version so
-# that none can override it. The context line and the list report the
-# kubeconfig's current context alone, since HELM_ARGs reach only helm upgrade.
+# that none can override it.
 helm upgrade "$release" "$repo/$chart" \
     --install \
     --namespace "$namespace" \
