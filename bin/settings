@@ -23,8 +23,8 @@ make_files() {
     printf '%s\0' Makefile
 }
 
-# upgrade.mk, which a repository's Makefile includes, against a config without
-# minphony, since the test target it requires is the including Makefile's.
+# Lints upgrade.mk with checkmake under checkmake-include.ini, which turns
+# minphony off.
 lint_extra() {
     check checkmake checkmake --config checkmake-include.ini upgrade.mk
 }

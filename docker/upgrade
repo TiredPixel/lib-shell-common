@@ -16,9 +16,10 @@ die() {
     echo "docker/upgrade: $file: $*" >&2
     exit 1
 }
-# Writes stdin to FILE, marked intent-to-add before anything is written, so git
-# add -u takes a new FILE and git reset --hard removes it, even where what feeds
-# it fails or is interrupted.
+# Writes stdin to FILE. Before writing, save creates FILE empty and marks it
+# intent-to-add with git add -N, which needs the file to exist. The mark lets
+# git add -u stage a new FILE and git reset --hard remove it, even where the
+# command piping into save fails or is interrupted.
 save() {
     : >"$1"
     git -C "$(dirname -- "$1")" add -N -- "$(basename -- "$1")"

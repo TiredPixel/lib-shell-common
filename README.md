@@ -18,7 +18,7 @@ The scripts also run these, which a repository needs wherever it runs them:
 - `helm/`: Helm 4 and kubectl
 - `terraform/`: Terraform
 
-The scripts assume POSIX utilities, and these forms beyond POSIX, some of them GNU's alone: `readlink -f`, `realpath -e`, `sort -V` and `sort -z`, `diff --label`, and `find`'s `-mindepth` and `-maxdepth`; and GNU's `nproc` and `truncate`. Of the scripts `make upgrade-pre` and `make upgrade-pin` run, `docker/upgrade` uses none of these forms, so it runs on macOS too, and `project/submodule-upgrade`, like `project/submodule-init`, uses only `readlink -f`.
+The scripts assume POSIX utilities, and these forms beyond POSIX, some of them GNU's alone: `readlink -f`, `realpath -e`, `sort -V` and `sort -z`, `diff --label`, and `find`'s `-mindepth` and `-maxdepth`; and GNU's `nproc` and `truncate`. Of the scripts that `make upgrade-pre` and `make upgrade-pin` run, `docker/upgrade` uses none of these forms, so it runs on macOS too, and `project/submodule-upgrade`, like `project/submodule-init`, uses only `readlink -f`.
 
 `make upgrade` runs on the host rather than in an image: `docker/upgrade` drives the Docker daemon, which a container would reach only through its socket, and the upgrade reads and writes the checkout's git state, which a repository's `.dockerignore` keeps out of its images.
 
@@ -153,13 +153,16 @@ A test sources `testing/harness`, which gives it the scratch directory `$test_tm
 
 ## Upgrading the library
 
-A repository's `Makefile` includes the library's upgrade targets, `upgrade.mk`, through the block below, placed after its first target, so that stays the default goal. `make upgrade` moves the submodules in `upgrade-pre`, re-pins the repository's own `Dockerfile` and workflows in `upgrade-pin`, runs any steps of its own, such as `upgrade-providers`, then builds, formats and tests in `upgrade-post` and commits the result as `Upgrade pins`; it never pushes:
+`make upgrade` runs four steps in turn. First, `upgrade-pre` moves the submodules. Next, `upgrade-pin` re-pins the repository's own `Dockerfile` and workflows. Next, each target that `UPGRADE_STEPS` names runs. These targets are the repository's own steps, such as `upgrade-providers` in the block below. Last, `upgrade-post` builds, formats and tests, then commits the result as `Upgrade pins`. `make upgrade` never pushes.
+
+A repository's `Makefile` takes these targets from the library's `upgrade.mk` through the block below. Place the block after the `Makefile`'s first target, so that target stays the default goal:
 
 ```make
 UPGRADE_STEPS = upgrade-providers
 
-# The library, checked out on a fresh clone, since make reads upgrade.mk before
-# any target runs; a checkout already there is left alone, even under make -B.
+# Checks the library out on a fresh clone, since make first runs the rule for an
+# included file that is missing. Under make -B, which runs it every time, the
+# test leaves a checkout already there alone.
 lib/shell-common/upgrade.mk:
 	test -e lib/shell-common/.git || git submodule update --init lib/shell-common
 include lib/shell-common/upgrade.mk
@@ -168,16 +171,16 @@ upgrade-providers:
 	git add -N -- .terraform.lock.hcl
 ```
 
-The settings, each set before or after the `include`:
+Each setting may go before or after the `include`:
 
 - `UPGRADE_SUBMODULES`: the submodules `upgrade-pre` checks out and moves, the library alone by default
-- `UPGRADE_HOLD`: those of them held back, with a comment saying why, which a repository that sweeps projects also gives `project/upgrade-pull` (*Working across projects*)
-- `UPGRADE_PIN_ARGS`: the files `docker/upgrade` re-pins, by default `Dockerfile` and each workflow in `.github/workflows/`, or, set empty, none
+- `UPGRADE_HOLD`: the submodules held back, each with a comment in the `Makefile` saying why. `upgrade-pre` checks out each one `UPGRADE_SUBMODULES` also names, but does not move it. A repository sweeps projects where it has a `.projects` file (*Working across projects*). In such a repository, `projects-upgrade` also passes each held submodule to `project/upgrade-pull` as `--hold`
+- `UPGRADE_PIN_ARGS`: the files `upgrade-pin` re-pins with `docker/upgrade`, by default `Dockerfile` and each workflow in `.github/workflows/`; set empty, `upgrade-pin` re-pins nothing
 - `UPGRADE_STEPS`: targets of the repository's own, run in turn after the re-pinning
 
-`upgrade-pre` refuses a tree with changes, staged or untracked included, but passes over submodules, since a sweep from a repository holding this one moves them first (*Working across projects*). It checks each submodule `UPGRADE_SUBMODULES` names out at the URL `.gitmodules` gives, so a fresh clone has them, then refuses changes inside `lib/shell-common`, since the upgrade runs it. It marks the upgrade begun in `tmp/upgrading`, which the repository's `.gitignore` keeps out by naming `/tmp/`, so `upgrade-post` runs only once one has. `project/submodule-upgrade` moves each submodule not held, fast-forward only, to the head of its own remote's default branch, and `docker/upgrade` re-pins the files named (*Pinning versions*).
+`upgrade-pre` refuses a tree with changes, staged or untracked included. The repository may itself be a project that another repository sweeps (*Working across projects*). That sweep moves the project's submodules before it runs `make upgrade` in the project. So `upgrade-pre` passes over a submodule checked out at a commit other than the one the repository records. A repository that sweeps projects refuses such a submodule instead. `upgrade-pre` then checks out each submodule `UPGRADE_SUBMODULES` names, at the URL `.gitmodules` gives, so a fresh clone has them, and refuses changes inside `lib/shell-common`, since the upgrade runs it. It then creates the file `tmp/upgrading`. `upgrade-post` refuses to run without this file, so `upgrade-post` runs only once an upgrade has begun. The repository's `.gitignore` must name `/tmp/`, so that Git ignores the file. Last, `project/submodule-upgrade` moves each submodule not held, fast-forward only, to the head of its own remote's default branch. `upgrade-pin` then re-pins the files `UPGRADE_PIN_ARGS` names with `docker/upgrade` (*Pinning versions*).
 
-`upgrade-post` commits every change to a tracked file, and each new file marked with `git add -N`, as `docker/upgrade` marks each lock it writes, but no other untracked file. A step of the repository's own marks each file it creates with `git add -N -- PATH`, as `upgrade-providers` does, so the file is committed with the pins and removed by `upgrade-discard`; on a tracked file the mark does nothing.
+`upgrade-post` commits every change to a tracked file, and each new file marked intent-to-add with `git add -N`, which Git then treats as tracked, but no other untracked file. `docker/upgrade` marks each lock file it writes this way. A step of the repository's own must likewise mark each file it creates with `git add -N -- PATH`, as `upgrade-providers` does, so the file is committed with the pins or removed by `upgrade-discard`; on a file already tracked, `git add -N` does nothing.
 
 Where a step of the repository's own stops, fix it, then rerun it and each step after it, then finish. Where the build or tests fail, fix them, then finish. To finish:
 
@@ -185,24 +188,25 @@ Where a step of the repository's own stops, fix it, then rerun it and each step 
 make upgrade-post
 ```
 
-To abandon the upgrade instead, which discards every change to a tracked file, each marked file included, so removing what `docker/upgrade` wrote, and returns each submodule to the commit the tree records:
+To abandon the upgrade instead, run `upgrade-discard`. It discards every change to a tracked file and removes each new file marked with `git add -N`. It then returns each submodule `UPGRADE_SUBMODULES` names to the commit `HEAD` records:
 
 ```sh
 make upgrade-discard
 ```
 
-An untracked file left unmarked, such as one a step wrote before it stopped, survives `upgrade-discard`, and the next `upgrade-pre` refuses until it is gone.
+`upgrade-discard` leaves each untracked file not marked with `git add -N`. A step of the repository's own leaves such a file where it stops after writing the file but before marking it. `docker/upgrade` leaves an empty one where it stops after creating a lock file but before marking it (*Pinning versions*). Delete each such file by hand. The next `upgrade-pre` refuses while one is there, unless `.gitignore` ignores it.
 
 An upgrade re-pins the workflows a repository already has and adds none, so it never adds or refreshes the review gate's workflow: a repository copies `github/review.yml` when it adopts the gate (*Setting a repository up*), and again whenever the template changes other than in its two `# TRACK USES` pins.
 
-In a repository that sweeps projects, `make upgrade` runs the sweep between `upgrade-pre` and `upgrade-pin`, and `upgrade-pre` refuses moved submodules (*Working across projects*).
+In a repository that sweeps projects, `make upgrade` runs the sweep, `projects-upgrade`, between `upgrade-pre` and `upgrade-pin` (*Working across projects*).
 
 ### Replacing removed scripts and settings
 
-An old `make upgrade` stops once it has moved the submodules, at `docker/upgrade`'s usage or at a script that is gone. Leave the submodules where it moved them, make the changes below, commit them with the moved pointers, so the library the tree records holds the `upgrade.mk` the `include` reads, then upgrade again. A repository that sweeps projects first makes them in each listed project, committed on the branch the sweep checks out there, since the sweep runs each project's own `make upgrade`. Each dropped name, and what replaces it:
+A `Makefile` written before the library had `upgrade.mk` defines its own upgrade targets. Those that run a script now gone, such as `docker/upgrade-guard`, or give `docker/upgrade` an option it no longer takes, such as `--record`, stop `make upgrade` just after it has moved the submodules. Those that do not stop it still need replacing (*Keeping a repository's own files in step*). In a repository that sweeps projects, each listed project needs the same changes, since the sweep runs each project's own `make upgrade`. Each dropped name, and what replaces it:
 
-- `docker/upgrade-guard`, `docker/upgrade-commit`, `docker/upgrade-discard`, `docker/upgrade --record RECORD`, and the upgrade targets a `Makefile` defined itself, `upgrade-check` among them: the `include` and settings *Upgrading the library* gives and, in a repository that sweeps projects, the `projects-upgrade` *Working across projects* gives
-- `STEP | docker/upgrade-record RECORD PATH...`, in a step of the repository's own: `STEP`, then `git add -N -- PATH...`, the step named in `UPGRADE_STEPS`
+- the `Makefile`'s own upgrade targets: the `include` and settings that *Upgrading the library* shows, with each step of the repository's own named in `UPGRADE_STEPS`; in a repository that sweeps projects, also the `projects-upgrade` target that *Working across projects* shows; delete the old `upgrade`, `upgrade-pre`, `upgrade-pin`, `upgrade-post`, `upgrade-check`, `upgrade-commit` and `upgrade-discard` targets and their `.PHONY` entries
+- `docker/upgrade-guard`, `docker/upgrade-commit`, `docker/upgrade-discard` and `docker/upgrade --record RECORD`, which those targets ran: as for the targets, above
+- `STEP | docker/upgrade-record RECORD PATH...`, in a step of the repository's own: `STEP`, then `git add -N -- PATH...`; name the step's target in `UPGRADE_STEPS`
 - `lib/shell-common/runner/NAME` run by path, from a wrapper `bin/NAME`, a `Makefile` or a Compose command: `bin/NAME` as a link to it beside `bin/settings`, anything a wrapper set up moving into `bin/settings`, since a runner reads the `settings` beside the path it was run as
 - `runner/format-host RUN_OPTION... -- SERVICE COMMAND...`: `docker compose run --rm RUN_OPTION... SERVICE COMMAND...`, the service mounting each directory and top-level file `COMMAND` writes, which `runner/format-host` bound by itself (*Linting and formatting a repository*)
 - `docker/build-dev-latest-nopush` and `docker/build-dev-stable-nopush`: `docker/build dev`
@@ -230,7 +234,11 @@ An old `make upgrade` stops once it has moved the submodules, at `docker/upgrade
 - `project/tag-list-origin`: `git ls-remote --refs --tags origin`
 - `github/workflows-approve`: none
 - a `workflows-approve` target in the repository's own `Makefile`: none; drop it, since the script it ran is gone
-- the review action's `app` and `checks` inputs, and `github/review-gate`'s `APP`: none, the action failing when given either; once `make upgrade-pre` has moved `lib/shell-common`, copy `github/review.yml` again, then run the steps `make upgrade` runs after `upgrade-pre`, the last of them `make upgrade-post`, which commits it with the pins, its key moving to the `review` environment (*Setting a repository up*); once that is merged, delete the repository's own `REVIEW_APP_PRIVATE_KEY` secret and the `REVIEW_GATE_CHECKS` variable, and drop from the ruleset any check `checks` named, which nothing posts
+- the review action's `app` and `checks` inputs, and `github/review-gate`'s `APP`: none; the action fails when given either, so copy the template again during the upgrade, as set out below this list
+
+A repository whose review workflow gives the action `app` or `checks` copies `github/review.yml` again during the upgrade. Run the upgrade's steps one at a time in place of `make upgrade`. First, run `make upgrade-pre`, then, in a repository that sweeps projects, `make projects-upgrade`. Next, copy `github/review.yml` to `.github/workflows/review.yml` (*Setting a repository up*). Then run `make upgrade-pin`, each target that `UPGRADE_STEPS` names, and `make upgrade-post`. `upgrade-pin` re-pins the new copy, and `upgrade-post` commits it with the pins as `Upgrade pins`.
+
+The new copy reads the review app's private key from the secret `REVIEW_APP_PRIVATE_KEY` of the `review` environment. Store the key there before the `Upgrade pins` commit is merged (*Setting a repository up*). Once the `Upgrade pins` commit is merged, delete the repository secret `REVIEW_APP_PRIVATE_KEY`; the `review` environment keeps its own secret of that name. Also delete the variable `REVIEW_GATE_CHECKS`, and drop from the ruleset each check that `checks` named, since nothing posts those checks now.
 
 ### Passing the checks an upgrade adds
 
@@ -250,7 +258,7 @@ A build takes its cache from the branch's own images and, in a pull request, its
 
 An upgrade never edits these files, so a repository brings them into line by hand at its next upgrade:
 
-- the `Makefile` includes `upgrade.mk` in place of upgrade targets of its own, as *Upgrading the library* gives, once an upgrade has moved the library to a commit holding it, and in a repository that sweeps projects, its `projects-upgrade` is as *Working across projects* gives it
+- the `Makefile` includes `upgrade.mk` in place of upgrade targets of its own, as *Upgrading the library* shows. The `include` reads `upgrade.mk` from the library, so make this change only once an upgrade has moved the library to a commit that holds the file. Where the old targets stop that upgrade, make the change before running `make upgrade` again (*Replacing removed scripts and settings*). Otherwise, make it once that upgrade has committed. In a repository that sweeps projects, `projects-upgrade` also matches the target *Working across projects* shows
 - `.dockerignore` lets `lib/shell-common` and `.github` into the image, since `make lint` and `make test` run in it, and keeps out every dot path at any depth, those below a directory it lets in included (*Building and pushing images*)
 - the Compose service `bin/format` runs in has no network, mounts `.github` where the repository has workflows, and mounts each make file inside a mounted directory again read-only (*Linting and formatting a repository*)
 - `.hadolint.yaml` ignores none of DL3013, DL3016 and DL3028 (*Locking Python and npm tools*)
@@ -260,7 +268,7 @@ An upgrade never edits these files, so a repository brings them into line by han
 
 ## Pinning versions
 
-`docker/upgrade [FILE...]` re-pins each `# TRACK` comment line of each file named, `Dockerfile` by default, and rewrites the file in place where a pin moved. It marks each lock file with `git add -N` before writing it, so `git add -u` stages a new one and `git reset --hard` removes it, even where what feeds it fails or is interrupted; a lock under a path `.gitignore` ignores therefore fails the run, since `git add -N` refuses it. `--workflows` before the files changes nothing. The run fails where a file named or its `FILE.lock` is a symbolic link, or `FILE.lock` is or holds a submodule, which would keep the lock it pins. A `# TRACK` line not of these forms, or a comment such as `# track from` that reads as a mistyped one, fails the run, as does one that finds nothing, matches no line or tracks what another already does:
+`docker/upgrade [FILE...]` re-pins each `# TRACK` comment line of each file named, `Dockerfile` by default, and rewrites the file in place where a pin moved. Before writing each file under `FILE.lock/`, it creates the file empty, then marks it intent-to-add with `git add -N`. Once the file is marked, Git treats it as tracked: `git add -u` stages a new lock file, and `git reset --hard` removes it, even where the command producing its content fails or is interrupted. A run that stops after creating the file but before marking it leaves the empty file unmarked, and `git reset --hard` leaves it in place. `git add -N` refuses a path `.gitignore` ignores, so a lock under such a path fails the run and leaves its empty file. `--workflows` before the files changes nothing. The run fails where a file named or its `FILE.lock` is a symbolic link, or `FILE.lock` is or holds a submodule, which would keep the lock it pins. A `# TRACK` line not of these forms, or a comment such as `# track from` that reads as a mistyped one, fails the run, as does one that finds nothing, matches no line or tracks what another already does:
 
 - `# TRACK FROM IMAGE:TAG`: each `FROM IMAGE`, in any case, with or without options such as `--platform` before it, takes `IMAGE@DIGEST`, the digest `docker pull IMAGE:TAG` gives now; any other `FROM` of `IMAGE`, such as one with no tag, and any `FROM` continued over lines fail the run
 - `# TRACK ARG VAR github:OWNER/REPO[@VERSION]`: `ARG VAR=` takes the tag of the repository's latest GitHub release, its leading `v` dropped, or with `@VERSION` the highest of its tags that is `VERSION` or starts with it and a dot, a pre-release never (*Holding a pin back*)
@@ -812,14 +820,14 @@ projects-upgrade-post:
 	lib/shell-common/project/stop
 ```
 
-Where one project's upgrade stops the sweep, finish that project with its own `make upgrade-post` once fixed, then resume from the next listed project, or, where it was the last, run only the second line:
+Where one project's upgrade stops the sweep, fix that project. Its `make upgrade` runs `upgrade-pre`, `upgrade-pin`, each target the project's `UPGRADE_STEPS` names, then `upgrade-post`, in that order. In the project, rerun the target that stopped with `make TARGET`, then each target after it. Then resume the sweep from the next listed project, or, where the stopped project was the last listed, run only the second line:
 
 ```sh
 lib/shell-common/project/each-without-project --from web make upgrade
 make projects-upgrade-post
 ```
 
-Its `make upgrade`, seeing `.projects`, runs `projects-upgrade` after `upgrade-pre`, which here refuses moved submodules too, and re-pins the repository's own files only after it, since `project/upgrade-pull` pulls the repository, and the pull would refuse a change to a file the re-pinning has just written. The sweep's start and stop then run the repository's own services on the old pins; `upgrade-post` builds, formats and tests the new ones, and commits all but the listed projects' moved pointers, which point at their unpushed sweep commits until a release pushes the projects and commits the pointers as `Release TAG` (*Releasing*). Where a listed project's upgrade stops the sweep, `make upgrade-pin`, each step of the repository's own and `make upgrade-post`, the rest of `upgrade`, run once the resumed sweep completes.
+Because the repository holding the projects has a `.projects` file, its `make upgrade` runs `projects-upgrade` after `upgrade-pre`, and `upgrade-pin` only once `projects-upgrade` is done, since `project/upgrade-pull` pulls the repository and would refuse a change to a file the re-pinning had written. Its `upgrade-pre` refuses a submodule checked out at a commit other than the one the repository records, as well as other changes (*Upgrading the library*). The sweep's start and stop then run the repository's own services on the old pins; `upgrade-post` builds, formats and tests the new ones, and commits all but the listed projects' moved pointers, which point at their unpushed sweep commits until a release pushes the projects and commits the pointers as `Release TAG` (*Releasing*). Where a listed project's upgrade stopped the sweep, finish the repository's own upgrade by hand once the commands above complete: run `make upgrade-pin`, each target its `UPGRADE_STEPS` names, then `make upgrade-post`.
 
 ## Releasing
 
@@ -977,7 +985,7 @@ make build
 
 ### Upgrading
 
-`make upgrade` refuses a tree with changes, re-pins each `# TRACK` line in the `Dockerfile`, the workflows and `github/review.yml` (*Pinning versions*), then builds, formats, tests and commits the result as `Upgrade pins`, through the `upgrade.mk` a repository includes (*Upgrading the library*). It commits no untracked file but the locks `docker/upgrade` marks, and never pushes:
+`make upgrade` refuses a tree with changes, re-pins each `# TRACK` line in the `Dockerfile`, the workflows and `github/review.yml` (*Pinning versions*), then builds, formats, tests and commits the result as `Upgrade pins`. It runs the targets of `upgrade.mk`, which this repository's `Makefile` includes. Another repository includes the same file as `lib/shell-common/upgrade.mk` (*Upgrading the library*). `make upgrade` commits no untracked file but the locks `docker/upgrade` marks, and never pushes:
 
 ```sh
 make upgrade
@@ -989,7 +997,7 @@ Where the build or tests fail, fix them, then finish the upgrade:
 make upgrade-post
 ```
 
-To abandon the upgrade instead, `make upgrade-discard` discards every change to a tracked file, the locks `docker/upgrade` marked included:
+To abandon the upgrade instead, `make upgrade-discard` discards every change to a tracked file and removes each new lock file `docker/upgrade` marked intent-to-add with `git add -N`:
 
 ```sh
 make upgrade-discard
