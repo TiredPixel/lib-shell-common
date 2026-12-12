@@ -37,12 +37,21 @@ runs:
         fi
       shell: bash -Eeuo pipefail -O inherit_errexit -O failglob {0}
     - env:
+        ACTION: ${{ github.event.action }}
         GH_TOKEN: ${{ inputs.token }}
+        HEAD: ${{ github.event.pull_request.head.sha }}
         NUMBER: ${{ github.event.number || github.event.issue.number }}
         REPO: ${{ github.repository }}
       name: Post review checks
       run: |
-        "$GITHUB_ACTION_PATH/../review-gate" "$REPO" "$NUMBER"
+        # The head the pull request closed on, in the run for its close alone,
+        # so a later event on it fails no pass an open one on that head has
+        # earned since.
+        left=
+        if [ "$ACTION" = closed ]; then
+            left=$HEAD
+        fi
+        "$GITHUB_ACTION_PATH/../review-gate" "$REPO" "$NUMBER" ${left:+"$left"}
       # Strict as the gate is, which GitHub's default shell is not; a composite
       # action's run step takes no default, so names its own.
       shell: bash -Eeuo pipefail -O inherit_errexit -O failglob {0}

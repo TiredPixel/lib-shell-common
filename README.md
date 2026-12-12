@@ -269,7 +269,7 @@ These checks are new or stricter:
 - the `project/` scripts refuse a submodule URL or fetch over `http://` or `git://`, the `terraform/` scripts a module source over either, and `helm/upgrade` a chart repository URL not starting `https://`
 - `project/submodule-init` and `project/submodule-upgrade`, and so a sweep, refuse a submodule whose remote, the one `clone.defaultRemoteName` names there, `origin` by default, is not at the URL `.gitmodules` names: set it there with `git remote set-url NAME URL` or, where a clone made before the key was set still names its remote `origin`, rename it with `git remote rename origin NAME`
 - `docker/upgrade` refuses a named file, or its `FILE.lock`, that is a symbolic link, a `FROM` continued over lines in a file with a `# TRACK FROM`, and a lock whose image lacks pip or npm and has neither apt-get nor dnf to install it, as an Alpine or UBI minimal image may
-- the review gate fails a head Codex submitted a findings review on until a new commit, whatever Codex posts after, fails until Codex's next review once Codex posts its failure comment or a comment the gate does not know, and fails a pull request for good once a Codex comment other than a review comment is deleted, or a Codex comment, review or review comment is edited by anyone else, so the change moves to a new pull request, the old one closed; once one of two open pull requests on a head closes, the other's checks move only at its next event, such as a comment
+- the review gate fails a head Codex submitted a findings review on until a new commit, whatever Codex posts after, fails until Codex's next review once Codex posts its failure comment or a comment the gate does not know, and fails a pull request for good once a Codex comment other than a review comment is deleted, or a Codex comment, review or review comment is edited by anyone else, so the change moves to a new pull request, the old one closed; once a pull request closes, the review checks on its head fail, another open pull request's on that head until its next event, such as a comment
 
 A build takes its cache from the branch's own images and, in a pull request, its base branch's (*Building and pushing images*), not from the `latest`, `testing` and `stable` images whatever the branch, so the first CI builds after upgrading run colder.
 
@@ -283,6 +283,7 @@ An upgrade never edits these files, so a repository brings them into line by han
 - `.hadolint.yaml` ignores none of DL3013, DL3016 and DL3028 (*Locking Python and npm tools*)
 - each `apt-get` or `dnf` install of distribution packages installs a lock (*Locking distribution packages*), after which `.hadolint.yaml` ignores neither DL3008 nor DL3041
 - a locked npm tool installs with no network from a stage that downloads it (*Installing a locked npm tool*)
+- `.github/workflows/review.yml` runs on `closed` too, as `github/review.yml` does: copy the template again (*Setting a repository up*)
 
 ## Pinning versions
 
@@ -620,11 +621,13 @@ On a push, a run checks only the commits that push added, so commits whose run f
 
 ## Gating merges on reviews
 
-`github/review-gate OWNER/REPO NUMBER` posts the check runs `review/codex/code` and `review/codex/security` on the head commit of a pull request, from what Codex has posted on it, so a ruleset requiring them blocks a merge until each review is clean on the latest commit. Each run reads the pull request afresh and posts those the base branch's rules require, and none where they require neither. Each check waits while Codex has made no review of the head or one is running, or while another open pull request shares the head. It passes once Codex's review of its kind comes back clean on the head, and otherwise fails, including:
+`github/review-gate OWNER/REPO NUMBER [LEFT]` posts the check runs `review/codex/code` and `review/codex/security` on the head commit of a pull request, from what Codex has posted on it, so a ruleset requiring them blocks a merge until each review is clean on the latest commit. Each run reads the pull request afresh and posts those the base branch's rules require, and none where they require neither. Each check waits while Codex has made no review of the head or one is running, or while another open pull request shares the head. It passes once Codex's review of its kind comes back clean on the head, and otherwise fails, including:
 
 - until a new commit, once Codex submits a review with findings on the head, whatever it posts after
 - until Codex's next review, once Codex posts its failure comment or a comment the gate does not know
 - for good, once anyone deletes a Codex comment other than a review comment, whose deletion GitHub does not show, or someone else edits a Codex comment, review or review comment, since what Codex posts is the review's record, or once the pull request's base changes, since a review read the diff against the base of its time; a new pull request is the remedy
+
+Given `LEFT`, a commit the pull request left, as the action passes the head it closed on in the run for its close alone, the gate first fails the checks there, which a pull request opened on that commit would otherwise carry; another open pull request's on that commit fail until its next event.
 
 The details, and the windows the gate cannot close, are at the top of `github/review-gate`.
 
@@ -657,7 +660,7 @@ Copy the workflow:
 cp lib/shell-common/github/review.yml .github/workflows/review.yml
 ```
 
-GitHub runs a `pull_request_target` or `issue_comment` workflow only from the default branch, so the gate starts once the copy reaches it. The workflow runs, always from the default branch's code, never the pull request's, when a pull request is opened, reopened, edited, marked ready for review or pushed to, and when a comment on it is created, edited or deleted.
+GitHub runs a `pull_request_target` or `issue_comment` workflow only from the default branch, so the gate starts once the copy reaches it. The workflow runs, always from the default branch's code, never the pull request's, when a pull request is opened, reopened, edited, marked ready for review, pushed to or closed, and when a comment on it is created, edited or deleted.
 
 That is why the gate takes `pull_request_target` rather than `pull_request`: under `pull_request`, GitHub runs the pull request's own copy of the workflow, which its author could change to take the review app's key, and gives a pull request from a fork no secrets at all.
 
