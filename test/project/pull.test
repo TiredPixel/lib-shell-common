@@ -208,13 +208,34 @@ expect_failure http-url-nested
 expect http-url-nested "deep's remote" \
     "$(git -C "$w/app/lib/deep" remote get-url origin)" "$w/deep.git"
 
-# An http:// remote is refused rather than fetched unencrypted.
+# So is one in a submodule's .gitmodules missing from its work tree, read, as
+# git submodule sync reads it, from its index.
 fixture
-git -C "$w/app" remote set-url origin http://127.0.0.1:9/app.git
+git -C "$w/app/lib" config -f .gitmodules submodule.deep.url \
+    http://127.0.0.1:9/deep
+git -C "$w/app/lib" add .gitmodules
+rm "$w/app/lib/.gitmodules"
 run
-expect_failure http-fetch
-grep -qF "transport 'http' not allowed" "$w/err" ||
-    test_fail http-fetch "http allowed: $(output)"
+expect_failure missing-nested
+expect missing-nested "deep's remote" \
+    "$(git -C "$w/app/lib/deep" remote get-url origin)" "$w/deep.git"
+
+# An http://, git:// or ftp:// remote, plainly or behind a transport, is refused
+# rather than fetched unencrypted.
+while IFS='|' read -r url refusal; do
+    fixture
+    git -C "$w/app" remote set-url origin "$url"
+    run
+    expect_failure "fetch $url"
+    grep -qF "$refusal" "$w/err" ||
+        test_fail "fetch $url" "fetch allowed: $(output)"
+done <<'EOF'
+http://127.0.0.1:9/app.git|transport 'http' not allowed
+git://127.0.0.1:9/app.git|transport 'git' not allowed
+ftp://127.0.0.1:9/app.git|transport 'ftp' not allowed
+https::ftp://127.0.0.1:9/app.git|Protocol "ftp" disabled
+ftps::ftp://127.0.0.1:9/app.git|Protocol "ftp" disabled
+EOF
 
 # Any argument is a usage error.
 test_usage argument project/pull "$pull" x
