@@ -306,6 +306,45 @@ rm "$w/app.git/hooks/update"
 run latest 1.2
 expect_release resumed
 
+# Fetches and pushes take the project/ scripts' git settings, so a project's own
+# remote over http:// is refused, not contacted.
+for push in '' --push; do
+    fixture
+    git -C "$w/app/lib" remote set-url ${push:+"$push"} origin \
+        http://127.0.0.1:9/lib
+    run --check latest 1.2
+    expect_failure "http${push}"
+    grep -qF "transport 'http' not allowed" "$w/err" ||
+        test_fail "http${push}" "stderr lacks the refusal: $(output)"
+done
+
+# Fetches leave submodules alone, so a release contacts no submodule's remote,
+# here an unreachable one over http:// that fetching app's branch other, which
+# moves dep's pointer, would otherwise fetch from.
+fixture
+git -C "$w/app/dep" remote set-url origin http://127.0.0.1:9/dep
+upcommit dep two
+git -C "$w/app.up" switch -q -c other
+git -C "$w/app.up/dep" pull -q
+git -C "$w/app.up" commit -qam dep
+git -C "$w/app.up" push -q -u origin other
+run --check latest 1.2
+expect submodule-fetch-check status "$rc" 0
+run latest 1.2
+expect_release submodule-fetch
+
+# The dry run pushes no submodule whatever push.recurseSubmodules says, so it
+# contacts no submodule's remote, here an unreachable one over http:// lacking
+# the commit app records for dep, on the branch app is on, as on-demand needs.
+fixture
+git -C "$w/app/dep" switch -q -C latest
+git -C "$w/app/dep" commit -q --allow-empty -m unpushed
+git -C "$w/app" commit -qm dep dep
+git -C "$w/app/dep" remote set-url origin http://127.0.0.1:9/dep
+git -C "$w/app" config push.recurseSubmodules on-demand
+run --check latest 1.2
+expect push-recurse status "$rc" 0
+
 # Each project releases to the remote clone.defaultRemoteName names there, set
 # here in app and lib alone.
 fixture

@@ -14,6 +14,9 @@ shopt -s inherit_errexit failglob
 
 prog=project/release
 dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+source "$dir/git-settings"
+# Exported, so each project's fetches and pushes take the git settings too.
+export -f git
 
 check=
 if [ "${1:-}" = --check ]; then
@@ -65,9 +68,13 @@ fi
 # cut short; and a tag not on the commit to release, HEAD unless a pointer
 # moved, as another release's, or failing git verify-tag, as one pushed by
 # someone else. Fetch refuses a tag on its own remote that differs from the one
-# here.
-# shellcheck disable=SC2016 # Expanded by the sh each runs.
-"$dir/each" sh -ec 's=$(git status --porcelain -unormal --ignore-submodules=all)
+# here. Fetches leave submodules alone, as a release needs nothing from their
+# remotes.
+# shellcheck disable=SC2016 # Expanded by the bash each runs.
+"$dir/each" bash -c '
+    set -Eeuo pipefail
+    shopt -s inherit_errexit failglob
+    s=$(git status --porcelain -unormal --ignore-submodules=all)
     [ -z "$s" ] || {
         echo "$0: $PWD: uncommitted work, so commit or discard it first:"
         printf "%s\n" "$s" | sed "s|^|$0: |"
@@ -79,8 +86,8 @@ fi
         [ ! -e "$g/$f" ] ||
             { echo "$0: $PWD: $f: an operation is in progress" >&2; exit 1; }
     done
-    git fetch -q --tags "$(git config --get --default origin \
-        clone.defaultRemoteName)"
+    git fetch -q --no-recurse-submodules --tags "$(git config --get \
+        --default origin clone.defaultRemoteName)"
     t=$(git rev-parse -q --verify "refs/tags/$1^{commit}") || exit 0
     [ "$t" = "$(git rev-parse HEAD)" ] && git verify-tag "$1" &&
         git diff --quiet --ignore-submodules=dirty HEAD && exit
@@ -118,13 +125,23 @@ if [ -n "$s" ]; then
     printf '%s\n' "$prog: ${s//$'\n'/$'\n'$prog: }" >&2
 fi
 
-# Fetch refuses a BRANCH its own remote lacks.
-# shellcheck disable=SC2016 # Expanded by the sh each runs.
-"$dir/each" sh -ec 'git fetch -q "$(git config --get --default origin \
-    clone.defaultRemoteName)" "refs/heads/$1"' sh "$branch"
-# shellcheck disable=SC2016 # Expanded by the sh each runs.
-"$dir/each" sh -ec 'git push -q --dry-run "$(git config --get --default \
-    origin clone.defaultRemoteName)" "HEAD:refs/heads/$1"' sh "$branch"
+# Fetch refuses a BRANCH its own remote lacks. The dry run neither pushes
+# submodules, whatever push.recurseSubmodules says, nor checks they are pushed,
+# which the push does once the projects before it are: a release run again after
+# a failure can hold a Release commit pointing at a project not yet pushed.
+# shellcheck disable=SC2016 # Expanded by the bash each runs.
+"$dir/each" bash -c '
+    set -Eeuo pipefail
+    shopt -s inherit_errexit failglob
+    git fetch -q --no-recurse-submodules "$(git config --get --default origin \
+        clone.defaultRemoteName)" "refs/heads/$1"' bash "$branch"
+# shellcheck disable=SC2016 # Expanded by the bash each runs.
+"$dir/each" bash -c '
+    set -Eeuo pipefail
+    shopt -s inherit_errexit failglob
+    git push -q --dry-run --no-recurse-submodules "$(git config --get \
+        --default origin clone.defaultRemoteName)" "HEAD:refs/heads/$1"' \
+    bash "$branch"
 [ -z "$check" ] || exit 0
 
 # Each path named, unlike -a or ., commits a pointer whatever
@@ -137,8 +154,10 @@ fi
 # shellcheck disable=SC2016 # Expanded by the sh each runs.
 "$dir/each" sh -ec 't=$(git rev-parse -q --verify "refs/tags/$1^{commit}") &&
     [ "$t" = "$(git rev-parse HEAD)" ] || git tag -s "$1" -m "$1"' sh "$tag"
-# shellcheck disable=SC2016 # Expanded by the sh each runs.
-"$dir/each" sh -ec 'git push --atomic --no-follow-tags \
-    --recurse-submodules=check "$(git config --get --default origin \
-    clone.defaultRemoteName)" "refs/tags/$1" "HEAD:refs/heads/$2"' \
-    sh "$tag" "$branch"
+# shellcheck disable=SC2016 # Expanded by the bash each runs.
+"$dir/each" bash -c '
+    set -Eeuo pipefail
+    shopt -s inherit_errexit failglob
+    git push --atomic --no-follow-tags --recurse-submodules=check \
+        "$(git config --get --default origin clone.defaultRemoteName)" \
+        "refs/tags/$1" "HEAD:refs/heads/$2"' bash "$tag" "$branch"
