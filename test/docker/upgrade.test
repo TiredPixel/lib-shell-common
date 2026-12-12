@@ -17,12 +17,39 @@ fixtures=$root/test/fixtures/docker/upgrade
 
 # Pulls give the digest sha256:dTAG; runs run the script in ../tmp/NAME, where
 # fakes of python3 and npm give pip's report and npm's lock for the one SPEC.
+# A distribution lock's container is c-ARCH, its database a tar of one file
+# naming it and the path; its resolver, given -i and its own script, echoes the
+# platform, its arguments and what it reads, a Debian one then two of its runs,
+# and fails for the package fail.
 # shellcheck disable=SC2016 # Expanded by the fake.
 test_stub docker 'case "$1 ${8-} ${11-}" in
 "pull "*) echo "${2##*:}: Pulling from x" && echo "Digest: sha256:d${2##*:}" ;;
 "run /tmp/md docker.io/library/debian@sha256:d13" | \
     "run /tmp/js docker.io/library/node@sha256:d24")
     mkdir -p "..$8" && cd "..$8" && exec sh -c "${13}" "${@:14}" ;;
+"version "*) echo arm64 ;;
+"create "*) echo "c-${3#linux/}" ;;
+"cp "*)
+    d=$(dirname "$0")/../cp && mkdir -p "$d" && printf "db %s\n" "$2" >"$d/db"
+    tar -cf - -C "$d" db ;;
+"rm "*) ;;
+"run --entrypoint -c")
+    [ "$2" = -i ] || exit 2
+    case "${10} ${14}" in
+    "docker.io/library/debian@sha256:d13 sources")
+        [[ ${12} == *"apt-get -q \$o update"* ]] || exit 2
+        echo "$7 sources ${15} / ${16}" ;;
+    "docker.io/library/debian@sha256:d13 lock")
+        [[ ${12} == *"apt-get -q \$o update"* ]] || exit 2
+        [[ " ${*:18} " != *" fail "* ]] || exit 1
+        echo "$7 lock ${15} / ${16} ${17} ${*:18} < $(cat)"
+        echo "run debian 20200102T000000Z" && echo "run debian-security 20190202T000000Z" ;;
+    "docker.io/library/fedora@sha256:d44 "*)
+        [[ ${12} == *"rpm -K"* ]] || exit 2
+        [[ ${15} == *"&protocol=https"* ]] || exit 2
+        echo "$7 ${14} ${16} ${*:17} < $(cat)" ;;
+    *) exit 2 ;;
+    esac ;;
 *) exit 2 ;;
 esac'
 test_stub pip3
@@ -32,7 +59,7 @@ test_stub python3 'case $* in
 "-m pip --version") echo "pip 22.0.2 from /usr/lib/python3/dist-packages/pip" ;;
 "-m pip install "*" --index-url=https://pypi.org/simple/ --upgrade pip>=22.2")
     touch upgraded ;;
-"-m pip install "*" --report - mdformat")
+"-m pip install "*" --report - mdformat~=1.0")
     [ -e upgraded ]
     echo "{\"install\": [{\"metadata\": {\"name\": \"mdformat\",
         \"version\": \"1.0\"}}, {\"metadata\": {\"name\": \"Markdown_It.Py\",
@@ -43,7 +70,7 @@ test_stub python3 'case $* in
 *) exit 2 ;;
 esac'
 # shellcheck disable=SC2016 # Expanded by the fake.
-test_stub npm '[[ "$*" == "install "*" --ignore-scripts prettier@3.0.0" ]]
+test_stub npm '[[ "$*" == "install "*" --ignore-scripts prettier@^3" ]]
 echo "{\"packages\": {\"\": {\"dependencies\": {\"prettier\": \"3.0.0\"}}}}" \
     >package-lock.json'
 
@@ -64,6 +91,11 @@ case $* in
     # More than a pipe holds, so a reader that stops at its line fails curl.
     seq -f "%g  pad" 100000 ;;
 "$https -L --url https://dl.test/1.0/raw.gz") printf raw ;;
+"$https --url https://snapshot.debian.org/mr/timestamp/?archive=debian&after="*)
+    echo "{\"result\": {\"debian\": [\"20200101T000000Z\", \"20200102T000000Z\",
+        \"20991231T000000Z\"]}}" ;;
+"$https --url https://snapshot.debian.org/mr/timestamp/?archive=debian-security&after="*)
+    echo "{\"result\": {\"debian-security\": [\"20200102T000000Z\"]}}" ;;
 "$https -L --fail-early --config -")
     [ "$(cat)" = "url = https://pypi.org/pypi/mdformat/1.0/json
 url = https://pypi.org/pypi/Markdown_It.Py/4.0/json" ]
@@ -77,6 +109,9 @@ test_stub git '[ "${GIT_ALLOW_PROTOCOL-}" = https ] || exit 2
 case $* in
 "ls-remote --sort=refname https://github.com/o/a refs/heads/v1 refs/tags/v1 refs/tags/v1^{}")
     printf "%s\trefs/%s\n" 1 heads/v1 2 tags/v1 3 "tags/v1^{}" ;;
+"ls-remote --tags --refs https://github.com/o/tool")
+    printf "%s\trefs/tags/%s\n" 1 v1.2 2 v1.2.3 3 v1.2.10 4 v1.20.0 5 v1.2.11-rc1 \
+        6 1.3.0 ;;
 "ls-remote --sort=refname https://github.com/o/b refs/heads/main refs/tags/main refs/tags/main^{}")
     printf "%s\trefs/%s\n" 4 heads/main 5 tags/x/refs/heads/main ;;
 "-C . ls-files -s -- Dockerfile.lock") exec '"$(printf %q "$git")"' "$@" ;;
@@ -177,6 +212,17 @@ test_check mistyped 1 "" "docker/upgrade: Dockerfile:2:  #Track FROM x:1
 docker/upgrade: Dockerfile: the TRACK line above is mistyped or fetches other than https://" \
     "$upgrade"
 
+# A version prefix on a github: pin takes the highest plain version under it,
+# never a longer number or a pre-release; a prefix not a version is refused.
+printf '%s\n' "# TRACK ARG V github:o/tool@1.2" "ARG V=0" >Dockerfile
+test_check github-prefix 0 "" "" "$upgrade"
+holds github-prefix Dockerfile <<<"# TRACK ARG V github:o/tool@1.2
+ARG V=1.2.10"
+printf '%s\n' "# TRACK ARG V github:o/tool@v1.2" "ARG V=0" >Dockerfile
+test_check github-v 1 "" "docker/upgrade: Dockerfile:1:# TRACK ARG V github:o/tool@v1.2
+docker/upgrade: Dockerfile: the TRACK line above is mistyped or fetches other than https://" \
+    "$upgrade"
+
 # Refused before any fetch, so none can pass curl an option.
 printf '%s\n' "# TRACK ARG X sha256:-K./curl.cfg" "ARG X=1" >Dockerfile
 test_check option-url 1 "" "docker/upgrade: Dockerfile:1:# TRACK ARG X sha256:-K./curl.cfg
@@ -249,6 +295,112 @@ test_check linked-file 1 "" \
     "docker/upgrade: Dockerfile: it or its .lock is a symbolic link" "$upgrade"
 rm Dockerfile
 mv real Dockerfile
+
+# Each architecture's database copied out of its variant and resolved in the
+# daemon's own, against the newest runs an hour old and, for a held version,
+# the runs the lock named before; the sources keep an older run only while a
+# file comes from it.
+printf '%s\n' "# TRACK FROM docker.io/library/debian:13" \
+    "# TRACK LOCK tools debian:git debian:jq=1.0-1" \
+    "FROM docker.io/library/debian:13" >Dockerfile
+mkdir -p Dockerfile.lock/tools
+printf '%s\n' "URIs: https://snapshot.debian.org/archive/debian/20190101T000000Z" \
+    "URIs: https://snapshot.debian.org/archive/debian-security/20190202T000000Z" \
+    >Dockerfile.lock/tools/snapshot.sources
+: >"$test_tmp/docker.calls"
+test_check debian-lock 0 "" "$pulled" "$upgrade"
+runs="20200102T000000Z 20190101T000000Z / 20200102T000000Z 20190202T000000Z"
+holds debian-sources Dockerfile.lock/tools/snapshot.sources \
+    <<<"linux/arm64 sources 20200102T000000Z / 20200102T000000Z 20190202T000000Z"
+for arch in amd64 arm64; do
+    holds "debian-$arch" "Dockerfile.lock/tools/$arch" <<<"linux/arm64 lock $runs \
+$arch git jq=1.0-1 < db c-$arch:/var/lib/dpkg/status"
+done
+grep -v '^run ' "$test_tmp/docker.calls" >"$test_tmp/docker.calls.new"
+mv "$test_tmp/docker.calls.new" "$test_tmp/docker.calls"
+printf -v version 'version -f %q' '{{.Server.Arch}}'
+test_calls debian-calls docker "pull docker.io/library/debian:13" "$version" \
+    "create --platform linux/amd64 docker.io/library/debian@sha256:d13" \
+    "cp c-amd64:/var/lib/dpkg/status -" "rm c-amd64" \
+    "create --platform linux/arm64 docker.io/library/debian@sha256:d13" \
+    "cp c-arm64:/var/lib/dpkg/status -" "rm c-arm64"
+
+# With nothing held, the newest runs alone, whatever the lock named before.
+printf '%s\n' "# TRACK FROM docker.io/library/debian:13" \
+    "# TRACK LOCK tools debian:git" "FROM docker.io/library/debian:13" >Dockerfile
+test_check debian-unheld 0 "" "$pulled" "$upgrade"
+holds debian-unheld Dockerfile.lock/tools/arm64 <<<"linux/arm64 lock \
+20200102T000000Z / 20200102T000000Z arm64 git < db c-arm64:/var/lib/dpkg/status"
+
+# A resolve that fails stops the run, its container removed.
+printf '%s\n' "# TRACK FROM docker.io/library/debian:13" \
+    "# TRACK LOCK tools debian:fail" "FROM docker.io/library/debian:13" >Dockerfile
+: >"$test_tmp/docker.calls"
+test_check debian-fail 1 "" "$pulled
+docker/upgrade: Dockerfile: # TRACK LOCK tools debian:fail failed to resolve for amd64" \
+    "$upgrade"
+grep -q '^rm c-amd64$' "$test_tmp/docker.calls" ||
+    test_fail debian-fail "its container was not removed"
+
+# Fedora's Updates Archive while resolving only where a spec gives a version or
+# pattern, which dnf takes as written.
+printf '%s\n' "# TRACK FROM docker.io/library/fedora:44" \
+    "# TRACK LOCK tools fedora:git fedora:jq-1:1.0-1.fc44" \
+    "FROM docker.io/library/fedora:44" >Dockerfile
+test_check fedora-lock 0 "" "44: Pulling from x
+Digest: sha256:d44" "$upgrade"
+db=/usr/lib/sysimage/rpm/rpmdb.sqlite
+holds fedora-amd64 Dockerfile.lock/tools/amd64 \
+    <<<"linux/arm64 x86_64 fedora updates updates-archive git jq-1:1.0-1.fc44 < db c-amd64:$db"
+holds fedora-arm64 Dockerfile.lock/tools/arm64 \
+    <<<"linux/arm64 aarch64 fedora updates updates-archive git jq-1:1.0-1.fc44 < db c-arm64:$db"
+holds fedora-repo Dockerfile.lock/tools/fedora.repo <<'EOF'
+[fedora]
+name=Fedora $releasever $basearch
+metalink=https://mirrors.fedoraproject.org/metalink?repo=fedora-$releasever&arch=$basearch&protocol=https
+countme=0
+gpgcheck=1
+
+[updates]
+name=Fedora $releasever $basearch updates
+metalink=https://mirrors.fedoraproject.org/metalink?repo=updates-released-f$releasever&arch=$basearch&protocol=https
+countme=0
+gpgcheck=1
+
+[updates-archive]
+name=Fedora $releasever $basearch updates archive
+baseurl=https://fedoraproject-updates-archive.fedoraproject.org/fedora/$releasever/$basearch/
+cost=10000
+countme=0
+gpgcheck=1
+EOF
+printf '%s\n' "# TRACK FROM docker.io/library/fedora:44" "# TRACK LOCK tools fedora:git" \
+    "FROM docker.io/library/fedora:44" >Dockerfile
+test_check fedora-unheld 0 "" "44: Pulling from x
+Digest: sha256:d44" "$upgrade"
+holds fedora-unheld Dockerfile.lock/tools/arm64 \
+    <<<"linux/arm64 aarch64 fedora updates git < db c-arm64:$db"
+printf '%s\n' "# TRACK FROM docker.io/library/fedora:44" "# TRACK LOCK tools fedora:jq-1.8*" \
+    "FROM docker.io/library/fedora:44" >Dockerfile
+test_check fedora-pattern 0 "" "44: Pulling from x
+Digest: sha256:d44" "$upgrade"
+holds fedora-pattern Dockerfile.lock/tools/arm64 \
+    <<<"linux/arm64 aarch64 fedora updates updates-archive jq-1.8* < db c-arm64:$db"
+
+# Refused before any fetch: an option, a version not starting with a digit, a
+# Fedora spec not in dnf's own form, and two registries.
+for spec in debian:-oDebug::NoLocking=1 debian:jq=v1 fedora:jq=1.0 fedora:jq:1 \
+    fedora:-x pypi:mdformat@https://x.test/m.whl pypi:./m npm:snazzy@github:o/r \
+    npm:snazzy@o/r; do
+    printf '%s\n' "# TRACK LOCK x $spec" >Dockerfile
+    test_check "lock-$spec" 1 "" "docker/upgrade: Dockerfile:1:# TRACK LOCK x $spec
+docker/upgrade: Dockerfile: the TRACK line above is mistyped or fetches other than https://" \
+        "$upgrade"
+done
+printf '%s\n' "# TRACK FROM docker.io/library/debian:13" \
+    "# TRACK LOCK x debian:git fedora:git" "FROM docker.io/library/debian:13" >Dockerfile
+test_check mixed-dist 1 "" "$pulled
+docker/upgrade: Dockerfile: # TRACK LOCK x debian:git fedora:git mixes registries" "$upgrade"
 
 rm -r Dockerfile.lock
 ln -s .. Dockerfile.lock
