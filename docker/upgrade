@@ -116,7 +116,9 @@ o="-o APT::Architecture=$arch -o APT::Architectures= -o APT::Architectures::=$ar
     -o Dir::Cache=$d/cache -o Dir::Etc::SourceList=/dev/null
     -o Dir::Etc::SourceParts=$d/parts -o APT::Install-Recommends=false
     -o APT::Install-Suggests=false"
-apt-get -q $o update >&2
+# --error-on=any, since apt otherwise only warns of an index it fails to fetch
+# for a moment, such as the security suite's, and resolves without it.
+apt-get -q --error-on=any $o update >&2
 apt-get -q $o install -s "$@" |
     sed -n 's/^Inst \([^ ]*\) [^(]*(\([^ ]*\) .*/\1=\2/p' >$d/inst
 [ -s $d/inst ] || { echo "nothing to install" >&2; exit 1; }

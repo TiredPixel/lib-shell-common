@@ -37,10 +37,10 @@ test_stub docker 'case "$1 ${8-} ${11-}" in
     [ "$2" = -i ] || exit 2
     case "${10} ${14}" in
     "docker.io/library/debian@sha256:d13 sources")
-        [[ ${12} == *"apt-get -q \$o update"* ]] || exit 2
+        [[ ${12} == *"apt-get -q --error-on=any \$o update"* ]] || exit 2
         echo "$7 sources ${15} / ${16}" ;;
     "docker.io/library/debian@sha256:d13 lock")
-        [[ ${12} == *"apt-get -q \$o update"* ]] || exit 2
+        [[ ${12} == *"apt-get -q --error-on=any \$o update"* ]] || exit 2
         [[ " ${*:18} " != *" fail "* ]] || exit 1
         echo "$7 lock ${15} / ${16} ${17} ${*:18} < $(cat)"
         echo "run debian 20200102T000000Z" && echo "run debian-security 20190202T000000Z" ;;
