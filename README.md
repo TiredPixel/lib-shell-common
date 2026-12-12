@@ -772,7 +772,7 @@ Both take these options before their other arguments, so a second image, or one 
 lib/shell-common/docker/build --file docker/worker.Dockerfile --repo ghcr.io/OWNER/worker prd --push
 ```
 
-Both take layers from the registry's images as build cache, so anyone able to push a tag under the image repository, which on GHCR includes any branch's workflow granted `packages: write`, controls what a cached step produces in a later build. Restrict who can push there: push with a credential only jobs on protected refs hold, such as an environment secret, never the workflow token's `packages: write`. `docker/build-tags` takes any annotated tag for a release, so a tag ruleset lets only the releaser create, move or delete release tags.
+Both take layers from the registry's images as build cache, so anyone able to push a tag under the image repository, which on GHCR includes any branch's workflow granted `packages: write`, controls what a cached step produces in a later build. Restrict who can push there: turn off the package's *Inherit access from repository* and give the repository only Read under *Manage Actions access*, since any branch's workflow can otherwise grant itself `packages: write`; then push with a personal access token (classic) with only `write:packages`, the one other credential GHCR takes, held as the secret of an environment limited to the default branch and release tags. `docker/build-tags` takes any annotated tag for a release, so a tag ruleset lets only the releaser create, move or delete release tags.
 
 ## Working across projects
 
