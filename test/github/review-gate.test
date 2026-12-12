@@ -157,13 +157,18 @@ receipt() {
     printf '%s\n' "${t//@COMMIT@/${commit:0:10}}"
 }
 
-# Runs the gate and fails case $1 unless it exits $2 having posted the check
-# runs after it, each as KIND STATE TITLE; then resets the answers.
+# Runs the gate, given $left where set, and fails case $1 unless it exits $2
+# having posted the check runs after it, each as KIND STATE TITLE, then on and
+# the commit's first 7 hex digits where not the head; then resets the answers.
 expect() {
     local case=$1 status=$2 rc=0 posted
     shift 2
-    "$gate" o/p 7 </dev/null >/dev/null 2>"$test_tmp/err" || rc=$?
-    posted=$(jq -r '"\(.name[13:]) \(.conclusion // .status) \(.output.title)"' \
+    "$gate" o/p 7 ${left:+"$left"} </dev/null >/dev/null 2>"$test_tmp/err" ||
+        rc=$?
+    # shellcheck disable=SC2016 # jq's own $variables, not the shell's
+    posted=$(jq -r --arg head "$head" '
+        "\(.name[13:]) \(.conclusion // .status) \(.output.title)"
+        + if .head_sha == $head then "" else " on \(.head_sha[0:7])" end' \
         "$test_tmp/gh.stdin")
     if [ "$rc" != "$status" ]; then
         test_fail "$case" "exit $rc, not $status: $(<"$test_tmp/err")"
@@ -171,10 +176,12 @@ expect() {
         test_fail "$case" "posted: $posted"
     fi
     : >"$test_tmp/gh.stdin"
+    left=
     reset
 }
+left=
 
-test_usage "usage" "github/review-gate OWNER/REPO NUMBER" "$gate" o/p
+test_usage "usage" "github/review-gate OWNER/REPO NUMBER [LEFT]" "$gate" o/p
 
 comment 5 "$clean" 2000-01-02T00:00:00Z
 expect "only Codex's comments count" 0 \
@@ -406,9 +413,24 @@ expect "only the checks the base requires are posted" 0 \
 echo '[]' >"$api/rules"
 expect "a base requiring none posts nothing" 0
 
-amend pull '.state = "closed"'
+left=$old
 comment "$codex" "$clean" 2000-01-02T00:00:00Z
-expect "a pull request not open posts nothing" 0
+expect "the commit left fails before the head is judged" 0 \
+    "code failure commit left on fedcba9" \
+    "security failure commit left on fedcba9" \
+    "code success Codex review clean" \
+    "security success Codex review clean"
+
+amend pull '.state = "closed"'
+echo '[1]' >"$api/rules"
+expect "a pull request not open reads and posts nothing more" 0
+
+amend pull '.state = "closed"'
+amend rules '.[0].parameters.required_status_checks = [
+    {context: "review/codex/security"}]'
+left=$head
+expect "a pull request closed on its head fails the checks the base requires" \
+    0 "security failure commit left"
 
 echo '[1]' >"$api/rules"
 expect "a failure once the head is read fails both" 5 \
