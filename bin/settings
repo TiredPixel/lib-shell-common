@@ -23,6 +23,12 @@ make_files() {
     printf '%s\0' Makefile
 }
 
+# Lints upgrade.mk with checkmake under checkmake-include.ini, which turns
+# minphony off.
+lint_extra() {
+    check checkmake checkmake --config checkmake-include.ini upgrade.mk
+}
+
 yaml_files() {
     printf '%s\0' .hadolint.yaml .yamllint.yaml docker-compose.yml \
         github/review/action.yml
