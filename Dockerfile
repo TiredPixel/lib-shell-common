@@ -33,8 +33,15 @@ ARG TARGETARCH
 
 WORKDIR /debs
 
+# ca-certificates, from the image's own sources over Debian's signed http, so
+# the rest comes over https; nothing installed here reaches the image.
+# hadolint ignore=DL3008
 RUN --mount=type=bind,source=Dockerfile.lock/wheels,target=/lock \
-    cp /lock/snapshot.sources /etc/apt/sources.list.d/ \
+    apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        ca-certificates \
+    && sed -i 's|http://|https://|' /etc/apt/sources.list.d/debian.sources \
+    && cp /lock/snapshot.sources /etc/apt/sources.list.d/ \
     && apt-get update \
     && chown _apt . \
     && cut -d ' ' -f 1 "/lock/$TARGETARCH" | xargs apt-get download \
@@ -48,8 +55,15 @@ ARG TARGETARCH
 
 WORKDIR /debs
 
+# ca-certificates, from the image's own sources over Debian's signed http, so
+# the rest comes over https; nothing installed here reaches the image.
+# hadolint ignore=DL3008
 RUN --mount=type=bind,source=Dockerfile.lock/dev,target=/lock \
-    cp /lock/snapshot.sources /etc/apt/sources.list.d/ \
+    apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        ca-certificates \
+    && sed -i 's|http://|https://|' /etc/apt/sources.list.d/debian.sources \
+    && cp /lock/snapshot.sources /etc/apt/sources.list.d/ \
     && apt-get update \
     && chown _apt . \
     && cut -d ' ' -f 1 "/lock/$TARGETARCH" | xargs apt-get download \

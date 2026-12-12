@@ -63,7 +63,7 @@ mode=$1 debian=$2 security=$3
 shift 3
 uris() {
     for r in $2; do
-        printf ' http://snapshot.debian.org/archive/%s/%s' "$1" "$r"
+        printf ' https://snapshot.debian.org/archive/%s/%s' "$1" "$r"
     done
 }
 # Check-Valid-Until: no, since a run's Release files expire a week after it.
@@ -90,6 +90,12 @@ if [ "$mode" = sources ]; then
 fi
 arch=$1
 shift
+# Over https, since with no Valid-Until to refuse it, a replayed older index,
+# still signed, would lock older versions: so ca-certificates first, from the
+# image's own sources, any of whose versions knows snapshot's authority.
+apt-get -q update >&2
+DEBIAN_FRONTEND=noninteractive apt-get -q install -y --no-install-recommends \
+    ca-certificates >&2
 d=/tmp/apt
 mkdir -p $d/parts $d/lists/partial $d/cache/archives/partial
 chown _apt $d/lists/partial $d/cache/archives/partial
@@ -115,31 +121,31 @@ apt-cache $o show $(cat $d/inst) | awk '/^Package: / { p = $2 }
 cat $d/lock
 # Each run a file comes from, apt taking the first source to list a version.
 apt-get -qq $o install --print-uris "$@" | sed -n \
-    "s|^'http://snapshot\.debian\.org/archive/\([a-z-]*\)/\([0-9TZ]*\)/.*|run \1 \2|p" |
+    "s|^'https://snapshot\.debian\.org/archive/\([a-z-]*\)/\([0-9TZ]*\)/.*|run \1 \2|p" |
     sort -u
 EOF
 )
-# Run as root in a Fedora image, with ARCH REPO SPEC... and the rpmdb of the
-# image's variant for ARCH on stdin: prints "NAME-EPOCH:VERSION-RELEASE.ARCH
+# Run as root in a Fedora image, with ARCH REPOS IDS SPEC... and the rpmdb of
+# the image's variant for ARCH on stdin: prints "NAME-EPOCH:VERSION-RELEASE.ARCH
 # SHA256" for each package installing SPEC... there would add or upgrade, from
-# the fedora and updates repositories, and the repository file REPO defines
-# where not empty, each downloaded and its signature checked.
+# the repositories IDS of the repository file REPOS alone, each downloaded and
+# its signature checked.
 resolve_fedora=$(
     cat <<'EOF'
 set -eu
-arch=$1 repo=--repo=fedora
-shift
-if [ -n "$1" ]; then
-    printf '%s\n' "$1" >/etc/yum.repos.d/lock-archive.repo
-    repo="$repo --repo=$(sed -n '1s/^\[\(.*\)\]$/\1/p' /etc/yum.repos.d/lock-archive.repo)"
-fi
-shift
+arch=$1 repo=""
+mkdir /tmp/repos
+printf '%s\n' "$2" >/tmp/repos/lock.repo
+for id in $3; do
+    repo="$repo --repo=$id"
+done
+shift 3
 r=/tmp/root
 mkdir -p $r/usr/lib/sysimage/rpm
 cat >$r/usr/lib/sysimage/rpm/rpmdb.sqlite
 dnf install -y -q --installroot=$r --use-host-config --forcearch="$arch" \
-    --releasever="$(rpm -E %fedora)" $repo --repo=updates \
-    --setopt=install_weak_deps=False --setopt='*.countme=0' --store=/tmp/st \
+    --releasever="$(rpm -E %fedora)" --setopt=reposdir=/tmp/repos $repo \
+    --setopt=install_weak_deps=False --store=/tmp/st \
     "$@" >&2
 cd /tmp/st/packages
 # A key the image does not trust reads "SIGNATURES NOT OK".
@@ -161,9 +167,23 @@ pypi="pypi:[[:alnum:]]([[:alnum:]._-]*[[:alnum:]])?(\\[[[:alnum:]._,-]+\\])?($py
 npm='npm:(@[[:alnum:]][[:alnum:]._~-]*/)?[[:alnum:]][[:alnum:]._~-]*(@[[:alnum:].+_~^<>=*|-]+)?'
 debian='debian:[a-z0-9][a-z0-9+.-]+(=[0-9][[:alnum:].+~:-]*)?'
 fedora='fedora:[[:alnum:]_+]([[:alnum:]._+*~^-]*-[0-9]+:)?[[:alnum:]._+*~^-]*'
-# Fedora's Updates Archive, which keeps every update Fedora has published.
+# Fedora's repositories over https alone, its mirror lists offering http too
+# otherwise, and its Updates Archive, which keeps every update Fedora has
+# published.
 # shellcheck disable=SC2016 # Expanded by dnf.
-archive_repo='[updates-archive]
+fedora_repo='[fedora]
+name=Fedora $releasever $basearch
+metalink=https://mirrors.fedoraproject.org/metalink?repo=fedora-$releasever&arch=$basearch&protocol=https
+countme=0
+gpgcheck=1
+
+[updates]
+name=Fedora $releasever $basearch updates
+metalink=https://mirrors.fedoraproject.org/metalink?repo=updates-released-f$releasever&arch=$basearch&protocol=https
+countme=0
+gpgcheck=1
+
+[updates-archive]
 name=Fedora $releasever $basearch updates archive
 baseurl=https://fedoraproject-updates-archive.fedoraproject.org/fedora/$releasever/$basearch/
 cost=10000
@@ -195,7 +215,8 @@ add_run() {
 # holds the URIs the lock's snapshot.sources named before.
 dist() {
     local kind=$1 arch a cid out used="" u archive r
-    local db=/usr/lib/sysimage/rpm/rpmdb.sqlite script=$resolve_fedora repo=""
+    local db=/usr/lib/sysimage/rpm/rpmdb.sqlite script=$resolve_fedora
+    local ids="fedora updates"
     local debian security
     shift
     [ -n "${host:-}" ] || host=$(docker version -f '{{.Server.Arch}}')
@@ -214,23 +235,23 @@ dist() {
         # version from an older run only where the newest lack it.
         if [[ "$*" == *=* ]]; then
             for u in $old; do
-                u=${u#http://snapshot.debian.org/archive/}
+                u=${u#*://snapshot.debian.org/archive/}
                 add_run "${u%/*}" "${u#*/}"
             done
         fi
     else
-        printf '%s\n' "$archive_repo" >"$dir/archive.repo"
+        printf '%s\n' "$fedora_repo" >"$dir/fedora.repo"
         # A held version or pattern, which updates may no longer serve, from
         # the archive too; a name such as java-21-openjdk reads as one, at no
         # cost but time.
-        [[ ! "$*" =~ -[0-9]|[*:~^] ]] || repo=$archive_repo
+        [[ ! "$*" =~ -[0-9]|[*:~^] ]] || ids+=" updates-archive"
     fi
     for arch in amd64 arm64; do
         if [ "$kind" = debian ]; then
             a=(lock "$debian" "$security" "$arch")
         else
-            a=(x86_64 "$repo")
-            [ "$arch" = amd64 ] || a=(aarch64 "$repo")
+            a=(x86_64 "$fedora_repo" "$ids")
+            [ "$arch" = amd64 ] || a=(aarch64 "$fedora_repo" "$ids")
         fi
         cid=$(docker create --platform "linux/$arch" "$image")
         out=$(docker cp "$cid:$db" - | tar -xOf - |

@@ -46,7 +46,8 @@ test_stub docker 'case "$1 ${8-} ${11-}" in
         echo "run debian 20200102T000000Z" && echo "run debian-security 20190202T000000Z" ;;
     "docker.io/library/fedora@sha256:d44 "*)
         [[ ${12} == *"rpm -K"* ]] || exit 2
-        echo "$7 ${14} ${15:+archive} ${*:16} < $(cat)" ;;
+        [[ ${15} == *"&protocol=https"* ]] || exit 2
+        echo "$7 ${14} ${16} ${*:17} < $(cat)" ;;
     *) exit 2 ;;
     esac ;;
 *) exit 2 ;;
@@ -303,8 +304,8 @@ printf '%s\n' "# TRACK FROM docker.io/library/debian:13" \
     "# TRACK LOCK tools debian:git debian:jq=1.0-1" \
     "FROM docker.io/library/debian:13" >Dockerfile
 mkdir -p Dockerfile.lock/tools
-printf '%s\n' "URIs: http://snapshot.debian.org/archive/debian/20190101T000000Z" \
-    "URIs: http://snapshot.debian.org/archive/debian-security/20190202T000000Z" \
+printf '%s\n' "URIs: https://snapshot.debian.org/archive/debian/20190101T000000Z" \
+    "URIs: https://snapshot.debian.org/archive/debian-security/20190202T000000Z" \
     >Dockerfile.lock/tools/snapshot.sources
 : >"$test_tmp/docker.calls"
 test_check debian-lock 0 "" "$pulled" "$upgrade"
@@ -350,10 +351,22 @@ test_check fedora-lock 0 "" "44: Pulling from x
 Digest: sha256:d44" "$upgrade"
 db=/usr/lib/sysimage/rpm/rpmdb.sqlite
 holds fedora-amd64 Dockerfile.lock/tools/amd64 \
-    <<<"linux/arm64 x86_64 archive git jq-1:1.0-1.fc44 < db c-amd64:$db"
+    <<<"linux/arm64 x86_64 fedora updates updates-archive git jq-1:1.0-1.fc44 < db c-amd64:$db"
 holds fedora-arm64 Dockerfile.lock/tools/arm64 \
-    <<<"linux/arm64 aarch64 archive git jq-1:1.0-1.fc44 < db c-arm64:$db"
-holds fedora-repo Dockerfile.lock/tools/archive.repo <<'EOF'
+    <<<"linux/arm64 aarch64 fedora updates updates-archive git jq-1:1.0-1.fc44 < db c-arm64:$db"
+holds fedora-repo Dockerfile.lock/tools/fedora.repo <<'EOF'
+[fedora]
+name=Fedora $releasever $basearch
+metalink=https://mirrors.fedoraproject.org/metalink?repo=fedora-$releasever&arch=$basearch&protocol=https
+countme=0
+gpgcheck=1
+
+[updates]
+name=Fedora $releasever $basearch updates
+metalink=https://mirrors.fedoraproject.org/metalink?repo=updates-released-f$releasever&arch=$basearch&protocol=https
+countme=0
+gpgcheck=1
+
 [updates-archive]
 name=Fedora $releasever $basearch updates archive
 baseurl=https://fedoraproject-updates-archive.fedoraproject.org/fedora/$releasever/$basearch/
@@ -366,13 +379,13 @@ printf '%s\n' "# TRACK FROM docker.io/library/fedora:44" "# TRACK LOCK tools fed
 test_check fedora-unheld 0 "" "44: Pulling from x
 Digest: sha256:d44" "$upgrade"
 holds fedora-unheld Dockerfile.lock/tools/arm64 \
-    <<<"linux/arm64 aarch64  git < db c-arm64:$db"
+    <<<"linux/arm64 aarch64 fedora updates git < db c-arm64:$db"
 printf '%s\n' "# TRACK FROM docker.io/library/fedora:44" "# TRACK LOCK tools fedora:jq-1.8*" \
     "FROM docker.io/library/fedora:44" >Dockerfile
 test_check fedora-pattern 0 "" "44: Pulling from x
 Digest: sha256:d44" "$upgrade"
 holds fedora-pattern Dockerfile.lock/tools/arm64 \
-    <<<"linux/arm64 aarch64 archive jq-1.8* < db c-arm64:$db"
+    <<<"linux/arm64 aarch64 fedora updates updates-archive jq-1.8* < db c-arm64:$db"
 
 # Refused before any fetch: an option, a version not starting with a digit, a
 # Fedora spec not in dnf's own form, and two registries.

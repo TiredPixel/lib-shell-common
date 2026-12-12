@@ -187,7 +187,7 @@ upgrade-post:
 upgrade-check:
 	test -e tmp/upgrading
 	! git ls-files -o --exclude-standard -- Dockerfile.lock \
-		| grep -Ev '^Dockerfile\.lock/[^/]+/(package(-lock)?\.json|requirements\.txt|amd64|arm64|snapshot\.sources|archive\.repo)$$'
+		| grep -Ev '^Dockerfile\.lock/[^/]+/(package(-lock)?\.json|requirements\.txt|amd64|arm64|snapshot\.sources|fedora\.repo)$$'
 upgrade-commit:
 	git add -A -- Dockerfile.lock
 	git diff --quiet HEAD || git commit -a -m 'Upgrade pins'
@@ -419,13 +419,13 @@ git=1:2.47.3-0+deb13u1 8c6b1e96b226211260d7814472215a8a1ed38ee37400c421d454391c1
 
 Each architecture's package database is copied out of that variant of the image without running it, and resolved in a container of the variant the Docker daemon runs, so neither needs emulation.
 
-A Debian lock resolves against the newest runs of snapshot.debian.org at least an hour old, of both `debian` and `debian-security`, since snapshot can list a run before it serves it; `apt-get update` checks the signatures of their indices, which give each SHA-256. The lock's `snapshot.sources` names those runs, so a build still finds a version deb.debian.org has since replaced.
+A Debian lock resolves over HTTPS against the newest runs of snapshot.debian.org at least an hour old, of both `debian` and `debian-security`, since snapshot can list a run before it serves it; `apt-get update` checks the signatures of their indices, which give each SHA-256. apt is told to accept a run's indices once they expire, so over HTTP it could be handed an older index Debian signed. The lock's `snapshot.sources` names those runs, so a build still finds a version deb.debian.org has since replaced.
 
-A Fedora lock resolves against the image's `fedora` and `updates` repositories, each package downloaded and its signature checked against a key the image trusts before it is hashed. The lock's `archive.repo` names Fedora's Updates Archive, which keeps every update Fedora has published, so a build still finds a version `updates` has since replaced.
+A Fedora lock resolves against Fedora's `fedora` and `updates` repositories, each package downloaded and its signature checked against a key the image trusts before it is hashed. The lock's `fedora.repo` names those repositories, with mirror lists of HTTPS mirrors alone, and Fedora's Updates Archive, which keeps every update Fedora has published, so a build still finds a version `updates` has since replaced.
 
 ## Installing locked Debian packages
 
-Locked packages take two stages. The first downloads the locked versions, from deb.debian.org where it still serves them and from snapshot.debian.org where not, each checked against the signed indices:
+Locked packages take two stages. The first downloads the locked versions over HTTPS, from deb.debian.org where it still serves them and from snapshot.debian.org where not, each checked against the signed indices. The image has no CA certificates, so the stage first installs `ca-certificates` from the image's own sources, over Debian's signed HTTP; nothing installed in this stage reaches the image, whose packages come from the lock alone:
 
 ```dockerfile
 FROM docker.io/library/debian@sha256:DIGEST AS debs
@@ -436,8 +436,15 @@ ARG TARGETARCH
 
 WORKDIR /debs
 
+# ca-certificates, from the image's own sources over Debian's signed http, so
+# the rest comes over https; nothing installed here reaches the image.
+# hadolint ignore=DL3008
 RUN --mount=type=bind,source=Dockerfile.lock/tools,target=/lock \
-    cp /lock/snapshot.sources /etc/apt/sources.list.d/ \
+    apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        ca-certificates \
+    && sed -i 's|http://|https://|' /etc/apt/sources.list.d/debian.sources \
+    && cp /lock/snapshot.sources /etc/apt/sources.list.d/ \
     && apt-get update \
     && chown _apt . \
     && cut -d ' ' -f 1 "/lock/$TARGETARCH" | xargs apt-get download \
@@ -468,7 +475,7 @@ RUN --network=none \
 
 ## Installing locked Fedora packages
 
-Fedora takes the same two stages. The first downloads the locked versions, from Fedora's mirrors where `updates` still serves them and from the Updates Archive where not:
+Fedora takes the same two stages. The first downloads the locked versions from the repositories of the lock's `fedora.repo` alone, over HTTPS, from Fedora's mirrors where `updates` still serves them and from the Updates Archive where not:
 
 ```dockerfile
 FROM docker.io/library/fedora@sha256:DIGEST AS rpms
@@ -480,8 +487,7 @@ ARG TARGETARCH
 WORKDIR /rpms
 
 RUN --mount=type=bind,source=Dockerfile.lock/tools,target=/lock \
-    cp /lock/archive.repo /etc/yum.repos.d/ \
-    && cut -d ' ' -f 1 "/lock/$TARGETARCH" | xargs dnf download --setopt='*.countme=0' \
+    cut -d ' ' -f 1 "/lock/$TARGETARCH" | xargs dnf download --setopt=reposdir=/lock \
     && dnf clean all
 ```
 
@@ -516,7 +522,7 @@ Each entry gives the switch that turns off an automatic behaviour of a tool the 
 - ansible-lint: `--offline`, which `ansible/test` and `ansible/format` pass (*Checking Ansible*), from 24.9.0 also stops its check for a newer ansible-lint (ansible-lint's `config.py`, read 2026-11-20).
 - gh: `GH_TELEMETRY=false` and `GH_NO_UPDATE_NOTIFIER=1`, which `github/review-gate` exports (*Gating merges on reviews*), stop the telemetry gh sends from 2.91 and its check for a newer gh (gh's *environment* manual and `internal/update/update.go`, read 2026-11-20).
 - taplo: `[schema]` with `enabled = false` in `.taplo.toml` or the file `TAPLO_CONFIG` names stops taplo fetching the schema a file names, which `--no-schema` does not (taplo's *Configuration File* page and `crates/taplo-cli/src/lib.rs`, read 2026-11-20).
-- dnf: `--setopt='*.countme=0'` on each `dnf download` (*Installing locked Fedora packages*) and each `dnf` run `docker/upgrade` makes, with `countme=0` in the `archive.repo` it writes, stops dnf flagging metadata requests to be counted. Fedora's repository files set `countme=1`, which `countme=0` under `[main]` does not override; the glob covers every repository, since dnf 5 refuses an id matching nothing (libdnf's `Repo.cpp` and dnf5's `dnf5.conf(5)`, read 2026-11-20).
+- dnf: `--setopt='*.countme=0'` on each `dnf install` `docker/upgrade` makes in resolving a Python or npm lock, and `countme=0` in each repository of the `fedora.repo` it writes, which a distribution lock's resolving and downloading read alone (*Installing locked Fedora packages*), stops dnf flagging metadata requests to be counted. Fedora's repository files set `countme=1`, which `countme=0` under `[main]` does not override; the glob covers every repository, since dnf 5 refuses an id matching nothing (libdnf's `Repo.cpp` and dnf5's `dnf5.conf(5)`, read 2026-11-20).
 
 ## Holding a pin back
 
@@ -866,7 +872,7 @@ upgrade-post:
 upgrade-check:
 	test -e tmp/upgrading
 	! git ls-files -o --exclude-standard -- Dockerfile.lock \
-		| grep -Ev '^Dockerfile\.lock/[^/]+/(package(-lock)?\.json|requirements\.txt|amd64|arm64|snapshot\.sources|archive\.repo)$$'
+		| grep -Ev '^Dockerfile\.lock/[^/]+/(package(-lock)?\.json|requirements\.txt|amd64|arm64|snapshot\.sources|fedora\.repo)$$'
 upgrade-commit:
 	git add -u -- . $(addprefix :!,$(shell cat .projects))
 	git add -A -- Dockerfile.lock
