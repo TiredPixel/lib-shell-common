@@ -612,7 +612,7 @@ Given `LEFT`, a commit the pull request left, as the action passes the head it c
 
 The details, and the windows the gate cannot close, are at the top of `github/review-gate`.
 
-Codex reports a review by posting it on the pull request, and OpenAI's documentation of its GitHub integration describes no check, commit status or approving review from it (read 2026-12-11), so no ruleset can require a clean one; the gate reads what Codex posts and turns it into checks a ruleset can require, a clean review of each kind on the exact commit to be merged, lost with each new commit. What Codex posts is thus the review's record: a deletion by anyone, as far as GitHub shows it, or an edit by anyone but Codex, fails the checks for good. Should Codex offer code and security reviews that start unasked on every pull request, whoever opens it, bots included, report only as checks that block a merge as a failed build does, with no comments, and come within a subscription rather than billing by token, a ruleset could use those instead, and the gate would be retired with its workflow, the review app, and the `review` environment that holds the app's key.
+Codex reports a review by posting it on the pull request, and OpenAI's documentation of its GitHub integration describes no check, commit status or approving review from it (read 2026-12-11), so no ruleset can require a clean one; the gate reads what Codex posts and turns it into checks a ruleset can require, a clean review of each kind on the exact commit to be merged, lost with each new commit. What Codex posts is thus the review's record: a deletion by anyone, as far as GitHub shows it, or an edit by anyone but Codex, fails the checks for good.
 
 The gate starts no review: a person comments `@codex review` on the pull request, or `@codex security review` for the security review alone, as the check's summary says.
 
@@ -653,7 +653,7 @@ The workflow is copied rather than shared because GitHub reads workflows only fr
 
 ## Checking out private submodules in CI
 
-A workflow's own token reads only its own repository, so a repository whose submodules include private repositories checks them out with a token of a GitHub App that can read them. A token covers one installation, so the private submodules, nested ones included, belong to one account or organisation.
+A workflow's own token reads only its own repository, so a repository whose submodules include private repositories checks them out with a token of a GitHub App that can read them. A token covers one installation, so the private submodules, nested ones included, and the repository itself where it is private, belong to one account or organisation.
 
 Create a GitHub App, owned by that account or organisation, with only the repository permissions Contents: Read-only and Metadata: Read-only, and no webhook, its Active box cleared. Install it on only the private submodules' repositories, and on the repository itself where it is private too, since the checkout fetches the repository with the same token.
 
@@ -664,7 +664,7 @@ gh secret set SUBMODULES_APP_PRIVATE_KEY < PRIVATE_KEY.pem
 gh variable set SUBMODULES_APP_CLIENT_ID --body CLIENT_ID
 ```
 
-In each workflow that checks out the submodules, a step mints the token before the checkout, with `owner` naming the account owning the submodules and `repositories` listing the private repositories the checkout reads, the repository's own included where it is private; `permission-contents: read` limits the token to reading, whatever the app is later granted. The checkout takes the token and `submodules: recursive`, and with `persist-credentials: false` keeps no credential in the job once it has fetched, so no later step can use it:
+In each job that checks out the submodules, a step mints the token before the checkout, with `owner` naming the account owning the submodules and `repositories` listing the private repositories the checkout reads, the repository's own included where it is private; `permission-contents: read` limits the token to reading, whatever the app is later granted. The checkout takes the token and `submodules: recursive`, and with `persist-credentials: false` leaves git no credential once it has fetched, so no later git command can use it, though a later step can still name the token step's output until the job ends:
 
 ```yaml
 - name: Mint submodules token
@@ -686,11 +686,15 @@ In each workflow that checks out the submodules, a step mints the token before t
     token: ${{ steps.submodules-token.outputs.token }}
 ```
 
-The checkout fetches a submodule whose URL in `.gitmodules` begins `git@github.com:` over HTTPS, so the token serves whichever form the URL takes. The token is valid for an hour and revoked when the job ends.
+The checkout fetches a submodule whose URL in `.gitmodules` begins `git@github.com:` over HTTPS, so the token serves that form as well as `https://github.com/`, though not one beginning `ssh://`. The token is valid for an hour (GitHub's *Authenticating as a GitHub App installation*, read 2026-12-12), and the token action revokes it when the job ends.
 
-The job then runs the branch's own code, such as its build and tests, with the private submodules' files already in the workspace, where that code can print or upload them; removing the credential does not remove the files. So the recipe gives everyone who can push a branch to the repository, people and apps alike, read access to every repository the token lists, and suits a repository where all of them may read those repositories. Where some may not, the private submodules are fetched only in a job that runs no code a pull request controls, such as one on a push to the default branch. Anyone who can push a workflow change to a branch can still read the key itself, since a workflow any branch carries can read the secret on a push, and so keep read access to every repository the app is installed on until the key is rotated.
+The job then runs the branch's own code, such as its build and tests, with the private submodules' files already in the workspace, where that code can print or upload them; removing the credential does not remove the files. So the recipe gives everyone who can push a branch to the repository, people and apps alike, read access to every repository the token lists, and suits a repository where all of them may read those repositories. Where some may not, the private submodules are fetched only in a job that runs no code a pull request controls, such as one on a push to the default branch. Anyone with write access to the repository can read the key itself (GitHub's *Secure use reference*, read 2026-12-12), as can, with an organisation's secret, anyone with write access to any repository it reaches, and so keep read access to every repository the app is installed on until the key is rotated.
 
 In a private repository's Actions settings, leave the fork pull request workflow option "Send secrets to workflows from pull requests" off, since it hands the key to a fork's author, who otherwise gets no secret (GitHub's documentation, *Managing GitHub Actions settings for a repository*, read 2026-12-11).
+
+A run from a fork's pull request, in a public repository or with that option off, and any run Dependabot starts, which gets Dependabot's secrets alone, has no key, so its token step fails; storing the key as a Dependabot secret as well would hand it to the dependency versions those runs build.
+
+In a public repository, anyone can read a run's logs and download its artifacts, and every pull request's runs can restore the default branch's caches, so a job that prints, uploads or caches files from the private submodules publishes them.
 
 Keep the token step in each workflow, by an action pinned by full SHA, never in an action in a submodule: a pull request's workflow runs the pull request's own submodule pin, which an ordinary commit showing only its id can move to any commit, so code there would receive the key, while a change to the workflow itself shows in the pull request's diff. The review gate's token step stays in its copy for the same reason (*Setting a repository up*).
 
@@ -772,7 +776,7 @@ Both take these options before their other arguments, so a second image, or one 
 lib/shell-common/docker/build --file docker/worker.Dockerfile --repo ghcr.io/OWNER/worker prd --push
 ```
 
-Both take layers from the registry's images as build cache, so anyone able to push a tag under the image repository, which on GHCR includes any branch's workflow granted `packages: write`, controls what a cached step produces in a later build. Restrict who can push there: push with a credential only jobs on protected refs hold, such as an environment secret, never the workflow token's `packages: write`. `docker/build-tags` takes any annotated tag for a release, so a tag ruleset lets only the releaser create, move or delete release tags.
+Both take layers from the registry's images as build cache, so anyone able to push a tag under the image repository, which on GHCR includes any branch's workflow granted `packages: write`, controls what a cached step produces in a later build. Restrict who can push there: turn off the package's *Inherit access from repository* and give the repository only Read under *Manage Actions access*, since any branch's workflow can otherwise grant itself `packages: write`; then push with a personal access token (classic) with only `write:packages`, the one other credential GHCR takes, held as the secret of an environment limited to the default branch and release tags. `docker/build-tags` takes any annotated tag for a release, so a tag ruleset lets only the releaser create, move or delete release tags.
 
 ## Working across projects
 
