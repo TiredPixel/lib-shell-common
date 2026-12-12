@@ -1,0 +1,116 @@
+# shellcheck shell=bash
+#
+# Sourced by the project/ scripts that check submodules out, after
+# project/git-settings, so every git here takes its settings, and with prog set.
+# project/submodule-urls is read as this file is sourced, so a script that
+# sources it before anything moves runs none of the code a pull or a checkout
+# brings.
+
+submodule_urls=$(<"$(dirname "${BASH_SOURCE[0]}")/submodule-urls")
+
+# submodule_check [PATH...], in the current directory's repository: refuses an
+# unencrypted URL in .gitmodules, syncs and initialises each submodule under
+# PATH, every one where none is given, then refuses one whose own remote, the
+# one clone.defaultRemoteName names there, origin by default, is not at the URL
+# the sync or init wrote here, which the sync may have given another remote, so
+# a URL .gitmodules dropped is never fetched from. That covers a submodule
+# checked out and one whose git dir git keeps, after a deinit or a move
+# upstream, and would take up again. URLs are read without insteadOf, as the
+# sync wrote them.
+submodule_check() (
+    shopt -s lastpipe
+    declare -A names=()
+
+    eval "$submodule_urls"
+    git submodule sync -q -- "$@"
+    git submodule init -q -- "$@"
+
+    # Each name by its path from the top, from the .gitmodules
+    # project/submodule-urls read, as git submodule reads it.
+    # shellcheck disable=SC2154 # Set by project/submodule-urls.
+    if [ -n "$gitmodules" ]; then
+        {
+            git config "$gitmodules" -z --get-regexp '^submodule\..*\.path$' ||
+                [ $? -eq 1 ]
+        } | while IFS= read -r -d '' entry; do
+            name=${entry%%$'\n'*}
+            name=${name#submodule.}
+            names[${entry#*$'\n'}]=${name%.path}
+        done
+    fi
+
+    # Given no PATH, every submodule, as git submodule takes them, from a
+    # subdirectory too.
+    top=$(git rev-parse --show-toplevel)
+    git ls-files --full-name -s -z -- "${@:-:/}" |
+        while IFS= read -r -d '' entry; do
+            [ "${entry%% *}" = 160000 ] || continue
+            path=${entry#*$'\t'}
+            # git submodule refuses a path .gitmodules does not name.
+            name=${names[$path]-}
+            [ -n "$name" ] || continue
+            url=$(git config --get --default '' "submodule.$name.url")
+            if [ -e "$top/$path/.git" ]; then
+                where=(-C "$top/$path")
+                shown=$top/$path
+            else
+                # Not initialised, so git submodule update passes it over.
+                [ -n "$url" ] || continue
+                # Under extensions.submodulePathConfig, git takes the git dir
+                # from submodule.<name>.gitdir alone, from the top where
+                # relative, and refuses a submodule without it, so this does
+                # too.
+                if [ "$(git config --type=bool --get --default false \
+                    extensions.submodulePathConfig)" = true ]; then
+                    gitdir=$(git config "submodule.$name.gitdir")
+                    [[ $gitdir = /* ]] || gitdir=$top/$gitdir
+                else
+                    gitdir=$(git rev-parse --path-format=absolute \
+                        --git-path "modules/$name")
+                fi
+                [ -d "$gitdir" ] || continue
+                # The work tree given keeps git from changing to the one the git
+                # dir names, which a move upstream leaves gone.
+                where=(--git-dir="$gitdir" --work-tree="$gitdir")
+                shown=$gitdir
+            fi
+            o=$(git "${where[@]}" config --get --default origin \
+                clone.defaultRemoteName)
+            if [ "$(git "${where[@]}" config --get-all "remote.$o.url")" != \
+                "$url" ]; then
+                # shellcheck disable=SC2154 # Set by the sourcing script.
+                echo "$prog: $shown: remote $o is not at the URL" \
+                    ".gitmodules names; set it there with git remote" \
+                    "set-url $o URL or, where the remote has another name," \
+                    "git remote rename NAME $o" >&2
+                exit 1
+            fi
+        done
+)
+
+# submodule_checkout DIR [PATH...], in repository DIR: checks each submodule
+# under PATH, every one where none is given, as submodule_check does, then
+# checks it out at the commit DIR records, then does the same in each submodule
+# checked out, so each level's URLs are checked and synced from its parent's
+# .gitmodules before anything is fetched for it. --checkout overrides a
+# submodule's update of rebase, merge or none.
+submodule_checkout() (
+    shopt -s lastpipe
+    paths=()
+
+    cd "$1" || exit
+    shift
+    submodule_check "$@"
+    git submodule update -q --init --checkout -- "$@"
+    git ls-files -s -z -- "${@:-:/}" |
+        while IFS= read -r -d '' entry; do
+            if [ "${entry%% *}" = 160000 ]; then
+                paths+=("${entry#*$'\t'}")
+            fi
+        done
+    for path in "${paths[@]}"; do
+        if [ -e "$path/.git" ]; then
+            submodule_checkout "$path"
+        fi
+    done
+)

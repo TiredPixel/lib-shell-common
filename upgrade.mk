@@ -9,12 +9,11 @@
 # after the include. UPGRADE_SUBMODULES names the submodules upgrade-pre checks
 # out and moves, the library by default. upgrade-pre checks out but does not
 # move those UPGRADE_HOLD also names. Where UPGRADE_SUBMODULES is empty,
-# upgrade-pre and upgrade-discard skip their git submodule commands, since git
-# submodule given no path would act on every submodule. UPGRADE_PIN_ARGS names
-# the files upgrade-pin re-pins with docker/upgrade. Where it is empty,
-# upgrade-pin skips docker/upgrade, since docker/upgrade given no file would
-# re-pin ./Dockerfile. UPGRADE_STEPS names the repository's own targets, run in
-# turn after upgrade-pin.
+# upgrade-pre and upgrade-discard skip project/submodule-update, which refuses
+# to run given no path. UPGRADE_PIN_ARGS names the files upgrade-pin re-pins
+# with docker/upgrade. Where it is empty, upgrade-pin skips docker/upgrade,
+# since docker/upgrade given no file would re-pin ./Dockerfile. UPGRADE_STEPS
+# names the repository's own targets, run in turn after upgrade-pin.
 #
 # SHELL_COMMON is the library's path, taken from where this file was included:
 # lib/shell-common in a repository, . in the library itself.
@@ -48,7 +47,7 @@ upgrade:
 # run only once an upgrade has begun.
 upgrade-pre:
 	git diff --cached --quiet && test -z "$$(git status --porcelain --untracked-files=normal $(if $(wildcard .projects),,--ignore-submodules=all))"
-	$(if $(UPGRADE_SUBMODULES),git submodule sync $(UPGRADE_SUBMODULES) && git submodule update --init --checkout --recursive $(UPGRADE_SUBMODULES))
+	$(if $(UPGRADE_SUBMODULES),$(SHELL_COMMON)/project/submodule-update $(UPGRADE_SUBMODULES))
 	test -z "$$(git -C $(SHELL_COMMON) status --porcelain --untracked-files=normal)"
 	mkdir -p tmp && touch tmp/upgrading
 	$(if $(upgrade_move),$(SHELL_COMMON)/project/submodule-upgrade $(upgrade_move))
@@ -71,10 +70,10 @@ upgrade-commit:
 	rm tmp/upgrading
 # git reset --hard discards every change to a tracked file and removes each new
 # file marked intent-to-add with git add -N; an unmarked untracked file stays.
-# Each submodule UPGRADE_SUBMODULES names then returns to the commit HEAD
-# records.
+# Each submodule UPGRADE_SUBMODULES names, and each inside it, then returns to
+# the commit its parent records.
 upgrade-discard:
 	git reset --hard
-	$(if $(UPGRADE_SUBMODULES),git submodule update --checkout --recursive $(UPGRADE_SUBMODULES))
+	$(if $(UPGRADE_SUBMODULES),$(SHELL_COMMON)/project/submodule-update $(UPGRADE_SUBMODULES))
 	rm -f tmp/upgrading
 .PHONY: upgrade upgrade-pre upgrade-pin upgrade-post upgrade-commit upgrade-discard

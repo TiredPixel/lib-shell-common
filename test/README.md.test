@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
 # Runs the README's make recipes for a repository in scratch repositories, with
-# a library holding upgrade.mk and fakes of the scripts it runs, and empty
-# build, format and test targets.
+# a library holding upgrade.mk, project/submodule-update and fakes of the other
+# scripts they run, and empty build, format and test targets.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -54,22 +54,26 @@ called() {
     : >"$w/calls"
 }
 
-# Fails case $1 unless upgrade-pre in $2 refused, marking no upgrade begun.
+# Fails case $1 unless upgrade-pre in $2, given each argument after $2, refused,
+# marking no upgrade begun.
 refused() {
-    if make -s -C "$2" upgrade-pre >"$test_tmp/out" 2>&1; then
+    if make -s -C "$2" upgrade-pre "${@:3}" >"$test_tmp/out" 2>&1; then
         test_fail "$1" "upgrade-pre passed"
     fi
     [ ! -e "$2/tmp/upgrading" ] || test_fail "$1" "the mark is left"
 }
 
-# Makes $w/lib, the library: the real upgrade.mk, and fakes of the scripts it
-# and the README's blocks run, each logging its name and arguments to $w/calls,
-# with a terraform/upgrade writing a file new to the tree, as a first lock would
-# be.
+# Makes $w/lib, the library: the real upgrade.mk and project/submodule-update,
+# and fakes of the other scripts it and the README's blocks run, each logging
+# its name and arguments to $w/calls, with a terraform/upgrade writing a file
+# new to the tree, as a first lock would be.
 mklib() {
     local fake
     mkrepo lib
     cp "$root/upgrade.mk" "$w/lib.up"
+    mkdir "$w/lib.up/project"
+    cp "$root/project/"{git-settings,submodule-checkout,submodule-update} \
+        "$root/project/submodule-urls" "$w/lib.up/project"
     for fake in project/submodule-upgrade project/upgrade-pull \
         project/each-without-project project/start project/stop \
         docker/upgrade; do
@@ -191,5 +195,35 @@ ok pointers "$w/multi" upgrade-post
     test_fail pointers "status is $(git -C "$w/multi" status --porcelain)"
 [ "$(git -C "$w/multi" show --format= --name-only HEAD)" = x ] ||
     test_fail pointers "committed $(git -C "$w/multi" show --format= --name-only HEAD)"
+
+# upgrade-pre checks out each submodule UPGRADE_SUBMODULES names, a held one
+# included, and each inside it, here ext's deep and deep's core.
+fresh
+mklib
+mkrepo core
+mkrepo deep
+upadd deep core
+mkrepo ext
+upadd ext deep
+git init -q "$w/app"
+git -C "$w/app" submodule add -q "$w/lib.git" lib/shell-common
+git -C "$w/app" submodule add -q "$w/ext.git" ext
+makefile "$w/app" 'include lib/shell-common/upgrade.mk'
+nested=('UPGRADE_SUBMODULES=lib/shell-common ext' UPGRADE_HOLD=ext)
+ok nested "$w/app" upgrade-pre "${nested[@]}"
+[ "$(head_of "$w/app/ext/deep/core")" = "$(recorded "$w/app/ext/deep" core)" ] ||
+    test_fail nested "core is not checked out"
+ok nested "$w/app" upgrade-discard "${nested[@]}"
+
+# Both refuse such a submodule whose remote is not at the URL .gitmodules names,
+# here core, as upgrade-pre does the library held.
+git -C "$w/app/ext/deep/core" config clone.defaultRemoteName up
+refused nested-remote "$w/app" "${nested[@]}"
+if make -s -C "$w/app" upgrade-discard "${nested[@]}" >"$test_tmp/out" 2>&1; then
+    test_fail nested-remote "upgrade-discard passed"
+fi
+git -C "$w/app/ext/deep/core" config --unset clone.defaultRemoteName
+git -C "$w/app/lib/shell-common" config clone.defaultRemoteName up
+refused held-remote "$w/app" UPGRADE_HOLD=lib/shell-common
 
 test_finish

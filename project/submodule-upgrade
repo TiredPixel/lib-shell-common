@@ -3,9 +3,10 @@
 # Moves each PATH, a checked-out submodule, fast-forward only, to the head of
 # the current default branch of the remote clone.defaultRemoteName names there,
 # origin by default, then checks its own submodules out at the commits it
-# records. git submodule update --remote is not used: under --rebase or --merge
-# it acts on whatever branch the submodule has checked out. Uses no GNU-only
-# form of a utility, so it runs on macOS too.
+# records, a level at a time, as project/submodule-update does. git submodule
+# update --remote is not used: under --rebase or --merge it acts on whatever
+# branch the submodule has checked out. Uses no GNU-only form of a utility, so
+# it runs on macOS too.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -18,6 +19,7 @@ fi
 
 dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 source "$dir/git-settings"
+source "$dir/submodule-checkout"
 
 # Only a checked-out submodule of this repository is moved, never "." or a
 # submodule's own submodule. The fetch leaves nested submodules alone, whose
@@ -64,7 +66,5 @@ for path; do
         "${default#"refs/remotes/$origin/"}")
     git -C "$path" switch -q --no-recurse-submodules "$branch"
     git -C "$path" merge -q --ff-only "$default"
-    (cd "$path" && source "$dir/submodule-urls")
-    git -C "$path" submodule sync >&2
-    git -C "$path" submodule update -q --init --checkout --recursive
+    submodule_checkout "$path"
 done

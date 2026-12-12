@@ -218,6 +218,37 @@ grep -qxF "project/submodule-init: $w/app/lib: remote up is not at the URL \
 remote has another name, git remote rename NAME up" "$w/err" ||
     test_fail remote-added "stderr lacks the refusal: $(output)"
 
+# A submodule not checked out whose git dir git keeps, after a deinit, and would
+# take up again, is refused where that git dir's remote is not at the URL
+# .gitmodules names, and checked out once set there.
+fixture recursive
+git -C "$w/app" submodule deinit -q lib
+mv -- "$w/lib.git" "$w/lib-moved.git"
+git -C "$w/app" config -f .gitmodules submodule.lib.url "$w/lib-moved.git"
+run
+expect_failure kept
+grep -qxF "project/submodule-init: $w/app/.git/modules/lib: remote origin is \
+not at the URL .gitmodules names; set it there with git remote set-url origin \
+URL or, where the remote has another name, git remote rename NAME origin" \
+    "$w/err" || test_fail kept "stderr lacks the refusal: $(output)"
+git -C "$w/app/.git/modules/lib" remote set-url origin "$w/lib-moved.git"
+run
+expect kept status "$rc" 0
+expect kept "lib's commit" "$(head_of "$w/app/lib")" "$(recorded "$w/app" lib)"
+
+# So is one inactive, which submodule-init initialises all the same.
+fixture recursive
+git -C "$w/app" submodule deinit -q lib
+git -C "$w/app" config submodule.lib.active false
+mv -- "$w/lib.git" "$w/lib-moved.git"
+git -C "$w/app" config -f .gitmodules submodule.lib.url "$w/lib-moved.git"
+run
+expect_failure kept-inactive
+grep -qxF "project/submodule-init: $w/app/.git/modules/lib: remote origin is \
+not at the URL .gitmodules names; set it there with git remote set-url origin \
+URL or, where the remote has another name, git remote rename NAME origin" \
+    "$w/err" || test_fail kept-inactive "stderr lacks the refusal: $(output)"
+
 test_usage argument project/submodule-init "$init" x
 
 test_finish

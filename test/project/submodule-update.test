@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+#
+# Runs against real repositories in a scratch dir: a parent, app, with
+# submodules lib and other, lib holding deep and deep holding core, each with a
+# bare remote and an upstream clone that commits to it.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+root=$(readlink -f "$(dirname "$0")/../..")
+# shellcheck source=testing/harness
+source "$root/testing/harness"
+# shellcheck source=test/helpers
+source "$root/test/helpers"
+# shellcheck source=test/fixtures/project/submodules
+source "$root/test/fixtures/project/submodules"
+
+prog=project/submodule-update
+update=$root/$prog
+
+# shellcheck disable=SC2119 # No key beyond its defaults.
+test_git_sandbox
+
+# Clones app to $w/app with no submodule checked out.
+fixture() {
+    fresh
+    mkrepo core
+    mkrepo deep
+    upadd deep core
+    mkrepo lib
+    upadd lib deep
+    mkrepo other
+    mkrepo app
+    upadd app lib
+    upadd app other
+    git clone -q "$w/app.git" "$w/app"
+}
+
+run() {
+    rc=0
+    (cd "$w/app" && "$update" "$@") >"$w/out" 2>"$w/err" || rc=$?
+}
+
+# Each PATH, and each submodule inside it, is checked out at the commit its
+# parent records, and no other submodule.
+fixture
+run lib
+expect path status "$rc" 0
+expect path "lib's commit" "$(head_of "$w/app/lib")" "$(recorded "$w/app" lib)"
+expect path "deep's commit" "$(head_of "$w/app/lib/deep")" \
+    "$(recorded "$w/app/lib" deep)"
+expect path "core's commit" "$(head_of "$w/app/lib/deep/core")" \
+    "$(recorded "$w/app/lib/deep" core)"
+expect path "other's commit" "$(head_of "$w/app/other")" "no repository"
+
+# A submodule whose remote is not at the URL .gitmodules names is refused, named
+# from a subdirectory too.
+git -C "$w/app/lib" config clone.defaultRemoteName up
+mkdir "$w/app/sub"
+rc=0
+(cd "$w/app/sub" && "$update" ../lib) >"$w/out" 2>"$w/err" || rc=$?
+expect_failure remote-sub
+grep -qxF "$prog: $w/app/lib: remote up is not at the URL .gitmodules names; \
+set it there with git remote set-url up URL or, where the remote has another \
+name, git remote rename NAME up" "$w/err" ||
+    test_fail remote-sub "stderr lacks the refusal: $(output)"
+
+# An http:// URL in a .gitmodules two levels down is refused before it reaches
+# the configuration.
+fixture
+git -C "$w/deep.up" config -f .gitmodules submodule.core.url \
+    http://127.0.0.1:9/core
+git -C "$w/deep.up" commit -q -am "core over http"
+git -C "$w/deep.up" push -q
+git -C "$w/lib.up/deep" pull -q
+git -C "$w/lib.up" commit -q -am "record deep"
+git -C "$w/lib.up" push -q
+git -C "$w/app.up/lib" pull -q
+git -C "$w/app.up" commit -q -am "record lib"
+git -C "$w/app.up" push -q
+git -C "$w/app" pull -q
+run lib
+expect_failure http-nested
+expect http-nested "deep's URL for core" \
+    "$(git -C "$w/app/lib/deep" config --get --default none \
+        submodule.core.url)" none
+
+test_usage usage "$prog PATH..." "$update"
+
+test_finish

@@ -3,7 +3,8 @@
 # Runs against real repositories in a scratch dir: app, with submodules lib and
 # other, each with a bare remote and an upstream clone that commits to it. lib's
 # upstream adds a submodule of its own, deep, so its recorded commit is seen
-# checked out after the move.
+# checked out after the move, and in some cases deep's adds one of its own,
+# core.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -140,6 +141,56 @@ env -C "$w/app" "$upgrade" lib >/dev/null 2>&1 || rc=$?
 [ "$rc" -eq 1 ] || test_fail http-url "exit $rc, not 1"
 [ "$(git -C "$w/app/lib/deep" remote get-url origin)" = "$w/deep.git" ] ||
     test_fail http-url "deep's remote changed"
+
+# Gives deep a submodule of its own, core, then has lib record deep with it and
+# moves app's lib there.
+fixture_core() {
+    fixture
+    mkrepo core
+    upadd deep core
+    git -C "$w/lib.up/deep" pull -q
+    git -C "$w/lib.up" commit -q -am "record deep"
+    git -C "$w/lib.up" push -q
+    upgrades core-setup lib
+}
+
+# Records in deep.up core's URL $1, and the commit $2 holds, then has lib record
+# that deep.
+upcore() {
+    git -C "$w/deep.up" config -f .gitmodules submodule.core.url "$1"
+    git -C "$w/deep.up/core" fetch -q "$2"
+    git -C "$w/deep.up/core" checkout -q FETCH_HEAD
+    git -C "$w/deep.up" commit -q -am "move core"
+    git -C "$w/deep.up" push -q
+    git -C "$w/lib.up/deep" pull -q
+    git -C "$w/lib.up" commit -q -am "record deep"
+    git -C "$w/lib.up" push -q
+}
+
+# A URL moved in a .gitmodules two levels below the submodule moved is synced
+# before that level is fetched: core moves to core-new.git, which alone holds
+# the commit deep records.
+fixture_core
+git clone -q --bare "$w/core.git" "$w/core-new.git"
+git -C "$w/core.up" commit -q --allow-empty -m new
+git -C "$w/core.up" push -q "$w/core-new.git" HEAD:main
+upcore "$w/core-new.git" "$w/core-new.git"
+upgrades nested-moved lib
+[ "$(git -C "$w/app/lib/deep/core" rev-parse HEAD)" = \
+    "$(git -C "$w/core-new.git" rev-parse main)" ] ||
+    test_fail nested-moved "core is not at the commit deep records"
+[ "$(git -C "$w/app/lib/deep/core" remote get-url origin)" = \
+    "$w/core-new.git" ] || test_fail nested-moved "core's remote did not move"
+
+# An http:// URL in a .gitmodules two levels below the submodule moved is
+# refused before it reaches the configuration.
+fixture_core
+upcore http://127.0.0.1:9/core "$w/core.git"
+rc=0
+env -C "$w/app" "$upgrade" lib >/dev/null 2>&1 || rc=$?
+[ "$rc" -eq 1 ] || test_fail nested-http "exit $rc, not 1"
+[ "$(git -C "$w/app/lib/deep" config submodule.core.url)" = "$w/core.git" ] ||
+    test_fail nested-http "deep's URL for core changed"
 
 # A remote rewritten to http:// is refused rather than fetched unencrypted.
 fixture
