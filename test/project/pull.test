@@ -155,6 +155,31 @@ run
 expect_failure diverged
 expect diverged "lib's commit" "$(head_of "$w/app/lib")" "$before"
 
+# Run from the library as a submodule, as lib here, it runs none of the code a
+# pulled commit of that library brings, which no review has passed.
+fresh
+mkrepo deep
+mkrepo lib
+upadd lib deep
+mkdir "$w/lib.up/project"
+cp -- "$pull" "$root/project/submodule-urls" "$w/lib.up/project/"
+git -C "$w/lib.up" add project
+git -C "$w/lib.up" commit -q -m project
+git -C "$w/lib.up" push -q
+mkrepo app
+upadd app lib
+git clone -q --recurse-submodules "$w/app.git" "$w/app"
+printf 'echo ran >>%q\n' "$w/ran" >>"$w/lib.up/project/submodule-urls"
+git -C "$w/lib.up" commit -q -am "run code"
+git -C "$w/lib.up" push -q
+uprecord app lib
+rc=0
+(cd "$w/app" && lib/project/pull) >"$w/out" 2>"$w/err" || rc=$?
+expect pulled-code status "$rc" 0
+expect pulled-code "lib's commit" "$(head_of "$w/app/lib")" \
+    "$(git -C "$w/lib.git" rev-parse main)"
+[ ! -e "$w/ran" ] || test_fail pulled-code "pulled code ran: $(output)"
+
 # Sets submodule $2's URL in $w/$1.up's .gitmodules to an http:// one, and
 # pushes.
 uphttp() {
