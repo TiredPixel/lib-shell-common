@@ -61,14 +61,15 @@ name: Review
   # this event explicitly (lib-shell-common's README, Setting a repository up).
   pull_request_target:
     types:
-      # Closing a pull request lets another open one on the same head commit,
-      # whose checks it shared, pass.
+      # Fails the checks on the head, which a pull request opened on it would
+      # otherwise carry.
       - closed
-      # A change of base raises edited, and a review of the diff against the old
-      # base no longer counts.
+      # A change of base raises edited, which fails the checks for good: a new
+      # pull request is the remedy.
       - edited
       - opened
       - ready_for_review
       - reopened
-      # A push leaves any other pull request on the old head free to pass.
+      # Also fails the checks on the head the push moved from, which a pull
+      # request opened on it would otherwise carry.
       - synchronize
