@@ -294,7 +294,7 @@ A workflow, or an action of the repository's own, names each action it follows t
 
 ## Locking Python and npm tools
 
-A Dockerfile installs a PyPI or npm tool from a hashed lock committed beside it, so a plain `docker build` installs exactly what the lock holds. A repository keeps hadolint's DL3013, DL3016 and DL3028 on, which refuse a `pip install`, `npm install` or `gem install` naming a package without its version, and names none in an install: a project's own packages come from its package manager's lock, such as Bundler's, Poetry's or npm's, and an image's tools from a lock below. It ignores hadolint's pin rules for distribution packages, DL3008, DL3018, DL3033, DL3037 and DL3041, since those are taken current at each uncached build.
+A Dockerfile installs a PyPI or npm tool from a hashed lock committed beside it, so a plain `docker build` installs exactly what the lock holds. A repository keeps hadolint's DL3013, DL3016 and DL3028 on, which refuse a `pip install`, `npm install` or `gem install` naming a package without its version, and names none in an install: a project's own packages come from its package manager's lock, such as Bundler's, Poetry's or npm's, and an image's tools from a lock below.
 
 A `# TRACK LOCK` line names a lock and the packages it holds, each with its registry, `pypi` or `npm`, one registry to a line, a line mixing them failing the run:
 
