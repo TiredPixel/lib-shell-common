@@ -692,6 +692,10 @@ The job then runs the branch's own code, such as its build and tests, with the p
 
 In a private repository's Actions settings, leave the fork pull request workflow option "Send secrets to workflows from pull requests" off, since it hands the key to a fork's author, who otherwise gets no secret (GitHub's documentation, *Managing GitHub Actions settings for a repository*, read 2026-12-11).
 
+A run from a fork's pull request, in a public repository or with that option off, and any run Dependabot starts, which gets Dependabot's secrets alone, has no key, so its token step fails; storing the key as a Dependabot secret as well would hand it to the dependency versions those runs build.
+
+In a public repository, anyone can read a run's logs and download its artifacts, and every pull request's runs can restore the default branch's caches, so a job that prints, uploads or caches files from the private submodules publishes them.
+
 Keep the token step in each workflow, by an action pinned by full SHA, never in an action in a submodule: a pull request's workflow runs the pull request's own submodule pin, which an ordinary commit showing only its id can move to any commit, so code there would receive the key, while a change to the workflow itself shows in the pull request's diff. The review gate's token step stays in its copy for the same reason (*Setting a repository up*).
 
 The workflow names the tag each action follows on comment lines at its top, where it does not already, so `docker/upgrade` moves both pins with the repository's other workflows (*Upgrading the library*):
