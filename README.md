@@ -9,7 +9,7 @@ Bash 4.4 or newer, for `inherit_errexit`, first on `PATH`; `testing/run`, which 
 The scripts also run these, which a repository needs wherever it runs them:
 
 - `docker/`: git, and the docker CLI with BuildKit and Compose v2; `docker/upgrade` also runs `curl` and `sha256sum`, and for a `# TRACK LOCK` line `jq` and a container of the image the lock resolves in, with network, and for a `debian:` or `fedora:` one `tar` and that image's amd64 and arm64 variants
-- `github/`: git; `gh` and `jq` for `github/review-gate`; git-lfs for `github/lfs-pointers`
+- `github/`: git; `gh` and `jq` for `github/review-gate`; git-lfs for `github/lfs-pointers`, and `gh` for the step that runs it
 - `lint/`: `diff`, and the tool it is given, for `lint/form-diff`; kubeconform for `lint/kubernetes`
 - `project/`: git and `make`; the docker CLI with Compose v2 for `project/start` and `project/stop`, with a Compose whose `up` takes `--pull`, `--wait` and `--wait-timeout`, and whose `pull` takes `--ignore-buildable`, for `project/start`
 - `runner/`: for each pass a repository's settings define, its tools: ShellCheck and shfmt, hadolint and dockerfmt, Compose, checkmake, yq and yamllint, actionlint, kubeconform, jq, taplo, mdformat, dotenv-linter, ruff, semistandard, Prettier and ansible-lint
@@ -565,22 +565,45 @@ VERSION=1.2.3 lib/shell-common/lint/version-assert --parts 3
 
 ## Checking files stay in Git LFS
 
-`github/lfs-pointers BASE` fails where a commit in `BASE..HEAD` stores a raw file at a path its `.gitattributes` route to Git LFS, as `git lfs fsck --pointers` finds it. It checks every commit, since a file committed raw and removed later stays in the history, and an all-zero `BASE`, which a push event gives for a new branch, checks the whole history. A workflow runs it after a checkout that takes submodules and sets `fetch-depth: 0`, passing a pull request's base commit or, on a push, the branch's commit before it:
+`github/lfs-pointers BASE` fails where a commit in `BASE..HEAD` stores a raw file at a path its `.gitattributes` route to Git LFS, as `git lfs fsck --pointers` finds it. It checks every commit, since a file committed raw and removed later stays in the history, and an all-zero `BASE` checks the whole history. A workflow runs it after a checkout that takes submodules and sets `fetch-depth: 0`, passing a pull request's base commit or, on a push, the head of this workflow's newest passing push run on the branch, so commits whose run failed or was cancelled are checked again. Where there is no such run, or the checkout lacks its head, as after a force push, it passes the default branch's tip, or on the default branch itself an all-zero `BASE`. Its job grants the token `actions: read`, to find that run, and `contents: read`:
 
 ```yaml
-- name: Check out
-  uses: actions/checkout@SHA
-  with:
-    fetch-depth: 0
-    persist-credentials: false
-    submodules: recursive
-- name: Check files stay in Git LFS
-  run: lib/shell-common/github/lfs-pointers "$BASE"
-  env:
-    BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+permissions:
+  actions: read
+  contents: read
+steps:
+  - name: Check out
+    uses: actions/checkout@SHA
+    with:
+      fetch-depth: 0
+      persist-credentials: false
+      submodules: recursive
+  - name: Check files stay in Git LFS
+    run: |
+      base=$PR_BASE
+      if [ -z "$base" ]; then
+          workflow=${GITHUB_WORKFLOW_REF%"@$GITHUB_REF"}
+          base=$(gh api -X GET \
+              "repos/$GITHUB_REPOSITORY/actions/workflows/${workflow##*/}/runs" \
+              -f branch="$GITHUB_REF_NAME" -f event=push -f status=success \
+              -F per_page=1 --jq '.workflow_runs[0].head_sha // empty')
+          if [ -z "$base" ] ||
+              ! git rev-parse -q --verify "$base^{commit}" >/dev/null; then
+              default=$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)
+              if [ "$GITHUB_REF" = "refs/heads/$default" ]; then
+                  base=0000000000000000000000000000000000000000
+              else
+                  base=origin/$default
+              fi
+          fi
+      fi
+      lib/shell-common/github/lfs-pointers "$base"
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR_BASE: ${{ github.event.pull_request.base.sha }}
 ```
 
-On a push, a run checks only the commits that push added, so commits whose run fails or is cancelled are not checked by the next push's run.
+A passing run counts as checked even where this step was skipped, and renaming the workflow's file or the default branch makes the default branch's next run check the whole history.
 
 ## Checking for workflow proposals in CI
 
