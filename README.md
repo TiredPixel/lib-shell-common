@@ -415,6 +415,16 @@ An Ubuntu lock resolves the same way over HTTPS against snapshot.ubuntu.com as i
 
 A Fedora lock resolves against Fedora's `fedora` and `updates` repositories, each package downloaded and its signature checked against a key the image trusts before it is hashed. The lock's `fedora.repo` names those repositories, with mirror lists of HTTPS mirrors alone, and Fedora's Updates Archive, which keeps every update Fedora has published, so a build still finds a version `updates` has since replaced.
 
+### Supported
+
+- *Debian*: from Debian's snapshot archive, e.g. `debian:jq`
+- *Ubuntu*: from Ubuntu's snapshot archive, e.g. `ubuntu:jq`
+- *Fedora*: from Fedora's Updates Archive, e.g. `fedora:jq`
+
+### Not supported
+
+- *Alpine*: no repository archives are available
+
 ## Installing locked Debian packages
 
 Locked packages take two stages. The first downloads the locked versions over HTTPS, from deb.debian.org where it still serves them and from snapshot.debian.org where not, each checked against the signed indices. The image has no CA certificates, so the stage first installs `ca-certificates` from the image's own sources, over Debian's signed HTTP; nothing installed in this stage reaches the image, whose packages come from the lock alone. `--` ends apt-get's options, so each lock line is read as a package, never an option:
