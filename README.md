@@ -9,7 +9,7 @@ Bash 4.4 or newer, for `inherit_errexit`, first on `PATH`; `testing/run`, which 
 The scripts also run these, which a repository needs wherever it runs them:
 
 - `docker/`: git, and the docker CLI with BuildKit and Compose v2; `docker/upgrade` also runs `curl` and `sha256sum`, and for a `# TRACK LOCK` line `jq` and a container of the image the lock resolves in, with network, and for a `debian:` or `fedora:` one `tar` and that image's amd64 and arm64 variants
-- `github/`: git; `gh` and `jq` for `github/review-gate`; git-lfs for `github/lfs-pointers`, and `gh` for the step that runs it
+- `github/`: git; `gh` and `jq` for `github/review-gate`; `base64` and `tr` for `github/pins-reachable`; git-lfs for `github/lfs-pointers`, and `gh` for the step that runs it
 - `lint/`: `diff`, and the tool it is given, for `lint/form-diff`; kubeconform for `lint/kubernetes`
 - `project/`: git and `make`; the docker CLI with Compose v2 for `project/start` and `project/stop`, with a Compose whose `up` takes `--pull`, `--wait` and `--wait-timeout`, and whose `pull` takes `--ignore-buildable`, for `project/start`
 - `runner/`: for each pass a repository's settings define, its tools: ShellCheck and shfmt, hadolint and dockerfmt, Compose, checkmake, yq and yamllint, actionlint, kubeconform, jq, taplo, mdformat, dotenv-linter, ruff, semistandard, Prettier and ansible-lint
@@ -625,6 +625,33 @@ A passing run counts as checked even where this step was skipped, and renaming t
   run: lib/shell-common/github/workflows-pending
 ```
 
+## Checking pins are reachable
+
+`github/pins-reachable [FILE...]` fails where a pinned commit is not reachable from what it tracks, naming each such pin on stdout. A pin can name a commit that only a fork of the repository holds, which a reviewer sees as just an id, yet which runs in CI. It requires:
+
+- in each `FILE`, each `uses:` of a repository a `# TRACK USES OWNER/REPO@REF` line names (*Pinning versions*) to pin by full commit id an ancestor of `REF`, taken as `docker/upgrade` takes it, the tag `REF` or else the branch; any other `uses:` line naming the repository, such as a quoted one, fails
+- each submodule the repository records in `HEAD` to be pinned to a commit on the default branch of the URL `.gitmodules` gives it, a relative URL resolved against the repository's own remote; for `lib/shell-common` that is `latest`, the branch an upgrade takes. A nested submodule is not checked, since the commit its parent pins fixes it
+
+It fetches each tracked ref's commits alone, so it needs network, and refuses to fetch over `http://`, `git://` or `ftp://`, which are unencrypted. `GH_TOKEN`, where set, authenticates each fetch from `https://github.com/`, a submodule URL beginning `git@github.com:` fetched there too, so the token *Checking out private submodules in CI* mints lets it read private submodules.
+
+A pin deliberately on a fork's commit, such as a fix awaiting upstream, fails until that commit reaches the tracked ref, as does a pin whose tracked tag has moved to a commit not descending from it, until an upgrade re-pins it. A `uses:` with no `# TRACK USES` line is not checked.
+
+A pull request moving the library's pin also moves this script, so a workflow first checks that pin with git alone, then runs the script, after a checkout that takes submodules; a ruleset requiring the job's check blocks a merge on such a pin. The checkout leaves the submodule shallow, holding `latest`'s head without its history, so the pin check fetches `latest` at git's greatest depth, 2147483647, which, unlike `--unshallow`, also serves a submodule checked out whole:
+
+```yaml
+- name: Check out
+  uses: actions/checkout@SHA
+  with:
+    persist-credentials: false
+    submodules: recursive
+- name: Check the library's pin
+  run: |
+    git -C lib/shell-common fetch -q --depth=2147483647 https://github.com/TiredPixel/lib-shell-common.git latest
+    git -C lib/shell-common merge-base --is-ancestor HEAD FETCH_HEAD
+- name: Check pins are reachable
+  run: lib/shell-common/github/pins-reachable .github/workflows/*.yml
+```
+
 ## Gating merges on reviews
 
 `github/review-gate OWNER/REPO NUMBER [LEFT]` posts the check runs `review/codex/code` and `review/codex/security`, or `review/codex/code@BRANCH` and `review/codex/security@BRANCH` for a base branch other than the default, on the head commit of a pull request, from what Codex has posted on it, so a ruleset requiring them blocks a merge until each review is clean on the latest commit. Each run reads the pull request afresh and posts those the base branch's rules require, and none where they require neither. Each check waits while Codex has made no review of the head or one is running. It passes once Codex's review of its kind comes back clean on the head, and otherwise fails, including:
@@ -990,7 +1017,7 @@ Named tests skip the lint:
 make test TESTS=test/docker/upgrade.test
 ```
 
-CI runs `make test` on each pull request to `latest` and each push to it.
+CI runs `make test` on each pull request to `latest` and each push to it, and `github/pins-reachable` on the workflows and `github/review.yml` (*Checking pins are reachable*).
 
 A script's test is `test/PATH.test`, built on `testing/harness`, and a script with no test of its own is tested through those that run or source it; a test prints nothing unless a case fails, and names each case that does.
 

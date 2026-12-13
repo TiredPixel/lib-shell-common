@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+#
+# Checks pins against fixture remotes in a scratch dir, which stand in for
+# github.com through insteadOf.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+root=$(readlink -f "$(dirname "$0")/../..")
+# shellcheck source=testing/harness
+source "$root/testing/harness"
+# shellcheck source=test/helpers
+source "$root/test/helpers"
+# shellcheck source=test/fixtures/project/submodules
+source "$root/test/fixtures/project/submodules"
+
+script=$root/github/pins-reachable
+
+fresh
+# A file: URL, unlike a path, names a promisor remote git accepts.
+test_git_sandbox "url.file://$w/.insteadOf=https://github.com/"
+
+test_usage option 'github/pins-reachable [FILE...]' "$script" -x
+
+# o/a: v1 tags c1 on main, which goes on to c2; the branch side holds fork, and
+# a branch also named v1 holds c2.
+mkrepo o/a
+init=$(git -C "$w/o/a.up" rev-parse HEAD)
+upcommit o/a c1
+c1=$(git -C "$w/o/a.up" rev-parse HEAD)
+git -C "$w/o/a.up" tag -a -m v1 v1
+upcommit o/a c2
+c2=$(git -C "$w/o/a.up" rev-parse HEAD)
+git -C "$w/o/a.up" push -q origin v1 HEAD:refs/heads/v1
+git -C "$w/o/a.up" switch -q -c side "$c1"
+git -C "$w/o/a.up" commit -q --allow-empty -m fork
+fork=$(git -C "$w/o/a.up" rev-parse HEAD)
+git -C "$w/o/a.up" push -q origin side
+
+# The superproject app, and o/s, a submodule's remote, main holding its first
+# commit and the branch side another.
+mkrepo app
+mkrepo o/s
+s=$(git -C "$w/o/s.up" rev-parse HEAD)
+git -C "$w/o/s.up" switch -q -c side
+git -C "$w/o/s.up" commit -q --allow-empty -m side
+side=$(git -C "$w/o/s.up" rev-parse HEAD)
+git -C "$w/o/s.up" push -q origin side
+git -C "$w/app.up" remote set-url origin "file://$w/app.git"
+# Each fetch takes commits alone, as from GitHub; a remote reads this from its
+# own configuration alone.
+for remote in o/a o/s; do
+    git -C "$w/$remote.git" config uploadpack.allowFilter true
+done
+
+# Commits to app a submodule at path $1 with URL $2, pinned to commit $3.
+pin() {
+    git -C "$w/app.up" config -f .gitmodules "submodule.$1.path" "$1"
+    git -C "$w/app.up" config -f .gitmodules "submodule.$1.url" "$2"
+    git -C "$w/app.up" add .gitmodules
+    git -C "$w/app.up" update-index --add --cacheinfo "160000,$3,$1"
+    git -C "$w/app.up" commit -q -m "pin $1"
+}
+
+# Runs the script in app with the workflow lines after case $1 and $2-$4 as
+# test_check takes them.
+check() {
+    printf '%s\n' "${@:5}" >"$w/app.up/wf.yml"
+    test_check "$1" "$2" "$3" "$4" env -C "$w/app.up" "$script" wf.yml
+}
+
+# Pass: the repository in any case, an action in it, a trailing comment, a
+# submodule on its remote's default branch and other repositories' lines.
+pin s "file://$w/o/s.git" "$s"
+check pass 0 '' '' '# TRACK USES o/a@v1' "- uses: o/a@$c1" \
+    "  uses: O/A/sub@$init # v1" '- uses: o/b@main'
+
+check fork 1 "wf.yml:2: $fork is not on o/a@v1" '' \
+    '# TRACK USES o/a@v1' "- uses: o/a@$fork"
+
+# The tag v1 is taken, not the branch v1 that holds c2.
+check tag-first 1 "wf.yml:2: $c2 is not on o/a@v1" '' \
+    '# TRACK USES o/a@v1' "- uses: o/a@$c2"
+
+check branch 0 '' '' '# TRACK USES o/a@main' "- uses: o/a@$c2"
+
+check name 1 'wf.yml:2: o/a is not pinned by full commit id' '' \
+    '# TRACK USES o/a@v1' '- uses: o/a@v1'
+
+check quoted 1 'wf.yml:2: a uses: of o/a in a form this cannot read' '' \
+    '# TRACK USES o/a@v1' "- uses: \"o/a@$c1\""
+
+check missing 1 '' \
+    'github/pins-reachable: wf.yml: o/a has no tag or branch v9' \
+    '# TRACK USES o/a@v9' "- uses: o/a@$c1"
+
+pin s "file://$w/o/s.git" "$side"
+check submodule 1 \
+    "s: $side is not on the default branch of file://$w/o/s.git" ''
+
+# A relative URL resolves against app's remote.
+pin s ../o/s.git "$side"
+check relative 1 \
+    "s: $side is not on the default branch of file://$w/o/s.git" ''
+
+# Nothing is fetched unencrypted, even where the user's configuration allows it.
+for p in http git ftp; do
+    pin s "$p://127.0.0.1:9/o/s.git" "$s"
+    GIT_CONFIG_COUNT=6 GIT_CONFIG_KEY_5=protocol.allow \
+        GIT_CONFIG_VALUE_5=always check "$p" 128 '' \
+        "fatal: transport '$p' not allowed"
+done
+
+# A .gitmodules emptied of its last submodule pins nothing.
+git -C "$w/app.up" rm -q --cached s
+: >"$w/app.up/.gitmodules"
+git -C "$w/app.up" add .gitmodules
+git -C "$w/app.up" commit -q -m 'drop s'
+check emptied 0 '' ''
+
+# With GH_TOKEN, a git@github.com: URL is fetched from https://github.com/, each
+# fetch given the token's header after the caller's own configuration.
+pin s git@github.com:o/s.git "$s"
+real=$(command -v git)
+# shellcheck disable=SC2016 # The fake expands it.
+test_stub git '[[ " $* " != *" fetch "* ]] ||
+    env | grep -E "^GIT_CONFIG_(COUNT|KEY_|VALUE_)" | sort >>'"$(printf %q "$test_tmp/git.env")"'
+exec '"$(printf %q "$real")"' "$@"'
+GH_TOKEN=token check token 0 '' ''
+auth=$(printf 'x-access-token:token' | base64 -w 0)
+want=$(printf '%s\n' GIT_CONFIG_COUNT=6 \
+    GIT_CONFIG_KEY_5=http.https://github.com/.extraheader \
+    "GIT_CONFIG_VALUE_5=AUTHORIZATION: basic $auth")
+given=$(grep -E '^GIT_CONFIG_(COUNT|KEY_5|VALUE_5)=' "$test_tmp/git.env")
+[ "$given" = "$want" ] || test_fail token "the fetch was given: $given"
+
+test_finish
