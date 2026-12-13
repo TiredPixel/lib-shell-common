@@ -23,7 +23,37 @@ test_check http 1 '' 'helm/upgrade: http://charts.example.com: not an https:// U
     "$script" repo http://charts.example.com chart release ns '^1'
 test_calls http helm
 
-test_check upgrade 0 '' 'helm/upgrade: context example' \
+# Each refusal comes before kubectl or helm is called.
+refused() {
+    test_check "$1" 2 '' "helm/upgrade: refusing $2" "$script" "${args[@]}" \
+        '^1' "${@:3}"
+    test_calls "$1" kubectl
+    test_calls "$1" helm
+}
+
+# Only KUBECONFIG may aim a run, so that the context line and the listing name
+# where helm upgrade acted. A --kube* flag's value is not echoed, since it may
+# be a token.
+for var in HELM_KUBECONTEXT HELM_KUBETOKEN HELM_KUBEINSECURE_SKIP_TLS_VERIFY; do
+    declare -x "$var=x"
+    refused "$var" "$var, since only KUBECONFIG aims a run"
+    unset "$var"
+done
+refused kube-context '--kube-context, since only KUBECONFIG aims a run' \
+    --kube-context other
+refused kube-token '--kube-token, since only KUBECONFIG aims a run' \
+    --kube-token=secret
+refused kubeconfig '--kubeconfig, since only KUBECONFIG aims a run' \
+    --kubeconfig=other
+# A NAMESPACE HELM_ARG is refused in each form, -i, --install's shorthand,
+# leading -n included.
+for arg in --namespace --namespace=other -n -nother -in; do
+    refused "namespace$arg" "$arg, since NAMESPACE names the namespace" \
+        "$arg" other
+done
+
+# An empty HELM_KUBE* variable aims nothing.
+HELM_KUBECONTEXT='' test_check upgrade 0 '' 'helm/upgrade: context example' \
     "$script" "${args[@]}" '^1' --set a=b
 upgrade='upgrade release repo/chart --install --namespace ns --create-namespace'
 upgrade+=' --wait --rollback-on-failure --set a=b --version \^1'
