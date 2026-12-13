@@ -31,7 +31,7 @@ yq_unsorted_args=(-P .)
 yamllint_args=(--strict)
 # GitHub documents concurrency's queue key, which the review template
 # github/review.yml sets, but the actionlint the Dockerfile pins rejects it
-# (rhysd/actionlint#654). #142 tracks dropping the ignore once it accepts it.
+# (rhysd/actionlint#654), so the ignore can go once a pinned release accepts it.
 # shellcheck disable=SC2034 # Read by the scripts that source this file.
 actionlint_args=(-ignore '^unexpected key "queue" for "concurrency" section\.')
 # Named, since actionlint finds its config only beside .git, which the image's
