@@ -9,7 +9,7 @@ Bash 4.4 or newer, for `inherit_errexit`, first on `PATH`; `testing/run`, which 
 The scripts also run these, which a repository needs wherever it runs them:
 
 - `docker/`: git, and the docker CLI with BuildKit and Compose v2; `docker/upgrade` also runs `curl` and `sha256sum`, and for a `# TRACK LOCK` line `jq` and a container of the image the lock resolves in, with network, and for a `debian:` or `fedora:` one `tar` and that image's amd64 and arm64 variants
-- `github/`: git; `gh` and `jq` for `github/review-gate`; `base64` and `tr` for `github/tags-fetch`; git-lfs for `github/lfs-pointers`
+- `github/`: git; `gh` and `jq` for `github/review-gate`; git-lfs for `github/lfs-pointers`
 - `lint/`: `diff`, and the tool it is given, for `lint/form-diff`; kubeconform for `lint/kubernetes`
 - `project/`: git and `make`; the docker CLI with Compose v2 for `project/start` and `project/stop`, with a Compose whose `up` takes `--pull`, `--wait` and `--wait-timeout`, and whose `pull` takes `--ignore-buildable`, for `project/start`
 - `runner/`: for each pass a repository's settings define, its tools: ShellCheck and shfmt, hadolint and dockerfmt, Compose, checkmake, yq and yamllint, actionlint, kubeconform, jq, taplo, mdformat, dotenv-linter, ruff, semistandard, Prettier and ansible-lint
@@ -235,6 +235,7 @@ A `Makefile` written before the library had `upgrade.mk` defines its own upgrade
 - `project/tag-create --no-push TAG`: `project/each git tag -s TAG -m TAG`, since `project/release` pushes
 - `project/tag-list-origin`: `git ls-remote --refs --tags origin`
 - `github/workflows-approve`: none
+- `github/tags-fetch`: `github/tag-describe`, its checkout taking `fetch-tags: true` and no `GH_TOKEN` (*Building and pushing images*)
 - the review action's `app` and `checks` inputs, and `github/review-gate`'s `APP`: none; the action fails when given either, so copy the template again during the upgrade, as set out below this list
 
 A repository whose review workflow gives the action `app` or `checks` copies `github/review.yml` again during the upgrade. Run the upgrade's steps one at a time in place of `make upgrade`. First, run `make upgrade-pre`, then, in a repository that sweeps projects, `make projects-upgrade`. Next, copy `github/review.yml` to `.github/workflows/review.yml` (*Setting a repository up*). Then run `make upgrade-pin`, each target that `UPGRADE_STEPS` names, and `make upgrade-post`. `upgrade-pin` re-pins the new copy, and `upgrade-post` commits it with the pins as `Upgrade pins`.
@@ -718,7 +719,7 @@ The name, like a pull request's base branch, is fitted to Docker's tag grammar: 
 
 Each build passes the `GIT_DESCRIBE` build argument, which a `Dockerfile` reads with `ARG GIT_DESCRIBE` to stamp the image with the commit it was built from. Every script takes it from `docker/describe`: what `git describe` prints, with `-dirty` added for a tree with changes, untracked files and submodules included, or empty where no tag describes HEAD, any other git failure, or a tag holding more than letters, digits and `@._+/-`, stopping the build. A `Dockerfile` that needs a version refuses an empty `GIT_DESCRIBE` where it stamps the image.
 
-In GitHub Actions, `actions/checkout` can leave a tag lightweight that is annotated on the remote (actions/checkout#290), so `git describe` passes it over. `github/tags-fetch`, run straight after the checkout, fetches every tag again with `--force`. It authenticates that fetch alone, with `GH_TOKEN`, so the checkout keeps no credential: it sets `persist-credentials: false`, since a kept one would send a second authorisation header. It does not recurse into submodules, which the workflow's token cannot read where they are private. On a tag ref it then fails unless `git describe` names the tag, so nothing built from it is stamped with another release. Its job grants the token `contents: read` alone, all the fetch needs:
+In GitHub Actions, `github/tag-describe`, run straight after the checkout, fails on a tag ref unless `git describe` names the tag, so nothing built from it is stamped with another release. It needs `actions/checkout` v6.0.2 or newer, since older releases leave a tag lightweight that is annotated on the remote, which `git describe` passes over (actions/checkout#290, read 2026-12-12). The checkout fetches every tag with `fetch-tags: true`, since otherwise a branch build has none for `git describe` to name, and keeps no credential, which nothing after it needs. Its job grants the token `contents: read` alone, all the checkout needs:
 
 ```yaml
 permissions:
@@ -726,10 +727,9 @@ permissions:
 steps:
   - uses: actions/checkout@SHA
     with:
+      fetch-tags: true
       persist-credentials: false
-  - run: lib/shell-common/github/tags-fetch
-    env:
-      GH_TOKEN: ${{ github.token }}
+  - run: lib/shell-common/github/tag-describe
 ```
 
 `project/version` prints the version a build stamps outside an image, such as a Makefile's `VERSION`: what `docker/describe` gives with the `-` before its count of commits past the tag made a `.`, so `1.2-3-gabcdef0` reads as `1.2.3-gabcdef0`, a later version than `1.2`, and a tree with changes as `1.2-dirty`, or nothing where no tag describes HEAD, any other git failure stopping it:
