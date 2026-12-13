@@ -205,6 +205,10 @@ mkrepo deep
 upadd deep core
 mkrepo ext
 upadd ext deep
+echo a >"$w/ext.up/f"
+git -C "$w/ext.up" add f
+git -C "$w/ext.up" commit -q -m f
+git -C "$w/ext.up" push -q
 git init -q "$w/app"
 git -C "$w/app" submodule add -q "$w/lib.git" lib/shell-common
 git -C "$w/app" submodule add -q "$w/ext.git" ext
@@ -214,6 +218,51 @@ ok nested "$w/app" upgrade-pre "${nested[@]}"
 [ "$(head_of "$w/app/ext/deep/core")" = "$(recorded "$w/app/ext/deep" core)" ] ||
     test_fail nested "core is not checked out"
 ok nested "$w/app" upgrade-discard "${nested[@]}"
+
+# upgrade-pre refuses changes inside a submodule at any depth, here a tracked
+# edit and an untracked file in ext, one in core, and a staged pointer in deep
+# whatever diff.ignoreSubmodules says, but passes over the commit a sweep has
+# checked out at each level.
+echo b >"$w/app/ext/f"
+refused modified-in-submodule "$w/app"
+git -C "$w/app/ext" checkout -q -- f
+echo x >"$w/app/ext/new"
+refused untracked-in-submodule "$w/app"
+rm "$w/app/ext/new"
+echo x >"$w/app/ext/deep/core/new"
+refused untracked-in-nested "$w/app"
+rm "$w/app/ext/deep/core/new"
+for sub in ext/deep/core ext/deep ext; do
+    git -C "$w/app/$sub" commit -q --allow-empty -m moved
+done
+: >"$w/calls"
+ok moved-nested "$w/app" upgrade-pre
+called moved-nested 'project/submodule-upgrade lib/shell-common'
+ok moved-nested "$w/app" upgrade-discard
+git -C "$w/app/ext/deep" add core
+git -C "$w/app/ext/deep" config diff.ignoreSubmodules all
+refused staged-in-nested "$w/app"
+git -C "$w/app/ext/deep" config --unset diff.ignoreSubmodules
+git -C "$w/app/ext/deep" reset -q
+git -C "$w/app" submodule update -q --recursive
+
+# So does a repository with a .projects file, whatever ext's ignore setting,
+# which its own git status test honours.
+echo ext >"$w/app/.projects"
+git -C "$w/app" add .projects
+for ignore in untracked dirty all; do
+    git -C "$w/app" config -f .gitmodules submodule.ext.ignore "$ignore"
+    git -C "$w/app" commit -q -a -m "ignore $ignore"
+    echo b >"$w/app/ext/f"
+    refused "modified-ignore-$ignore" "$w/app"
+    git -C "$w/app/ext" checkout -q -- f
+    echo x >"$w/app/ext/new"
+    refused "untracked-ignore-$ignore" "$w/app"
+    rm "$w/app/ext/new"
+done
+git -C "$w/app" rm -q .projects
+git -C "$w/app" config -f .gitmodules --unset submodule.ext.ignore
+git -C "$w/app" commit -q -a -m 'no .projects'
 
 # Both refuse such a submodule whose remote is not at the URL .gitmodules names,
 # here core, as upgrade-pre does the library held.
