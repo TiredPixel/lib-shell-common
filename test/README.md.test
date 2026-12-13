@@ -159,8 +159,8 @@ echo x >"$w/app/lib/shell-common/stray"
 refused edited-lib "$w/app"
 rm "$w/app/lib/shell-common/stray"
 
-# A file a step of the repository's own writes and marks is committed with the
-# pins.
+# A file a step of the repository's own puts in the index, then writes, is
+# committed with the pins.
 ok step "$w/app" upgrade
 [ "$(git -C "$w/app" log -1 --format=%s)" = 'Upgrade pins' ] ||
     test_fail step "no commit"

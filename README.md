@@ -168,8 +168,9 @@ lib/shell-common/upgrade.mk:
 	test -e lib/shell-common/.git || git -c protocol.http.allow=never -c protocol.git.allow=never -c protocol.ftp.allow=never submodule update --init lib/shell-common
 include lib/shell-common/upgrade.mk
 upgrade-providers:
+	git update-index --add --cacheinfo \
+		"100644,$$(git hash-object -w --stdin </dev/null),.terraform.lock.hcl"
 	lib/shell-common/terraform/upgrade linux_amd64 darwin_arm64
-	git add -N -- .terraform.lock.hcl
 ```
 
 Each setting may go before or after the `include`:
@@ -181,7 +182,7 @@ Each setting may go before or after the `include`:
 
 `upgrade-pre` refuses a tree with changes, staged or untracked included. The repository may itself be a project that another repository sweeps (*Working across projects*). That sweep moves the project's submodules before it runs `make upgrade` in the project. So `upgrade-pre` passes over a submodule checked out at a commit other than the one the repository records. A repository that sweeps projects refuses such a submodule instead. `upgrade-pre` also refuses changes inside each submodule, at any depth, staged or untracked included, whatever `ignore` setting `.gitmodules` or Git's configuration gives, since the upgrade builds and tests them but commits only the commit the repository records. It refuses a held submodule's work in progress too, and the directory a nested submodule leaves behind once its parent moves to a commit that drops it: delete that directory by hand. Unless the repository sweeps projects, it likewise passes over the commit each submodule inside a submodule has checked out, since a sweep moves those too. `upgrade-pre` then checks out each submodule `UPGRADE_SUBMODULES` names, and each inside it, at the URL `.gitmodules` gives, so a fresh clone has them. It refuses one whose remote is not at that URL, held or not, and changes inside `lib/shell-common`, since the upgrade runs it. It then creates the file `tmp/upgrading`. `upgrade-post` refuses to run without this file, so `upgrade-post` runs only once an upgrade has begun. The repository's `.gitignore` must name `/tmp/`, so that Git ignores the file. Last, `project/submodule-upgrade` moves each submodule not held, fast-forward only, to the head of its own remote's default branch. `upgrade-pin` then re-pins the files `UPGRADE_PIN_ARGS` names with `docker/upgrade` (*Pinning versions*).
 
-`upgrade-post` commits every change to a tracked file, and each new file marked intent-to-add with `git add -N`, which Git then treats as tracked, but no other untracked file. `docker/upgrade` puts each lock file in the index before writing it, so Git treats the file as tracked too (*Pinning versions*). A step of the repository's own must mark each file it creates with `git add -N -- PATH`, as `upgrade-providers` does, so the file is committed with the pins or removed by `upgrade-discard`.
+`upgrade-post` commits every change to a tracked file, which is any file in the index, but no untracked file. `docker/upgrade` puts each lock file in the index before writing it (*Pinning versions*). A step of the repository's own must likewise put each file it creates in the index, as an empty file, before creating it, with `git update-index --add --cacheinfo "100644,$(git hash-object -w --stdin </dev/null),PATH"`, `PATH` being from the repository's root, as `upgrade-providers` does. The file is then committed with the pins or removed by `upgrade-discard`, wherever the step stops.
 
 Where a step of the repository's own stops, fix it, then rerun it and each step after it, then finish. Where the build or tests fail, fix them, then finish. To finish:
 
@@ -189,13 +190,13 @@ Where a step of the repository's own stops, fix it, then rerun it and each step 
 make upgrade-post
 ```
 
-To abandon the upgrade instead, run `upgrade-discard`. It discards every change to a tracked file, removing each new lock file `docker/upgrade` wrote and each new file marked with `git add -N`. It then returns each submodule `UPGRADE_SUBMODULES` names, and each inside it, to the commit its parent records, refusing one whose remote is not at the URL `.gitmodules` gives:
+To abandon the upgrade instead, run `upgrade-discard`. It discards every change to a tracked file, removing each new file in the index, such as a lock file `docker/upgrade` wrote. It then returns each submodule `UPGRADE_SUBMODULES` names, and each inside it, to the commit its parent records, refusing one whose remote is not at the URL `.gitmodules` gives:
 
 ```sh
 make upgrade-discard
 ```
 
-`upgrade-discard` leaves each untracked file not marked with `git add -N`. A step of the repository's own leaves such a file where it stops after writing the file but before marking it. The next `upgrade-pre` refuses while one is there, unless `.gitignore` ignores it.
+`upgrade-discard` leaves each untracked file. A step of the repository's own leaves one where it stops after writing a file but before putting it in the index. The next `upgrade-pre` refuses while one is there, unless `.gitignore` ignores it.
 
 An upgrade re-pins the workflows a repository already has and adds none, so it never adds or refreshes the review gate's workflow: a repository copies `github/review.yml` when it adopts the gate (*Setting a repository up*), and again whenever the template changes other than in its two `# TRACK USES` pins.
 
@@ -207,7 +208,7 @@ A `Makefile` written before the library had `upgrade.mk` defines its own upgrade
 
 - the `Makefile`'s own upgrade targets: the `include` and settings that *Upgrading the library* shows, with each step of the repository's own named in `UPGRADE_STEPS`; in a repository that sweeps projects, also the `projects-upgrade` target that *Working across projects* shows; delete the old `upgrade`, `upgrade-pre`, `upgrade-pin`, `upgrade-post`, `upgrade-check`, `upgrade-commit` and `upgrade-discard` targets and their `.PHONY` entries
 - `docker/upgrade-guard`, `docker/upgrade-commit`, `docker/upgrade-discard` and `docker/upgrade --record RECORD`, which those targets ran: as for the targets, above
-- `STEP | docker/upgrade-record RECORD PATH...`, in a step of the repository's own: `STEP`, then `git add -N -- PATH...`; name the step's target in `UPGRADE_STEPS`
+- `STEP | docker/upgrade-record RECORD PATH...`, in a step of the repository's own: `STEP`, each `PATH` first put in the index as *Upgrading the library* shows; name the step's target in `UPGRADE_STEPS`
 - `lib/shell-common/runner/NAME` run by path, from a wrapper `bin/NAME`, a `Makefile` or a Compose command: `bin/NAME` as a link to it beside `bin/settings`, anything a wrapper set up moving into `bin/settings`, since a runner reads the `settings` beside the path it was run as
 - `runner/format-host RUN_OPTION... -- SERVICE COMMAND...`: `docker compose run --rm RUN_OPTION... SERVICE COMMAND...`, the service mounting each directory and top-level file `COMMAND` writes, which `runner/format-host` bound by itself (*Linting and formatting a repository*)
 - `docker/build-dev-latest-nopush` and `docker/build-dev-stable-nopush`: `docker/build dev`
