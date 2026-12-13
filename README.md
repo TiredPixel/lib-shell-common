@@ -268,6 +268,7 @@ An upgrade never edits these files, so a repository brings them into line by han
 - each `apt-get` or `dnf` install of distribution packages installs a lock (*Locking distribution packages*), after which `.hadolint.yaml` ignores neither DL3008 nor DL3041
 - a locked npm tool installs with no network from a stage that downloads it (*Installing a locked npm tool*)
 - `.github/workflows/review.yml` runs on `closed` too, as `github/review.yml` does: copy the template again (*Setting a repository up*)
+- `.github/workflows/review.yml` runs on a comment only by Codex or by an owner, member or collaborator, as `github/review.yml` does: copy the template again
 
 ## Pinning versions
 
@@ -665,7 +666,7 @@ Copy the workflow:
 cp lib/shell-common/github/review.yml .github/workflows/review.yml
 ```
 
-GitHub runs a `pull_request_target` or `issue_comment` workflow only from the default branch, so the gate starts once the copy reaches it. The workflow runs, always from the default branch's code, never the pull request's, when a pull request is opened, reopened, edited, marked ready for review, pushed to or closed, and when a comment on it is created, edited or deleted.
+GitHub runs a `pull_request_target` or `issue_comment` workflow only from the default branch, so the gate starts once the copy reaches it. The workflow runs, always from the default branch's code, never the pull request's, when a pull request is opened, reopened, edited, marked ready for review, pushed to or closed, and when a comment on it by Codex, or by an owner, member or collaborator of the repository, is created, edited or deleted, but for Codex posting its refusal of an account not linked to Codex. Any account can comment on a public repository's pull request, and each run spends the review app's API allowance, so a comment by anyone else runs nothing, though their `@codex review` still reaches Codex, whose reply runs the gate. A run skipped this way takes no place in the pull request's queue of runs.
 
 That is why the gate takes `pull_request_target` rather than `pull_request`: under `pull_request`, GitHub runs the pull request's own copy of the workflow, which its author could change to take the review app's key, and gives a pull request from a fork no secrets at all.
 
