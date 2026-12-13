@@ -1,25 +1,42 @@
 #!/usr/bin/env bash
 #
-# Posts the check runs review/codex/code and review/codex/security that the base
-# branch's rules require, none where they require neither, on the head commit of
-# pull request NUMBER in OWNER/REPO, from what Codex has posted on it. Run in a
-# GitHub Actions job from the default branch's code, with GH_TOKEN holding a
-# token of the review app, allowed to write checks and read pull requests and
-# metadata, since a check run counts towards a required check only from the app
-# the rule names. Each run reads the pull request afresh and posts new runs, the
-# latest of a name being the one GitHub counts. Check runs belong to a commit,
-# not a pull request, so one opened on a commit another left would carry that
-# one's pass: LEFT, the head the pull request closed on or a push moved it from,
-# gets those required failed before the head is judged, in case LEFT is the head
-# again. A pull request that is not open gets none otherwise, since its head may
-# be an open one's, and the action passes its head as LEFT only in the run for
-# its close, so a later event on it does not fail a pass an open one on that
-# head has earned since.
+# Posts the check runs review/codex/code and review/codex/security, named for
+# the base where it is not the default branch, that the base branch's rules
+# require, none where they require neither, on the head commit of pull request
+# NUMBER in OWNER/REPO, from what Codex has posted on it. Run in a GitHub
+# Actions job from the default branch's code, with GH_TOKEN holding a token of
+# the review app, allowed to write checks and read pull requests and metadata,
+# since a check run counts towards a required check only from the app the rule
+# names. Each run reads the pull request afresh and posts new runs, the latest
+# of a name being the one GitHub counts.
+#
+# Check runs belong to a commit, not a pull request, so a base other than the
+# default branch has checks named for it, as review/codex/code@release, since a
+# pass for one base would otherwise count for another; where such a base's rules
+# require a bare name, the gate fails each check they require and exits 1. Pull
+# requests on the same head into the same base share its checks and their diff,
+# so the gate judges the head from each open one, NUMBER first: a check fails
+# where Codex's findings or a failed review, which belong to the diff, fail it
+# for any of them, and otherwise passes where any passes, else takes the first
+# one's state. A failure belonging to one pull request alone, such as a change
+# of its base, fails no other.
+#
+# LEFT, the head the pull request closed on unmerged or a push moved it from, is
+# judged the same way from the open pull requests into the base on it but
+# NUMBER, before the head, in case LEFT is the head again, its required checks
+# failing where there are none, since one opened on it would otherwise carry its
+# pass. A merged pull request's head keeps its checks: GitHub opens no pull
+# request into the base on a commit the base holds, and another base's checks
+# have names of their own. A pull request that is not open gets none otherwise,
+# since its head may be an open one's, and the action passes its head as LEFT
+# only in the run for its close, so a later event on it does not fail a pass an
+# open one on that head has earned since.
 #
 # Only comments and reviews by Codex's GitHub App, chatgpt-codex-connector, of
 # user id 199175422, are read. A clean receipt opens with the receipt marker and
 # has a line opening with the kind's clean text and one naming the head's first
-# 10 hex digits as the reviewed commit. Each check, in this order:
+# 10 hex digits as the reviewed commit. For each pull request, each check, in
+# this order:
 #
 # - fails where any Codex comment was ever deleted, by anyone, since Codex's
 #   comments are the review's record; a deleted comment whose author GitHub does
@@ -29,9 +46,6 @@
 #   them and Codex's own later edit can carry the forgery on;
 # - fails where the base has ever changed, since a review read the diff against
 #   the base of its time: a retargeted pull request needs a new one;
-# - waits while another open pull request has the same head, since check runs
-#   belong to a commit, not a pull request, listing them again once it has
-#   posted a pass, so one opened meanwhile cannot take it;
 # - fails where more than one summary comment opens with its marker, since Codex
 #   keeps one and edits it, so another is forged or of an unknown form;
 # - fails where Codex submitted a review, as it does only with findings, on the
@@ -65,18 +79,19 @@
 #
 # A run failing once it has read the head, as where its token cannot read the
 # pull request's deleted comments, posts both checks failed, or those required
-# once it has read the rules, so an earlier pass on that head does not stand.
+# once it has read the rules, on the head and, until it is judged, on LEFT, so
+# an earlier pass there does not stand.
 #
 # The gate cannot close three windows, each lasting until a later run posts. A
-# pull request whose head becomes a commit that already passes, as one opened on
-# it, carries that pass until its own run posts the wait or failure; a commit a
-# pull request leaves, by closing or by a push, passes until the run for that
-# event posts, which, should it post after that of one opened on that commit,
-# fails that one until its next event. A change of base leaves the head's checks
-# as they were until the run for that change posts the failure. The workflow
-# runs on comments and pull request events, not on reviews or review comments,
-# so a findings review Codex submits, or an edit of a review or review comment,
-# with nothing after it is read only at the next such event.
+# commit a pull request leaves, by closing unmerged or by a push, keeps its
+# checks until the run for that event posts, so one opened on it meanwhile
+# carries them until then, or, where it opens after that run lists the open ones
+# and its own run posts first, fails until its next event. A squash or rebase
+# merge leaves the head out of the base, so one opened on that head into the
+# same base carries its pass until its own run posts. The workflow runs on
+# comments and pull request events, not on reviews or review comments, so a
+# findings review Codex submits, or an edit of a review or review comment, with
+# nothing after it is read only at the next such event.
 #
 # Each check posted is named on stderr. Needs gh and jq.
 set -Eeuo pipefail
@@ -94,80 +109,10 @@ codex=199175422
 # no asking GitHub for a newer gh.
 export GH_TELEMETRY=false GH_NO_UPDATE_NOTIFIER=1
 
-# Posts each check run, one JSON object per line of $1.
-post() {
-    local run
-    while IFS= read -r run; do
-        gh api -X POST "repos/$repo/check-runs" --input - <<<"$run" >/dev/null
-        jq -r --arg prog "$prog" \
-            '"\($prog): \(.name): \(.conclusion // .status): \(.output.summary)"' \
-            <<<"$run" >&2
-    done <<<"$1"
-}
-
-# Posts each check of $kinds failed on commit $1, titled $2, summary $3.
-fail() {
-    # shellcheck disable=SC2016 # jq's own $variables, not the shell's
-    post "$(jq -cn --arg sha "$1" --arg title "$2" --arg summary "$3" \
-        --argjson kinds "$kinds" '$kinds[]
-        | {name: "review/codex/\(.)", head_sha: $sha, status: "completed",
-           conclusion: "failure", output: {$title, $summary}}')"
-}
-
-finish() {
-    local status=$?
-    rm -rf -- "$work"
-    if [ "$status" -ne 0 ] && [ -n "$kinds" ]; then
-        fail "$head" "review gate failed" \
-            "review-gate failed; its job log says why."
-    fi
-}
-
-# Prints the other open pull requests on the head, as #N, comma-separated.
-others() {
-    gh api --paginate "repos/$repo/pulls?state=open&per_page=100" |
-        jq -rs --arg head "$head" --argjson n "$number" '[.[][]
-            | select(.head.sha == $head and .number != $n) | "#\(.number)"]
-            | join(", ")'
-}
-
-kinds=""
-work=$(mktemp -d)
-trap finish EXIT
-
-gh api "repos/$repo/pulls/$number" >"$work/pull"
-state=$(jq -r .state "$work/pull")
-# Before kinds is set, so a failure of this run posts nothing on the head.
-if [ "$state" != open ] && [ -z "$left" ]; then
-    echo "$prog: #$number is $state" >&2
-    exit
-fi
-head=$(jq -r .head.sha "$work/pull")
-base=$(jq -r .base.ref "$work/pull")
-# Both fail until the rules say which are required; through $required, since a
-# failing jq would empty kinds.
-kinds='["code","security"]'
-gh api --paginate "repos/$repo/rules/branches/$base" >"$work/rules"
-required=$(jq -cs '[.[][] | select(.type == "required_status_checks")
-    | .parameters.required_status_checks[].context
-    | capture("^review/codex/(?<k>code|security)$").k] | unique' "$work/rules")
-kinds=$required
-if [ "$kinds" = "[]" ]; then
-    echo "$prog: $base requires no review/codex/ check" >&2
-    exit
-fi
-if [ -n "$left" ]; then
-    fail "$left" "commit left" "Pull request #$number left ${left:0:10}, so its checks here no longer count. Comment on an open pull request on this commit to run them for it."
-fi
-if [ "$state" != open ]; then
-    echo "$prog: #$number is $state" >&2
-    exit
-fi
-shared=$(others)
 # A base change is read from the nodes, since timelineItems' totalCount counts
 # every item whatever itemTypes names (GitHub's GraphQL API, seen 2026-12-11).
 # shellcheck disable=SC2016 # GraphQL's own $variables, not the shell's
-query='query($owner: String!, $name: String!, $number: Int!,
+comments_query='query($owner: String!, $name: String!, $number: Int!,
         $endCursor: String) {
     repository(owner: $owner, name: $name) {
         pullRequest(number: $number) {
@@ -184,10 +129,8 @@ query='query($owner: String!, $name: String!, $number: Int!,
         }
     }
 }'
-gh api graphql --paginate -f owner="${repo%/*}" -f name="${repo#*/}" \
-    -F number="$number" -f query="$query" >"$work/pages"
 # shellcheck disable=SC2016 # GraphQL's own $variables, not the shell's
-query='query($owner: String!, $name: String!, $number: Int!,
+deleted_query='query($owner: String!, $name: String!, $number: Int!,
         $endCursor: String) {
     repository(owner: $owner, name: $name) {
         pullRequest(number: $number) {
@@ -203,13 +146,9 @@ query='query($owner: String!, $name: String!, $number: Int!,
         }
     }
 }'
-gh api graphql --paginate -f owner="${repo%/*}" -f name="${repo#*/}" \
-    -F number="$number" -f query="$query" >"$work/deleted"
-gh api --paginate "repos/$repo/pulls/$number/reviews?per_page=100" \
-    >"$work/reviews"
 # Codex's reviews and the review comments in them.
 # shellcheck disable=SC2016 # GraphQL's own $variables, not the shell's
-query='query($id: ID!, $endCursor: String) {
+review_query='query($id: ID!, $endCursor: String) {
     node(id: $id) {
         ... on PullRequestReview {
             id lastEditedAt
@@ -220,13 +159,8 @@ query='query($id: ID!, $endCursor: String) {
         }
     }
 }'
-ids=$(jq -r --argjson codex "$codex" '.[] | select(.user.id == $codex)
-    | .node_id' "$work/reviews")
-for id in $ids; do
-    gh api graphql --paginate -f id="$id" -f query="$query"
-done >"$work/reviewed"
 # shellcheck disable=SC2016 # GraphQL's own $variables, not the shell's
-query='query($id: ID!, $endCursor: String) {
+edits_query='query($id: ID!, $endCursor: String) {
     node(id: $id) {
         ... on IssueComment { url }
         ... on PullRequestReview { url }
@@ -239,22 +173,88 @@ query='query($id: ID!, $endCursor: String) {
         }
     }
 }'
-ids=$(
-    jq -r --argjson codex "$codex" '.data.repository.pullRequest.comments
-        .nodes[] | select(.author.databaseId == $codex and .lastEditedAt)
-        | .id' "$work/pages"
-    jq -rs '[.[].data.node | ., .comments.nodes[] | select(.lastEditedAt)
-        | .id] | unique[]' "$work/reviewed"
-)
-for id in $ids; do
-    gh api graphql --paginate -f id="$id" -f query="$query"
-done >"$work/edits"
 
-# shellcheck disable=SC2016 # jq's own $variables, not the shell's
-runs=$(jq -cn --arg head "$head" --argjson codex "$codex" \
-    --argjson kinds "$kinds" --arg shared "$shared" \
-    --slurpfile pages "$work/pages" --slurpfile edits "$work/edits" \
-    --slurpfile deleted "$work/deleted" --slurpfile reviews "$work/reviews" '
+# Posts each check run, one JSON object per line of $1.
+post() {
+    local run
+    while IFS= read -r run; do
+        gh api -X POST "repos/$repo/check-runs" --input - <<<"$run" >/dev/null
+        jq -r --arg prog "$prog" \
+            '"\($prog): \(.name): \(.conclusion // .status): \(.output.summary)"' \
+            <<<"$run" >&2
+    done <<<"$1"
+}
+
+# Posts each check of $names failed on commit $1, titled $2, summary $3.
+fail() {
+    # shellcheck disable=SC2016 # jq's own $variables, not the shell's
+    post "$(jq -cn --arg sha "$1" --arg title "$2" --arg summary "$3" \
+        --argjson names "$names" '$names[]
+        | {name: ., head_sha: $sha, status: "completed", conclusion: "failure",
+           output: {$title, $summary}}')"
+}
+
+finish() {
+    local status=$?
+    rm -rf -- "$work"
+    if [ "$status" -ne 0 ] && [ -n "$names" ]; then
+        if [ -n "$left" ] && [ "$left" != "$head" ]; then
+            fail "$left" "review gate failed" \
+                "review-gate failed; its job log says why."
+        fi
+        fail "$head" "review gate failed" \
+            "review-gate failed; its job log says why."
+    fi
+}
+
+# Prints the open pull requests into the base on commit $1 but NUMBER, one per
+# line.
+others() {
+    gh api --paginate "repos/$repo/pulls?state=open&per_page=100" |
+        jq -r --arg commit "$1" --arg base "$base" --argjson n "$number" '.[]
+            | select(.head.sha == $commit and .base.ref == $base
+                and .number != $n)
+            | .number'
+}
+
+# Reads into $work/$1 pull request $1's comments and base changes, its deleted
+# comments, its reviews and the edits of Codex's edited ones.
+record() {
+    local dir=$work/$1 id ids
+    mkdir -p -- "$dir"
+    gh api graphql --paginate -f owner="${repo%/*}" -f name="${repo#*/}" \
+        -F number="$1" -f query="$comments_query" >"$dir/pages"
+    gh api graphql --paginate -f owner="${repo%/*}" -f name="${repo#*/}" \
+        -F number="$1" -f query="$deleted_query" >"$dir/deleted"
+    gh api --paginate "repos/$repo/pulls/$1/reviews?per_page=100" \
+        >"$dir/reviews"
+    ids=$(jq -r --argjson codex "$codex" '.[] | select(.user.id == $codex)
+        | .node_id' "$dir/reviews")
+    for id in $ids; do
+        gh api graphql --paginate -f id="$id" -f query="$review_query"
+    done >"$dir/reviewed"
+    ids=$(
+        jq -r --argjson codex "$codex" '.data.repository.pullRequest.comments
+            .nodes[] | select(.author.databaseId == $codex and .lastEditedAt)
+            | .id' "$dir/pages"
+        jq -rs '[.[].data.node | ., .comments.nodes[] | select(.lastEditedAt)
+            | .id] | unique[]' "$dir/reviewed"
+    )
+    for id in $ids; do
+        gh api graphql --paginate -f id="$id" -f query="$edits_query"
+    done >"$dir/edits"
+}
+
+# Prints, a JSON object a line, each check of $names for pull request $1 on
+# commit $2, from its record: its number, name, conclusion, null while waiting,
+# title and summary.
+verdict() {
+    local dir=$work/$1
+    # shellcheck disable=SC2016 # jq's own $variables, not the shell's
+    jq -cn --arg commit "$2" --argjson number "$1" --argjson codex "$codex" \
+        --argjson names "$names" \
+        --slurpfile pages "$dir/pages" --slurpfile edits "$dir/edits" \
+        --slurpfile deleted "$dir/deleted" --slurpfile reviews "$dir/reviews" '
     def codex: .databaseId == $codex;
     def heading:
         split("\n")
@@ -262,7 +262,11 @@ runs=$(jq -cn --arg head "$head" --argjson codex "$codex" \
           elif any(test("^### \\S+ Codex Security Review( |\\s*$)"))
           then "security"
           else null end;
-    $head[0:10] as $short
+    # Codex names a commit by its first 10 hex digits in a receipt and 7 in the
+    # rows of the summary, all it prints, so the gate matches those; a prefix
+    # another commit shares cannot pass that one, since a pass also needs the
+    # state on line 2 to give the full SHA.
+    $commit[0:10] as $short
     | ($pages[0].data.repository.pullRequest.timelineItems.nodes | length)
         as $based
     | [$pages[].data.repository.pullRequest.comments.nodes[]
@@ -292,14 +296,15 @@ runs=$(jq -cn --arg head "$head" --argjson codex "$codex" \
     | ([try ($lines[2]
         | capture("^<!-- codex-security-review:v1 (?<j>.*) -->$").j | fromjson
         | objects)] | first) as $sec
-    | $kinds[] as $kind
-    | any($reviews[][]; .user.id == $codex and .commit_id == $head
+    | $names[] as $name
+    | ($name | capture("^review/codex/(?<k>code|security)").k) as $kind
+    | any($reviews[][]; .user.id == $codex and .commit_id == $commit
         and (.body | heading | . == $kind or . == null)) as $found
     | (if $kind == "code" then "@codex review"
        else "@codex security review" end) as $cmd
     | (if $kind == "code" then "Code" else "Security" end) as $label
     | ([$lines[]
-        | capture("^\\| \\S+ \\*\\*\($label) Review\\*\\* \\| .* \\| `\($head[0:7])` \\| (?<t>[^|]*) \\|$").t]
+        | capture("^\\| \\S+ \\*\\*\($label) Review\\*\\* \\| .* \\| `\($commit[0:7])` \\| (?<t>[^|]*) \\|$").t]
         | . == ["PR opened"] or . == ["New commits"]) as $automatic
     | (if $kind == "code"
        then "Codex Review: Didn\u0027t find any major issues."
@@ -315,15 +320,13 @@ runs=$(jq -cn --arg head "$head" --argjson codex "$codex" \
         ["failure", "edited by someone else", "Codex\u0027s comment or review \($edited.url) has a version by someone else, or deleted. Open a new pull request."]
       elif $based > 0 then
         ["failure", "base changed", "The base of this pull request has changed, so a review of it may not cover its diff against the current base. Open a new pull request."]
-      elif $shared != "" then
-        [null, "shared head", "Open pull requests \($shared) share the head \($short), and so its checks. Close all but one, then comment on it to run this check again."]
       elif ($summaries | length) > 1 then
         ["failure", "several summaries", "Codex posted more than one review summary on this pull request, so the gate cannot tell which is its own. Open a new pull request."]
       elif $found then
         ["failure", "findings", "Codex reviewed \($short) with findings. Push a fix."]
       elif $unknown then
         ["failure", "unknown Codex comment", "Codex posted a failure, or a comment the gate does not know, and its summary has not changed since. Comment \($cmd) to try again."]
-      elif $e.commit_sha != $head then
+      elif $e.commit_sha != $commit then
         [null, "waiting for Codex", "Codex has made no \($kind) review of \($short). Comment \($cmd) to start one."]
       elif $e.status == "running" then
         [null, "Codex reviewing", "Codex\u0027s \($kind) review of \($short) is running."]
@@ -338,7 +341,7 @@ runs=$(jq -cn --arg head "$head" --argjson codex "$codex" \
         and (($lines[2] // "") == "" or $sec != null)
         and ($kind == "code"
             or ($sec | .pullRequestNumber |= type | .repository |= type)
-            == {blockingSeverityThreshold: "P0", headSha: $head,
+            == {blockingSeverityThreshold: "P0", headSha: $commit,
                 mergeGateEnabled: false, pullRequestNumber: "number",
                 repository: "string", status: "completed"})
       then
@@ -346,18 +349,91 @@ runs=$(jq -cn --arg head "$head" --argjson codex "$codex" \
       else
         ["failure", "Codex review failed", "Codex\u0027s \($kind) review of \($short) did not complete clean. Push a fix, or comment \($cmd) to try again."]
       end) as [$conclusion, $title, $summary]
-    | {name: "review/codex/\($kind)", head_sha: $head,
-       output: {$title, $summary}}
-    + if $conclusion then {status: "completed", conclusion: $conclusion}
-      else {status: "in_progress"} end')
-post "$runs"
-# A pull request opened on the head since the listing above would carry a pass.
-if [[ $runs == *'"conclusion":"success"'* ]]; then
-    shared=$(others)
-    if [ -n "$shared" ]; then
-        post "$(jq -cn --arg head "$head" --arg shared "$shared" \
-            --argjson kinds "$kinds" '$kinds[]
-            | {name: "review/codex/\(.)", head_sha: $head, status: "in_progress",
-               output: {title: "shared head", summary: "Open pull requests \($shared) share the head \($head[0:10]), and so its checks. Close all but one, then comment on it to run this check again."}}')"
-    fi
+    | {$number, $name, $conclusion, $title, $summary}'
+}
+
+# Judges commit $1 from the pull requests whose numbers $2 lists, the first
+# deciding where neither a failure of the diff nor a pass does, and posts that.
+judge() {
+    local n runs
+    for n in $2; do
+        record "$n"
+        verdict "$n" "$1"
+    done >"$work/verdicts"
+    # Codex's findings and failed reviews belong to the diff, which the pull
+    # requests on the commit into the base share; any other failure belongs to
+    # one of them alone.
+    # shellcheck disable=SC2016 # jq's own $variables, not the shell's
+    runs=$(jq -cs --arg commit "$1" --argjson number "$number" \
+        --argjson names "$names" '. as $all | $names[] as $name
+        | [$all[] | select(.name == $name)]
+        | (map(select(.title | IN("findings", "Codex review failed")))
+            + map(select(.conclusion == "success")) + .)[0]
+        | {name, head_sha: $commit, output: {title, summary:
+            ((if .number == $number then "" else "#\(.number): " end)
+             + .summary)}}
+        + if .conclusion then {status: "completed", conclusion}
+          else {status: "in_progress"} end' "$work/verdicts")
+    post "$runs"
+}
+
+names=""
+work=$(mktemp -d)
+trap finish EXIT
+
+gh api "repos/$repo/pulls/$number" >"$work/pull"
+state=$(jq -r .state "$work/pull")
+# Before names is set, so a failure of this run posts nothing on the head.
+if [ "$state" != open ] && [ -z "$left" ]; then
+    echo "$prog: #$number is $state" >&2
+    exit
 fi
+head=$(jq -r .head.sha "$work/pull")
+base=$(jq -r .base.ref "$work/pull")
+at=
+if [ "$base" != "$(jq -r .base.repo.default_branch "$work/pull")" ]; then
+    at=@$base
+fi
+# Both fail until the rules say which are required; through $required, since a
+# failing jq would empty names.
+# shellcheck disable=SC2016 # jq's own $variables, not the shell's
+required=$(jq -cn --arg at "$at" '["code", "security"]
+    | map("review/codex/\(.)\($at)")')
+names=$required
+gh api --paginate "repos/$repo/rules/branches/$base" >"$work/rules"
+# The bare names too, which another base must not require.
+# shellcheck disable=SC2016 # jq's own $variables, not the shell's
+required=$(jq -cs --arg at "$at" '[.[][]
+    | select(.type == "required_status_checks")
+    | .parameters.required_status_checks[].context
+    | select(IN("review/codex/code", "review/codex/security",
+        "review/codex/code\($at)", "review/codex/security\($at)"))] | unique' \
+    "$work/rules")
+names=$required
+if [ "$names" = "[]" ]; then
+    echo "$prog: $base requires no review/codex/ check" >&2
+    exit
+fi
+if [ -n "$at" ] && [[ $names =~ \"review/codex/(code|security)\" ]]; then
+    echo "$prog: $base, not the default branch, requires a check that a pass" \
+        "for another base meets: require review/codex/code$at and" \
+        "review/codex/security$at in place of review/codex/code and" \
+        "review/codex/security" >&2
+    exit 1
+fi
+if [ -n "$left" ]; then
+    on=$(others "$left")
+    if [ -n "$on" ]; then
+        judge "$left" "$on"
+    else
+        fail "$left" "commit left" "Pull request #$number left ${left:0:10}, so its checks here no longer count. Comment on an open pull request on this commit to run them for it."
+    fi
+    # Judged, so a failure from here on fails the head alone.
+    left=
+fi
+if [ "$state" != open ]; then
+    echo "$prog: #$number is $state" >&2
+    exit
+fi
+on=$(others "$head")
+judge "$head" "$number $on"

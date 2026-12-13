@@ -41,15 +41,16 @@ runs:
         BEFORE: ${{ github.event.before }}
         GH_TOKEN: ${{ inputs.token }}
         HEAD: ${{ github.event.pull_request.head.sha }}
+        MERGED: ${{ github.event.pull_request.merged }}
         NUMBER: ${{ github.event.number || github.event.issue.number }}
         REPO: ${{ github.repository }}
       name: Post review checks
       run: |
-        # The head the pull request closed on, in the run for its close alone,
-        # so a later event on it fails no pass an open one on that head has
-        # earned since, or the one a push moved it from.
+        # The head the pull request closed on unmerged, in the run for its
+        # close alone, so a later event on it fails no pass an open one on that
+        # head has earned since, or the one a push moved it from.
         left=
-        if [ "$ACTION" = closed ]; then
+        if [ "$ACTION" = closed ] && [ "$MERGED" != true ]; then
             left=$HEAD
         elif [ "$ACTION" = synchronize ]; then
             left=$BEFORE
