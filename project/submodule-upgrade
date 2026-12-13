@@ -11,6 +11,8 @@ set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
 prog=project/submodule-upgrade
+# Says only what it syncs, on stderr, keeping stdout empty.
+quiet=1
 
 if [ $# -eq 0 ]; then
     echo "Usage: $prog PATH..." >&2
@@ -66,5 +68,5 @@ for path; do
         "${default#"refs/remotes/$origin/"}")
     git -C "$path" switch -q --no-recurse-submodules "$branch"
     git -C "$path" merge -q --ff-only "$default"
-    submodule_checkout "$path"
+    submodule_checkout "$path" >&2
 done

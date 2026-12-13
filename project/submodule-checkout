@@ -1,12 +1,18 @@
 # shellcheck shell=bash
 #
 # Sourced by the project/ scripts that check submodules out, after
-# project/git-settings, so every git here takes its settings, and with prog set.
-# project/submodule-urls is read as this file is sourced, so a script that
+# project/git-settings, so every git here takes its settings, with prog set, and
+# with quiet set: empty, git submodule's init and update say what they do, and
+# each submodule is named on stdout as it is entered, as git submodule foreach
+# names it; 1, they print nothing. Sync names each URL it syncs on stdout either
+# way. project/submodule-urls is read as this file is sourced, so a script that
 # sources it before anything moves runs none of the code a pull or a checkout
 # brings.
 
 submodule_urls=$(<"$(dirname "${BASH_SOURCE[0]}")/submodule-urls")
+# The path of the submodule submodule_checkout is in, from where it was first
+# called, ending in /, or empty there.
+entered=
 
 # submodule_check [PATH...], in the current directory's repository: refuses an
 # unencrypted URL in .gitmodules, syncs and initialises each submodule under
@@ -22,8 +28,8 @@ submodule_check() (
     declare -A names=()
 
     eval "$submodule_urls"
-    git submodule sync -q -- "$@"
-    git submodule init -q -- "$@"
+    git submodule sync -- "$@"
+    git submodule init ${quiet:+-q} -- "$@"
 
     # Each name by its path from the top, from the .gitmodules
     # project/submodule-urls read, as git submodule reads it.
@@ -101,7 +107,7 @@ submodule_checkout() (
     cd "$1" || exit
     shift
     submodule_check "$@"
-    git submodule update -q --init --checkout -- "$@"
+    git submodule update ${quiet:+-q} --init --checkout -- "$@"
     git ls-files -s -z -- "${@:-:/}" |
         while IFS= read -r -d '' entry; do
             if [ "${entry%% *}" = 160000 ]; then
@@ -110,7 +116,8 @@ submodule_checkout() (
         done
     for path in "${paths[@]}"; do
         if [ -e "$path/.git" ]; then
-            submodule_checkout "$path"
+            [ -n "$quiet" ] || echo "Entering '$entered$path'"
+            entered=$entered$path/ submodule_checkout "$path"
         fi
     done
 )

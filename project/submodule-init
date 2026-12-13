@@ -9,6 +9,8 @@ set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
 prog=project/submodule-init
+# Says what it syncs, initialises and checks out.
+quiet=
 
 if [ $# -ne 0 ]; then
     echo "Usage: $prog" >&2
@@ -35,9 +37,10 @@ git ls-files -s -z |
     done
 
 # git submodule initialises a submodule given by path even where inactive, which
-# the check above passed over, so each is checked again as given. --checkout
-# overrides a submodule.<name>.update of rebase, merge or none.
+# the check above passed over, so each is checked again as given, its sync's
+# lines, which repeat the first's, dropped. --checkout overrides a
+# submodule.<name>.update of rebase, merge or none.
 if [ ${#missing[@]} -gt 0 ]; then
-    submodule_check "${missing[@]}"
+    submodule_check "${missing[@]}" >/dev/null
     git submodule update --init --checkout -- "${missing[@]}"
 fi

@@ -176,6 +176,9 @@ git -C "$w/core.up" commit -q --allow-empty -m new
 git -C "$w/core.up" push -q "$w/core-new.git" HEAD:main
 upcore "$w/core-new.git" "$w/core-new.git"
 upgrades nested-moved lib
+grep -qxF "Synchronizing submodule url for 'core'" "$test_tmp/upgrade.err" ||
+    test_fail nested-moved "stderr lacks core's sync:
+$(<"$test_tmp/upgrade.err")"
 [ "$(git -C "$w/app/lib/deep/core" rev-parse HEAD)" = \
     "$(git -C "$w/core-new.git" rev-parse main)" ] ||
     test_fail nested-moved "core is not at the commit deep records"

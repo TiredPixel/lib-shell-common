@@ -53,6 +53,16 @@ expect missing status "$rc" 0
 expect missing "lib's commit" "$(head_of "$w/app/lib")" \
     "$(recorded "$w/app" lib)"
 expect missing "deep's commit" "$(head_of "$w/app/lib/deep")" "no repository"
+expect missing "what it initialises" \
+    "$(grep -c "^Submodule 'lib' .* registered " "$w/err")" 1
+
+# It says what it syncs once, though it checks a submodule not checked out
+# twice.
+fixture
+git -C "$w/app" submodule init -q
+run
+expect synced status "$rc" 0
+expect synced "what it syncs" "$(grep -c '^Synchronizing ' "$w/out")" 1
 
 # A submodule already checked out, here ahead of the commit recorded for it, is
 # left where it is.

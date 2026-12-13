@@ -51,6 +51,11 @@ expect path "deep's commit" "$(head_of "$w/app/lib/deep")" \
 expect path "core's commit" "$(head_of "$w/app/lib/deep/core")" \
     "$(recorded "$w/app/lib/deep" core)"
 expect path "other's commit" "$(head_of "$w/app/other")" "no repository"
+# It names on stdout each submodule as it enters it.
+expect path "submodules entered" "$(grep '^Entering ' "$w/out")" \
+    "Entering 'lib'
+Entering 'lib/deep'
+Entering 'lib/deep/core'"
 
 # A submodule whose remote is not at the URL .gitmodules names is refused, named
 # from a subdirectory too.

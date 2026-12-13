@@ -81,6 +81,15 @@ expect recorded "lib's commit" "$(head_of "$w/app/lib")" \
 expect recorded "deep's commit" "$(head_of "$w/app/lib/deep")" \
     "$(git -C "$w/deep.git" rev-parse main~)"
 expect_recorded recorded
+# It says on stdout what it syncs and checks out, naming each submodule as it
+# enters it, as git submodule foreach does.
+expect recorded "what it says" \
+    "$(grep -E '^(Synchronizing|Submodule path|Entering) ' "$w/out")" \
+    "Synchronizing submodule url for 'lib'
+Submodule path 'lib': checked out '$(recorded "$w/app" lib)'
+Entering 'lib'
+Synchronizing submodule url for 'deep'
+Entering 'lib/deep'"
 
 # A submodule added upstream, to the parent or inside a submodule, is
 # initialised at the commit recorded for it.
@@ -108,6 +117,10 @@ run sub
 expect added-sub status "$rc" 0
 expect added-sub "more's commit" "$(head_of "$w/app/lib/more")" \
     "$(recorded "$w/app/lib" more)"
+expect added-sub "submodules entered" "$(grep '^Entering ' "$w/out")" \
+    "Entering '../lib'
+Entering '../lib/deep'
+Entering '../lib/more'"
 
 # A URL moved in the parent's .gitmodules, or in a submodule's, reaches its
 # configuration, and the commit recorded is fetched from it.

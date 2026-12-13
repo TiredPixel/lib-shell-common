@@ -10,6 +10,8 @@ set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
 prog=project/submodule-update
+# Says what it syncs, initialises and checks out, and each submodule it enters.
+quiet=
 
 if [ $# -eq 0 ]; then
     echo "Usage: $prog PATH..." >&2

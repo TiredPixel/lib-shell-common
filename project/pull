@@ -7,6 +7,8 @@ set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
 prog=project/pull
+# Says what it syncs, initialises and checks out, and each submodule it enters.
+quiet=
 
 if [ $# -ne 0 ]; then
     echo "Usage: $prog" >&2
