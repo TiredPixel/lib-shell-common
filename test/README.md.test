@@ -267,7 +267,7 @@ git -C "$w/app/ext/deep" reset -q
 git -C "$w/app" submodule update -q --recursive
 
 # So does a repository with a .projects file, whatever ext's ignore setting,
-# which its own git status test honours.
+# which refuses a moved ext too.
 echo ext >"$w/app/.projects"
 git -C "$w/app" add .projects
 for ignore in untracked dirty all; do
@@ -279,6 +279,9 @@ for ignore in untracked dirty all; do
     echo x >"$w/app/ext/new"
     refused "untracked-ignore-$ignore" "$w/app"
     rm "$w/app/ext/new"
+    git -C "$w/app/ext" commit -q --allow-empty -m moved
+    refused "moved-ignore-$ignore" "$w/app"
+    git -C "$w/app" submodule update -q ext
 done
 git -C "$w/app" rm -q .projects
 git -C "$w/app" config -f .gitmodules --unset submodule.ext.ignore

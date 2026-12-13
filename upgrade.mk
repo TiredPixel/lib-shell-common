@@ -43,7 +43,8 @@ upgrade:
 # each project. So, in a repository with no .projects file,
 # --ignore-submodules=all makes the git status test pass over a submodule
 # checked out at a commit other than the one the repository records. A
-# repository with a .projects file refuses such a submodule instead.
+# repository with a .projects file refuses such a submodule instead, through
+# --ignore-submodules=none, which likewise overrides any ignore setting.
 # --ignore-submodules=all also hides from git status a staged change to a
 # submodule's recorded commit, but git diff --cached still refuses that change.
 # git submodule foreach then runs both tests in each submodule, at any depth,
@@ -57,7 +58,7 @@ upgrade:
 # tmp/upgrading, created once the checks pass, lets upgrade-post run only once
 # an upgrade has begun.
 upgrade-pre:
-	git diff --cached --quiet --ignore-submodules=none && test -z "$$(git status --porcelain --untracked-files=normal $(if $(wildcard .projects),,--ignore-submodules=all))" && git submodule foreach -q --recursive 'git diff --cached --quiet --ignore-submodules=none && test -z "$$(git status --porcelain --untracked-files=normal --ignore-submodules=all)"'
+	git diff --cached --quiet --ignore-submodules=none && test -z "$$(git status --porcelain --untracked-files=normal $(if $(wildcard .projects),--ignore-submodules=none,--ignore-submodules=all))" && git submodule foreach -q --recursive 'git diff --cached --quiet --ignore-submodules=none && test -z "$$(git status --porcelain --untracked-files=normal --ignore-submodules=all)"'
 	$(if $(UPGRADE_SUBMODULES),$(SHELL_COMMON)/project/submodule-update $(UPGRADE_SUBMODULES))
 	test -z "$$(git -C $(SHELL_COMMON) status --porcelain --untracked-files=normal)"
 	mkdir -p tmp && touch tmp/upgrading
