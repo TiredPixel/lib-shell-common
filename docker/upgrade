@@ -69,37 +69,52 @@ else
         "$@" >&2
     cat package-lock.json
 fi'
-# Run as root in a Debian image, with sources DEBIAN_RUNS SECURITY_RUNS, each a
-# space-separated list: prints the deb822 sources of those snapshot.debian.org
-# runs; with lock DEBIAN_RUNS SECURITY_RUNS ARCH SPEC... and an architecture's
-# dpkg status on stdin: prints "NAME=VERSION SHA256" for each package
-# installing SPEC... there would add or upgrade, from those runs alone, their
-# signatures checked by apt-get update, then "run ARCHIVE RUN" for each run
-# those files come from.
-resolve_debian=$(
+# Run as root in a Debian or Ubuntu image, with sources KIND RUNS SECURITY_RUNS,
+# KIND debian or ubuntu and each RUNS a space-separated list: prints the deb822
+# sources of those runs of snapshot.debian.org's debian and debian-security, or
+# of snapshot.ubuntu.com's ubuntu, which holds every suite and architecture;
+# with lock KIND RUNS SECURITY_RUNS ARCH SPEC... and an architecture's dpkg
+# status on stdin: prints "NAME=VERSION SHA256" for each package installing
+# SPEC... there would add or upgrade, from those runs alone, their signatures
+# checked by apt-get update, then "run ARCHIVE RUN" for each run those files
+# come from.
+resolve_apt=$(
     cat <<'EOF'
 set -eu
 . /etc/os-release
-k=$(sed -n 's/^Signed-By: //p' /etc/apt/sources.list.d/debian.sources | head -n 1)
-mode=$1 debian=$2 security=$3
-shift 3
+mode=$1 kind=$2 runs=$3 security=$4
+shift 4
 uris() {
     for r in $2; do
-        printf ' https://snapshot.debian.org/archive/%s/%s' "$1" "$r"
+        printf ' https://%s/%s' "$1" "$r"
     done
 }
-# Check-Valid-Until: no, since a run's Release files expire a week after it.
+# Ubuntu's suites and components are the image's, save backports, from which
+# apt installs only when asked; its key is in every Ubuntu image, whose 22.04
+# sources name none. Debian's Check-Valid-Until: no, since a run's Release files
+# expire a week after it; Ubuntu's carry no Valid-Until.
 sources() {
+    if [ "$kind" = ubuntu ]; then
+        cat <<SOURCES
+Types: deb
+URIs:$(uris snapshot.ubuntu.com/ubuntu "$runs")
+Suites: $VERSION_CODENAME $VERSION_CODENAME-updates $VERSION_CODENAME-security
+Components: main restricted universe multiverse
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+SOURCES
+        return
+    fi
+    k=$(sed -n 's/^Signed-By: //p' /etc/apt/sources.list.d/debian.sources | head -n 1)
     cat <<SOURCES
 Types: deb
-URIs:$(uris debian "$debian")
+URIs:$(uris snapshot.debian.org/archive/debian "$runs")
 Suites: $VERSION_CODENAME $VERSION_CODENAME-updates
 Components: main
 Signed-By: $k
 Check-Valid-Until: no
 
 Types: deb
-URIs:$(uris debian-security "$security")
+URIs:$(uris snapshot.debian.org/archive/debian-security "$security")
 Suites: $VERSION_CODENAME-security
 Components: main
 Signed-By: $k
@@ -123,11 +138,13 @@ mkdir -p $d/parts $d/lists/partial $d/cache/archives/partial
 chown _apt $d/lists/partial $d/cache/archives/partial
 sources >$d/parts/snapshot.sources
 cat >$d/status
+# Every phased Ubuntu update, so a lock does not turn on the container's
+# machine ID.
 o="-o APT::Architecture=$arch -o APT::Architectures= -o APT::Architectures::=$arch
     -o Dir::State::status=$d/status -o Dir::State::Lists=$d/lists
     -o Dir::Cache=$d/cache -o Dir::Etc::SourceList=/dev/null
     -o Dir::Etc::SourceParts=$d/parts -o APT::Install-Recommends=false
-    -o APT::Install-Suggests=false"
+    -o APT::Install-Suggests=false -o APT::Get::Always-Include-Phased-Updates=true"
 # --error-on=any, since apt otherwise only warns of an index it fails to fetch
 # for a moment, such as the security suite's, and resolves without it.
 apt-get -q --error-on=any $o update >&2
@@ -145,7 +162,8 @@ apt-cache $o show $(cat $d/inst) | awk '/^Package: / { p = $2 }
 cat $d/lock
 # Each run a file comes from, apt taking the first source to list a version.
 apt-get -qq $o install --print-uris "$@" | sed -n \
-    "s|^'https://snapshot\.debian\.org/archive/\([a-z-]*\)/\([0-9TZ]*\)/.*|run \1 \2|p" |
+    -e "s|^'https://snapshot\.debian\.org/archive/\([a-z-]*\)/\([0-9TZ]*\)/.*|run \1 \2|p" \
+    -e "s|^'https://snapshot\.ubuntu\.com/\(ubuntu\)/\([0-9TZ]*\)/.*|run \1 \2|p" |
     sort -u
 EOF
 )
@@ -190,6 +208,7 @@ pypi_version='(~=|===|==|!=|<=|>=|<|>)[[:alnum:]!.+*_-]+'
 pypi="pypi:[[:alnum:]]([[:alnum:]._-]*[[:alnum:]])?(\\[[[:alnum:]._,-]+\\])?($pypi_version(,$pypi_version)*)?"
 npm='npm:(@[[:alnum:]][[:alnum:]._~-]*/)?[[:alnum:]][[:alnum:]._~-]*(@[[:alnum:].+_~^<>=*|-]+)?'
 debian='debian:[a-z0-9][a-z0-9+.-]+(=[0-9][[:alnum:].+~:-]*)?'
+ubuntu='ubuntu:[a-z0-9][a-z0-9+.-]+(=[0-9][[:alnum:].+~:-]*)?'
 fedora='fedora:[[:alnum:]_+]([[:alnum:]._+*~^-]*-[0-9]+:)?[[:alnum:]._+*~^-]*'
 # Fedora's repositories over https alone, its mirror lists offering http too
 # otherwise, and its Updates Archive, which keeps every update Fedora has
@@ -226,11 +245,12 @@ snapshot_run() {
     [ -n "$run" ] || die "snapshot.debian.org lists no run of $1 for # TRACK $t"
     echo "$run"
 }
-# Adds snapshot.debian.org's RUN of ARCHIVE to dist's sources, once.
+# Adds the snapshot RUN of ARCHIVE to dist's sources, once, where ARCHIVE is
+# its kind's.
 add_run() {
     case $1 in
-    debian) [[ " $debian " == *" $2 "* ]] || debian+=" $2" ;;
-    debian-security) [[ " $security " == *" $2 "* ]] || security+=" $2" ;;
+    "$kind") [[ " $runs " == *" $2 "* ]] || runs+=" $2" ;;
+    "$kind-security") [[ " $security " == *" $2 "* ]] || security+=" $2" ;;
     esac
 }
 # Writes $dir's lock of KIND SPEC... for each architecture, resolved in $image:
@@ -241,25 +261,35 @@ dist() {
     local kind=$1 arch a cid out used="" u archive r
     local db=/usr/lib/sysimage/rpm/rpmdb.sqlite script=$resolve_fedora
     local ids="fedora updates"
-    local debian security
+    local runs security newest newest_security
     shift
     [ -n "${host:-}" ] || host=$(docker version -f '{{.Server.Arch}}')
     local run=(docker run -i --rm --user 0 --platform "linux/$host"
         --entrypoint sh "$image" -c)
-    if [ "$kind" = debian ]; then
-        db=/var/lib/dpkg/status script=$resolve_debian
-        # One pair of runs for every lock, so locks installed together agree.
-        if [ -z "${debian_run:-}" ]; then
-            debian_run=$(snapshot_run debian)
-            security_run=$(snapshot_run debian-security)
+    if [ "$kind" != fedora ]; then
+        db=/var/lib/dpkg/status script=$resolve_apt
+        # One run of each archive for every lock, so locks installed together
+        # agree. snapshot.ubuntu.com serves the archive as it was at any time,
+        # and as it is now for a time to come, so an hour back, as for Debian.
+        if [ "$kind" = ubuntu ]; then
+            [ -n "${ubuntu_run:-}" ] ||
+                ubuntu_run=$(jq -nr 'now - 3600 | strftime("%Y%m%dT%H%M%SZ")')
+            newest=$ubuntu_run newest_security=""
+        else
+            if [ -z "${debian_run:-}" ]; then
+                debian_run=$(snapshot_run debian)
+                security_run=$(snapshot_run debian-security)
+            fi
+            newest=$debian_run newest_security=$security_run
         fi
-        debian=$debian_run security=$security_run
+        runs=$newest security=$newest_security
         # A held version, which the newest runs may no longer list, from the
         # runs the lock took it from, listed after the newest, so apt takes a
         # version from an older run only where the newest lack it.
         if [[ "$*" == *=* ]]; then
             for u in $old; do
                 u=${u#*://snapshot.debian.org/archive/}
+                u=${u#*://snapshot.ubuntu.com/}
                 add_run "${u%/*}" "${u#*/}"
             done
         fi
@@ -271,8 +301,8 @@ dist() {
         [[ ! "$*" =~ -[0-9]|[*:~^] ]] || ids+=" updates-archive"
     fi
     for arch in amd64 arm64; do
-        if [ "$kind" = debian ]; then
-            a=(lock "$debian" "$security" "$arch")
+        if [ "$kind" != fedora ]; then
+            a=(lock "$kind" "$runs" "$security" "$arch")
         else
             a=(x86_64 "$fedora_repo" "$ids")
             [ "$arch" = amd64 ] || a=(aarch64 "$fedora_repo" "$ids")
@@ -287,13 +317,13 @@ dist() {
         grep -v '^run ' <<<"$out" | save "$dir/$arch"
         used+=$(sed -n 's/^run //p' <<<"$out")$'\n'
     done
-    [ "$kind" = debian ] || return 0
+    [ "$kind" != fedora ] || return 0
     # The newest runs, and an older one only while a held version comes from it.
-    debian=$debian_run security=$security_run
+    runs=$newest security=$newest_security
     while read -r archive r; do
         add_run "$archive" "$r"
     done <<<"$used"
-    "${run[@]}" "$script" sh sources "$debian" "$security" \
+    "${run[@]}" "$script" sh sources "$kind" "$runs" "$security" \
         </dev/null | save "$dir/snapshot.sources"
 }
 
@@ -317,7 +347,7 @@ for file; do
         "$file" | grep -vE \
         -e '^[0-9]+:# TRACK ((FROM|USES) [^[:space:]]+|ARG [^[:space:]]+ github:[[:alnum:]._-]+/[[:alnum:]._-]+(@[0-9][0-9.]*)?)$' \
         -e '^[0-9]+:# TRACK ARG [^[:space:]]+ sha256:https://[^[:space:]]+( https://[^[:space:]]+)?$' \
-        -e "^[0-9]+:# TRACK LOCK [[:alnum:]_][[:alnum:]_.-]*( from=[^[:space:]]+)?( ($pypi|$npm|$debian|$fedora))+\$" |
+        -e "^[0-9]+:# TRACK LOCK [[:alnum:]_][[:alnum:]_.-]*( from=[^[:space:]]+)?( ($pypi|$npm|$debian|$ubuntu|$fedora))+\$" |
         f=$file awk '{ print "docker/upgrade: " ENVIRON["f"] ":" $0 }' >&2 &&
         die "the TRACK line above is mistyped or fetches other than https://"
     mapfile -t lines <"$file"
@@ -417,7 +447,7 @@ for file; do
             rm -rf "$dir"
             mkdir -p "$dir"
             case ${1%%:*} in
-            debian | fedora)
+            debian | ubuntu | fedora)
                 dist "${1%%:*}" "${@#*:}"
                 continue
                 ;;
