@@ -16,8 +16,13 @@ source "$root/test/helpers"
 script=bin/lint
 
 test_runner_fakes shellcheck shfmt dockerfmt hadolint docker-compose checkmake \
-    yamllint actionlint taplo mdformat dotenv-linter ruff semistandard prettier \
-    extra
+    yamllint taplo mdformat dotenv-linter ruff semistandard prettier extra
+# actionlint also logs the directory it runs in, what that holds and where its
+# last path leads.
+# shellcheck disable=SC2016 # The fake expands it.
+test_runner_fake actionlint 'printf "%s\n" "$PWD" \
+    "$(LC_ALL=C ls -A | paste -sd " ")" "$(readlink -f -- "${!#}")" \
+    >'"$(printf %q "$test_tmp/actionlint.where")"
 # shellcheck disable=SC2016 # The fake expands it.
 test_runner_fake yq 'cat -- "${!#}"'
 # shellcheck disable=SC2016 # The fake expands it.
@@ -167,6 +172,35 @@ test_calls actionlint-yml actionlint \
 test_check actionlint-config 0 '' "$bare" env -C "$t" "$script"
 test_calls actionlint-config actionlint \
     "$actionlint_ignore -config-file .github/actionlint.yaml .github/workflows/build.yml"
+
+# actionlint runs in a directory of its own, gone after it, linking each
+# top-level path and holding .git, so it finds a project, which it needs to
+# check local actions and reusable workflows, and the tree gains no .git.
+mapfile -t where <"$test_tmp/actionlint.where"
+want=$(readlink -f -- "$t/.github/workflows/build.yml")
+if [ "${where[1]}" != '.git .github bin' ] || [ "${where[2]}" != "$want" ]; then
+    test_fail project "actionlint ran in: $(<"$test_tmp/actionlint.where")"
+elif [ -e "${where[0]}" ] || [ -e "$t/.git" ]; then
+    test_fail project 'left a .git or its directory'
+fi
+# A tree's own .git is linked like any other path, and left as it was.
+echo 'gitdir: elsewhere' >"$t/.git"
+test_check own-git 0 '' "$bare" env -C "$t" "$script"
+test_calls own-git actionlint \
+    "$actionlint_ignore -config-file .github/actionlint.yaml .github/workflows/build.yml"
+if [ "$(<"$t/.git")" != 'gitdir: elsewhere' ]; then
+    test_fail own-git ".git now holds: $(<"$t/.git")"
+fi
+rm -- "$t/.git"
+# A .git link leading nowhere is linked too, and nothing is written through it.
+ln -s gone "$t/.git"
+test_check dangling-git 0 '' "$bare" env -C "$t" "$script"
+test_calls dangling-git actionlint \
+    "$actionlint_ignore -config-file .github/actionlint.yaml .github/workflows/build.yml"
+if [ -e "$t/gone" ]; then
+    test_fail dangling-git 'wrote through the .git link'
+fi
+rm -- "$t/.git"
 
 # The formatter's arguments reach the checks, so both enforce one layout, and
 # actionlint's and ansible-lint's are the repository's to change.

@@ -59,7 +59,7 @@ Each pass reads a set, a function in `bin/settings` printing NUL-separated paths
 - `yaml_files`: yq with keys sorted, and yamllint
 - `yaml_unsorted_files`: yq with keys in their own order, and yamllint
 - `yaml_lint_files`: yamllint alone
-- `workflow_files`: always on, and may print nothing; by default each `*.yml` and `*.yaml` directly in `.github/workflows.new/` and `.github/workflows/`: yq with keys sorted, yamllint and actionlint
+- `workflow_files`: always on, and may print nothing; by default each `*.yml` and `*.yaml` directly in `.github/workflows.new/` and `.github/workflows/`: yq with keys sorted, yamllint and actionlint, run from a temporary directory linking each top-level path and holding a `.git`, since actionlint checks local actions and reusable workflows only where it finds `.git`, which the image leaves out
 - `kube_files`: `lint/kubernetes`, in `bin/lint` only
 - `json_files` and `json_ordered_files`: jq, with keys sorted or in their own order
 - `toml_files`: taplo
