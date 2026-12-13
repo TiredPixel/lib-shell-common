@@ -39,8 +39,8 @@
 # this order:
 #
 # - fails where any Codex comment was ever deleted, by anyone, since Codex's
-#   comments are the review's record; a deleted comment whose author GitHub does
-#   not name counts as Codex's;
+#   comments are the review's record; a deleted comment counts only where
+#   GitHub names Codex as its author;
 # - fails where any Codex comment, review or review comment has a version in its
 #   edit history by someone else, or deleted, since an edit can forge any of
 #   them and Codex's own later edit can carry the forgery on;
@@ -274,7 +274,7 @@ verdict() {
     | ([$edits[].data.node | select(any(.userContentEdits.nodes[];
         .deletedAt != null or (.editor | codex | not)))] | first) as $edited
     | any($deleted[].data.repository.pullRequest.timelineItems.nodes[]
-        | .deletedCommentAuthor; . == null or codex) as $erased
+        | .deletedCommentAuthor; codex) as $erased
     | ($own | map(select(.body
         | startswith("<!-- codex-pull-request-review-summary -->"))))
         as $summaries

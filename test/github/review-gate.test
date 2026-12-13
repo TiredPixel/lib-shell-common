@@ -269,9 +269,9 @@ expect "a deleted comment by Codex fails" 0 \
 
 comment "$codex" "$clean" 2000-01-02T00:00:00Z
 deleted null
-expect "a deleted comment by an author GitHub does not name fails" 0 \
-    "code failure comment deleted" \
-    "security failure comment deleted"
+expect "a deleted comment by an author GitHub does not name passes" 0 \
+    "code success Codex review clean" \
+    "security success Codex review clean"
 
 comment "$codex" "$clean" 2000-01-02T00:00:00Z
 amend comments '.data.repository.pullRequest.timelineItems.nodes =

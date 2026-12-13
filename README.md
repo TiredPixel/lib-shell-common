@@ -636,7 +636,7 @@ Given `LEFT`, a commit the pull request left, as the action passes the head it c
 
 The details, and the windows the gate cannot close, are at the top of `github/review-gate`.
 
-Codex reports a review by posting it on the pull request, and OpenAI's documentation of its GitHub integration describes no check, commit status or approving review from it (read 2026-12-11), so no ruleset can require a clean one; the gate reads what Codex posts and turns it into checks a ruleset can require, a clean review of each kind on the exact commit to be merged, lost with each new commit. What Codex posts is thus the review's record: a deletion by anyone, as far as GitHub shows it, or an edit by anyone but Codex, fails the checks for good.
+Codex reports a review by posting it on the pull request, and OpenAI's documentation of its GitHub integration describes no check, commit status or approving review from it (read 2026-12-11), so no ruleset can require a clean one; the gate reads what Codex posts and turns it into checks a ruleset can require, a clean review of each kind on the exact commit to be merged, lost with each new commit. What Codex posts is thus the review's record: a deletion by anyone, as far as GitHub shows it and names Codex as the comment's author, or an edit by anyone but Codex, fails the checks for good.
 
 The gate starts no review.
 
