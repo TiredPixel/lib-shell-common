@@ -53,6 +53,16 @@ expect missing status "$rc" 0
 expect missing "lib's commit" "$(head_of "$w/app/lib")" \
     "$(recorded "$w/app" lib)"
 expect missing "deep's commit" "$(head_of "$w/app/lib/deep")" "no repository"
+expect missing "what it initialises" \
+    "$(grep -c "^Submodule 'lib' .* registered " "$w/err")" 1
+
+# It says what it syncs once, though it checks a submodule not checked out
+# twice.
+fixture
+git -C "$w/app" submodule init -q
+run
+expect synced status "$rc" 0
+expect synced "what it syncs" "$(grep -c '^Synchronizing ' "$w/out")" 1
 
 # A submodule already checked out, here ahead of the commit recorded for it, is
 # left where it is.
@@ -84,14 +94,91 @@ expect update-none status "$rc" 0
 expect update-none "lib's commit" "$(head_of "$w/app/lib")" \
     "$(recorded "$w/app" lib)"
 
-# An http:// URL in .gitmodules is refused before it reaches a submodule
-# already checked out, which needs no fetch.
+# Fails case $1 unless the run failed and left lib's remote where it was.
+expect_kept() {
+    expect_failure "$1"
+    expect "$1" "lib's remote" "$(git -C "$w/app/lib" remote get-url origin)" \
+        "$w/lib.git"
+}
+
+# A URL in .gitmodules git would fetch from unencrypted is refused before it
+# reaches a submodule already checked out, which needs no fetch: in any case,
+# behind a transport, or in a relative URL running past the parent's remote,
+# here an https:// one.
+for url in http://127.0.0.1:9/lib git://127.0.0.1:9/lib \
+    ftp://127.0.0.1:9/lib HTTP://127.0.0.1:9/lib \
+    https::http://127.0.0.1:9/lib https::ftp://127.0.0.1:9/lib \
+    ftps::ftp://127.0.0.1:9/lib ../../../../../:http://127.0.0.1:9/lib; do
+    fixture recursive
+    git -C "$w/app" remote set-url origin https://127.0.0.1:9/app.git
+    git -C "$w/app" config -f .gitmodules submodule.lib.url "$url"
+    run
+    expect_kept "unencrypted $url"
+done
+
+# So is a relative URL resolving to http:// under a parent whose remote is a
+# relative path.
+fixture recursive
+git -C "$w/app" remote set-url origin app.git
+git -C "$w/app" config -f .gitmodules submodule.lib.url \
+    ../http://127.0.0.1:9/lib
+run
+expect_kept relative-local
+expect relative-local "app's lib URL" \
+    "$(git -C "$w/app" config submodule.lib.url)" "$w/lib.git"
+
+# So is one for a submodule whose name holds a space.
+fixture recursive
+git -C "$w/app" config -f .gitmodules --rename-section submodule.lib \
+    'submodule.my lib'
+git -C "$w/app" config -f .gitmodules 'submodule.my lib.url' \
+    http://127.0.0.1:9/lib
+run
+expect_kept spaced-name
+
+# A URL fetched encrypted, though its scheme names http, git or ftp, reaches the
+# checked-out submodule's remote.
+for url in https://127.0.0.1:9/lib git+ssh://127.0.0.1:9/lib \
+    ssh+git://127.0.0.1:9/lib ftps://127.0.0.1:9/lib '[git@127.0.0.1:9]:lib'; do
+    fixture recursive
+    git -C "$w/app" config -f .gitmodules submodule.lib.url "$url"
+    run
+    expect "encrypted $url" status "$rc" 0
+    expect "encrypted $url" "lib's remote" \
+        "$(git -C "$w/app/lib" remote get-url origin)" "$url"
+done
+
+# A .gitmodules missing from the work tree is read, as git submodule sync reads
+# it, from the index, else from HEAD.
 fixture recursive
 git -C "$w/app" config -f .gitmodules submodule.lib.url http://127.0.0.1:9/lib
+git -C "$w/app" add .gitmodules
+rm "$w/app/.gitmodules"
 run
-expect_failure http-url
-expect http-url "lib's remote" "$(git -C "$w/app/lib" remote get-url origin)" \
-    "$w/lib.git"
+expect_kept missing-index
+fixture recursive
+git -C "$w/app" config -f .gitmodules submodule.lib.url http://127.0.0.1:9/lib
+git -C "$w/app" commit -q -am "lib over http"
+git -C "$w/app" rm -q --cached .gitmodules
+rm "$w/app/.gitmodules"
+run
+expect_kept missing-head
+
+# A .gitmodules git cannot read fails rather than passing as one with no URL.
+fixture recursive
+rm "$w/app/.gitmodules"
+mkdir "$w/app/.gitmodules"
+run
+expect_failure unreadable
+grep -qF "fatal: unable to read config file" "$w/err" ||
+    test_fail unreadable "stderr lacks git's failure: $(output)"
+
+# A repository with no .gitmodules anywhere has no URL to refuse.
+fresh
+mkrepo app
+git clone -q "$w/app.git" "$w/app"
+run
+expect no-gitmodules status "$rc" 0
 
 # A URL resolved to http:// is refused rather than fetched unencrypted.
 fixture
@@ -140,6 +227,37 @@ grep -qxF "project/submodule-init: $w/app/lib: remote up is not at the URL \
 .gitmodules names; set it there with git remote set-url up URL or, where the \
 remote has another name, git remote rename NAME up" "$w/err" ||
     test_fail remote-added "stderr lacks the refusal: $(output)"
+
+# A submodule not checked out whose git dir git keeps, after a deinit, and would
+# take up again, is refused where that git dir's remote is not at the URL
+# .gitmodules names, and checked out once set there.
+fixture recursive
+git -C "$w/app" submodule deinit -q lib
+mv -- "$w/lib.git" "$w/lib-moved.git"
+git -C "$w/app" config -f .gitmodules submodule.lib.url "$w/lib-moved.git"
+run
+expect_failure kept
+grep -qxF "project/submodule-init: $w/app/.git/modules/lib: remote origin is \
+not at the URL .gitmodules names; set it there with git remote set-url origin \
+URL or, where the remote has another name, git remote rename NAME origin" \
+    "$w/err" || test_fail kept "stderr lacks the refusal: $(output)"
+git -C "$w/app/.git/modules/lib" remote set-url origin "$w/lib-moved.git"
+run
+expect kept status "$rc" 0
+expect kept "lib's commit" "$(head_of "$w/app/lib")" "$(recorded "$w/app" lib)"
+
+# So is one inactive, which submodule-init initialises all the same.
+fixture recursive
+git -C "$w/app" submodule deinit -q lib
+git -C "$w/app" config submodule.lib.active false
+mv -- "$w/lib.git" "$w/lib-moved.git"
+git -C "$w/app" config -f .gitmodules submodule.lib.url "$w/lib-moved.git"
+run
+expect_failure kept-inactive
+grep -qxF "project/submodule-init: $w/app/.git/modules/lib: remote origin is \
+not at the URL .gitmodules names; set it there with git remote set-url origin \
+URL or, where the remote has another name, git remote rename NAME origin" \
+    "$w/err" || test_fail kept-inactive "stderr lacks the refusal: $(output)"
 
 test_usage argument project/submodule-init "$init" x
 

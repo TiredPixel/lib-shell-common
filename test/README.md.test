@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
 # Runs the README's make recipes for a repository in scratch repositories, with
-# a library holding upgrade.mk and fakes of the scripts it runs, and empty
-# build, format and test targets.
+# a library holding upgrade.mk, project/submodule-update and fakes of the other
+# scripts they run, and empty build, format and test targets.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -14,8 +14,9 @@ source "$root/test/helpers"
 # shellcheck source=test/fixtures/project/submodules
 source "$root/test/fixtures/project/submodules"
 
-# shellcheck disable=SC2119 # No key beyond its defaults.
-test_git_sandbox
+# With protocol.allow=always, as a user may set, git fetches a submodule over
+# ftp:// too, so only the README's own settings refuse the library over it.
+test_git_sandbox protocol.allow=always
 
 # Writes to $1/Makefile empty build, format and test targets, then the README's
 # make blocks holding each line after it, in turn, and commits it with a
@@ -54,22 +55,26 @@ called() {
     : >"$w/calls"
 }
 
-# Fails case $1 unless upgrade-pre in $2 refused, marking no upgrade begun.
+# Fails case $1 unless upgrade-pre in $2, given each argument after $2, refused,
+# marking no upgrade begun.
 refused() {
-    if make -s -C "$2" upgrade-pre >"$test_tmp/out" 2>&1; then
+    if make -s -C "$2" upgrade-pre "${@:3}" >"$test_tmp/out" 2>&1; then
         test_fail "$1" "upgrade-pre passed"
     fi
     [ ! -e "$2/tmp/upgrading" ] || test_fail "$1" "the mark is left"
 }
 
-# Makes $w/lib, the library: the real upgrade.mk, and fakes of the scripts it
-# and the README's blocks run, each logging its name and arguments to $w/calls,
-# with a terraform/upgrade writing a file new to the tree, as a first lock would
-# be.
+# Makes $w/lib, the library: the real upgrade.mk and project/submodule-update,
+# and fakes of the other scripts it and the README's blocks run, each logging
+# its name and arguments to $w/calls, with a terraform/upgrade writing a file
+# new to the tree, as a first lock would be.
 mklib() {
     local fake
     mkrepo lib
     cp "$root/upgrade.mk" "$w/lib.up"
+    mkdir "$w/lib.up/project"
+    cp "$root/project/"{git-settings,submodule-checkout,submodule-update} \
+        "$root/project/submodule-urls" "$w/lib.up/project"
     for fake in project/submodule-upgrade project/upgrade-pull \
         project/each-without-project project/start project/stop \
         docker/upgrade; do
@@ -100,6 +105,18 @@ ok fresh "$w/clone" upgrade-pre
 [ -e "$w/clone/lib/shell-common/upgrade.mk" ] ||
     test_fail fresh "the library is not checked out"
 
+# It refuses to fetch the library unencrypted.
+for url in http://127.0.0.1:9/lib git://127.0.0.1:9/lib ftp://127.0.0.1:9/lib; do
+    clone=$w/clone-${url%%:*}
+    git clone -q "$w/app" "$clone"
+    git -C "$clone" config -f .gitmodules submodule.lib/shell-common.url "$url"
+    if make -s -C "$clone" upgrade-pre >"$test_tmp/out" 2>&1; then
+        test_fail "fresh $url" "upgrade-pre passed"
+    fi
+    grep -qF "transport '${url%%:*}' not allowed" "$test_tmp/out" ||
+        test_fail "fresh $url" "not refused: $(<"$test_tmp/out")"
+done
+
 # upgrade-pre passes over a submodule a sweep has moved, then moves the library.
 upcommit lib on
 git -C "$w/app/lib/shell-common" pull -q
@@ -122,11 +139,18 @@ called hold
 ok hold "$w/app" upgrade-discard
 
 # upgrade-pre refuses a moved submodule's pointer once staged, which the tree's
-# check passes over, since upgrade-post would commit it.
+# check passes over, since upgrade-post would commit it, whatever the ignore
+# setting in Git's configuration or .gitmodules.
 git -C "$w/app/lib/shell-common" pull -q origin HEAD
 git -C "$w/app" add lib/shell-common
 refused staged "$w/app"
-git -C "$w/app" reset -q
+git -C "$w/app" config diff.ignoreSubmodules all
+refused staged-config "$w/app"
+git -C "$w/app" config --unset diff.ignoreSubmodules
+git -C "$w/app" config -f .gitmodules submodule.lib/shell-common.ignore all
+git -C "$w/app" commit -q -m 'ignore all' .gitmodules
+refused staged-gitmodules "$w/app"
+git -C "$w/app" reset -q --hard HEAD~
 ok staged "$w/app" upgrade-discard
 
 # upgrade-pre refuses changes in the library's own checkout, which the tree's
@@ -135,8 +159,8 @@ echo x >"$w/app/lib/shell-common/stray"
 refused edited-lib "$w/app"
 rm "$w/app/lib/shell-common/stray"
 
-# A file a step of the repository's own writes and marks is committed with the
-# pins.
+# A file a step of the repository's own puts in the index, then writes, is
+# committed with the pins.
 ok step "$w/app" upgrade
 [ "$(git -C "$w/app" log -1 --format=%s)" = 'Upgrade pins' ] ||
     test_fail step "no commit"
@@ -158,8 +182,8 @@ ok no-pin "$w/app" upgrade-pin UPGRADE_PIN_ARGS=
 called no-pin
 rm -r "$w/app/.github"
 
-# A sweep's upgrade-post leaves the listed projects' pointers for a release to
-# commit.
+# A sweep's upgrade-post leaves the listed projects' pointers uncommitted until
+# the projects' own commits have merged.
 fresh
 mklib
 mkrepo api
@@ -191,5 +215,87 @@ ok pointers "$w/multi" upgrade-post
     test_fail pointers "status is $(git -C "$w/multi" status --porcelain)"
 [ "$(git -C "$w/multi" show --format= --name-only HEAD)" = x ] ||
     test_fail pointers "committed $(git -C "$w/multi" show --format= --name-only HEAD)"
+
+# upgrade-pre checks out each submodule UPGRADE_SUBMODULES names, a held one
+# included, and each inside it, here ext's deep and deep's core.
+fresh
+mklib
+mkrepo core
+mkrepo deep
+upadd deep core
+mkrepo ext
+upadd ext deep
+echo a >"$w/ext.up/f"
+git -C "$w/ext.up" add f
+git -C "$w/ext.up" commit -q -m f
+git -C "$w/ext.up" push -q
+git init -q "$w/app"
+git -C "$w/app" submodule add -q "$w/lib.git" lib/shell-common
+git -C "$w/app" submodule add -q "$w/ext.git" ext
+makefile "$w/app" 'include lib/shell-common/upgrade.mk'
+nested=('UPGRADE_SUBMODULES=lib/shell-common ext' UPGRADE_HOLD=ext)
+ok nested "$w/app" upgrade-pre "${nested[@]}"
+[ "$(head_of "$w/app/ext/deep/core")" = "$(recorded "$w/app/ext/deep" core)" ] ||
+    test_fail nested "core is not checked out"
+ok nested "$w/app" upgrade-discard "${nested[@]}"
+
+# upgrade-pre refuses changes inside a submodule at any depth, here a tracked
+# edit and an untracked file in ext, one in core, and a staged pointer in deep
+# whatever diff.ignoreSubmodules says, but passes over the commit a sweep has
+# checked out at each level.
+echo b >"$w/app/ext/f"
+refused modified-in-submodule "$w/app"
+git -C "$w/app/ext" checkout -q -- f
+echo x >"$w/app/ext/new"
+refused untracked-in-submodule "$w/app"
+rm "$w/app/ext/new"
+echo x >"$w/app/ext/deep/core/new"
+refused untracked-in-nested "$w/app"
+rm "$w/app/ext/deep/core/new"
+for sub in ext/deep/core ext/deep ext; do
+    git -C "$w/app/$sub" commit -q --allow-empty -m moved
+done
+: >"$w/calls"
+ok moved-nested "$w/app" upgrade-pre
+called moved-nested 'project/submodule-upgrade lib/shell-common'
+ok moved-nested "$w/app" upgrade-discard
+git -C "$w/app/ext/deep" add core
+git -C "$w/app/ext/deep" config diff.ignoreSubmodules all
+refused staged-in-nested "$w/app"
+git -C "$w/app/ext/deep" config --unset diff.ignoreSubmodules
+git -C "$w/app/ext/deep" reset -q
+git -C "$w/app" submodule update -q --recursive
+
+# So does a repository with a .projects file, whatever ext's ignore setting,
+# which refuses a moved ext too.
+echo ext >"$w/app/.projects"
+git -C "$w/app" add .projects
+for ignore in untracked dirty all; do
+    git -C "$w/app" config -f .gitmodules submodule.ext.ignore "$ignore"
+    git -C "$w/app" commit -q -a -m "ignore $ignore"
+    echo b >"$w/app/ext/f"
+    refused "modified-ignore-$ignore" "$w/app"
+    git -C "$w/app/ext" checkout -q -- f
+    echo x >"$w/app/ext/new"
+    refused "untracked-ignore-$ignore" "$w/app"
+    rm "$w/app/ext/new"
+    git -C "$w/app/ext" commit -q --allow-empty -m moved
+    refused "moved-ignore-$ignore" "$w/app"
+    git -C "$w/app" submodule update -q ext
+done
+git -C "$w/app" rm -q .projects
+git -C "$w/app" config -f .gitmodules --unset submodule.ext.ignore
+git -C "$w/app" commit -q -a -m 'no .projects'
+
+# Both refuse such a submodule whose remote is not at the URL .gitmodules names,
+# here core, as upgrade-pre does the library held.
+git -C "$w/app/ext/deep/core" config clone.defaultRemoteName up
+refused nested-remote "$w/app" "${nested[@]}"
+if make -s -C "$w/app" upgrade-discard "${nested[@]}" >"$test_tmp/out" 2>&1; then
+    test_fail nested-remote "upgrade-discard passed"
+fi
+git -C "$w/app/ext/deep/core" config --unset clone.defaultRemoteName
+git -C "$w/app/lib/shell-common" config clone.defaultRemoteName up
+refused held-remote "$w/app" UPGRADE_HOLD=lib/shell-common
 
 test_finish

@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+#
+# On a tag ref, fails unless git describe names the tag, so nothing built from
+# the checkout is stamped with another release, as where actions/checkout before
+# v6.0.2 left the tag lightweight (actions/checkout#290), which git describe
+# passes over. Off a tag ref it does nothing.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+prog=github/tag-describe
+
+usage() {
+    echo "Usage: $prog" >&2
+    exit 2
+}
+
+[ $# -eq 0 ] || usage
+
+if [ "${GITHUB_REF_TYPE:-}" = tag ]; then
+    describe=$(git describe)
+    if [ "$describe" != "$GITHUB_REF_NAME" ]; then
+        echo "$prog: describe says '$describe' on tag '$GITHUB_REF_NAME'" >&2
+        exit 1
+    fi
+fi

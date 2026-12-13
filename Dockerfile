@@ -44,7 +44,7 @@ RUN --mount=type=bind,source=Dockerfile.lock/wheels,target=/lock \
     && cp /lock/snapshot.sources /etc/apt/sources.list.d/ \
     && apt-get update \
     && chown _apt . \
-    && cut -d ' ' -f 1 "/lock/$TARGETARCH" | xargs apt-get download \
+    && cut -d ' ' -f 1 "/lock/$TARGETARCH" | xargs apt-get download -- \
     && rm -rf /var/lib/apt/lists/*
 #===============================================================================
 FROM docker.io/library/debian@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2 AS dev-debs
@@ -66,7 +66,7 @@ RUN --mount=type=bind,source=Dockerfile.lock/dev,target=/lock \
     && cp /lock/snapshot.sources /etc/apt/sources.list.d/ \
     && apt-get update \
     && chown _apt . \
-    && cut -d ' ' -f 1 "/lock/$TARGETARCH" | xargs apt-get download \
+    && cut -d ' ' -f 1 "/lock/$TARGETARCH" | xargs apt-get download -- \
     && rm -rf /var/lib/apt/lists/*
 #===============================================================================
 FROM docker.io/library/debian@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2 AS wheels

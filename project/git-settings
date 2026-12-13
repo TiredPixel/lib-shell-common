@@ -1,0 +1,11 @@
+# shellcheck shell=bash
+#
+# Sourced by the project/ scripts that fetch. Nothing is fetched unencrypted, by
+# their git or by any it runs, nested submodules' included, since git passes its
+# -c settings on to them. No fetch recurses into submodules, which the scripts
+# check out a level at a time, each level's URLs checked before it is fetched.
+
+git() {
+    command git -c protocol.http.allow=never -c protocol.git.allow=never \
+        -c protocol.ftp.allow=never -c fetch.recurseSubmodules=false "$@"
+}

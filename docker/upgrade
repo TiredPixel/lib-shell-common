@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Re-pins FILE..., ./Dockerfile by default, as README's "Pinning versions" sets
-# out, marking each lock file with git add -N before writing it. Runs on macOS
+# out, putting each lock file in the index before writing it. Runs on macOS
 # too, so uses no GNU-only form.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
@@ -16,13 +16,25 @@ die() {
     echo "docker/upgrade: $file: $*" >&2
     exit 1
 }
-# Writes stdin to FILE. Before writing, save creates FILE empty and marks it
-# intent-to-add with git add -N, which needs the file to exist. The mark lets
-# git add -u stage a new FILE and git reset --hard remove it, even where the
-# command piping into save fails or is interrupted.
+# Writes stdin to FILE. Before creating FILE, save puts it in the index as an
+# empty file, so git add -u stages a new FILE and git reset --hard removes it,
+# wherever the run stops. A FILE the index already holds keeps its entry, from
+# which git reset --hard restores it, since an empty entry would let git
+# restore, or a commit of other changes, empty it. Git runs in FILE's
+# directory, so the entry's path and object format are those of FILE's
+# repository. A path git ignores is refused first, since the entry would commit
+# a file the repository keeps out.
 save() {
-    : >"$1"
-    git -C "$(dirname -- "$1")" add -N -- "$(basename -- "$1")"
+    local d b ignored indexed blob path
+    d=$(dirname -- "$1") b=$(basename -- "$1")
+    ignored=$(git -C "$d" check-ignore -- "$b") || [ $? -eq 1 ]
+    [ -z "$ignored" ] || die "git ignores $1"
+    indexed=$(git -C "$d" ls-files -- "$b")
+    if [ -z "$indexed" ]; then
+        blob=$(git -C "$d" hash-object -w --stdin </dev/null)
+        path=$(git -C "$d" rev-parse --show-prefix)$b
+        git -C "$d" update-index --add --cacheinfo "100644,$blob,$path"
+    fi
     cat >"$1"
 }
 # Run as root in a lock's image, installing pip or npm if missing, with KIND

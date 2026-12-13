@@ -10,6 +10,12 @@ usage() {
     exit 2
 }
 
+# Refuses $1, giving reason $2.
+refuse() {
+    echo "$prog: refusing $1, since $2" >&2
+    exit 2
+}
+
 [ $# -ge 6 ] || usage
 for arg in "${@:1:6}"; do
     [ -n "$arg" ] || usage
@@ -20,6 +26,26 @@ if [[ $url != https://* ]]; then
     echo "$prog: $url: not an https:// URL" >&2
     exit 1
 fi
+
+# The context line and the listing name where helm upgrade acted only while
+# KUBECONFIG, which kubectl and helm both read, alone aims it. Each HELM_KUBE*
+# variable stands for a --kube* flag, each of which retargets helm or changes
+# how it authenticates or trusts the server.
+for var in "${!HELM_KUBE@}"; do
+    if [ -n "${!var}" ]; then
+        refuse "$var" 'only KUBECONFIG aims a run'
+    fi
+done
+for arg; do
+    if [[ $arg == --kube* ]]; then
+        # The flag alone is named, since its value may be a token.
+        refuse "${arg%%=*}" 'only KUBECONFIG aims a run'
+    fi
+    # -i, --install's shorthand, may lead -n in one argument, as -in NAMESPACE.
+    if [[ $arg == --namespace || $arg == --namespace=* || $arg =~ ^-i*n ]]; then
+        refuse "$arg" 'NAMESPACE names the namespace'
+    fi
+done
 
 context=$(kubectl config current-context)
 echo "$prog: context $context" >&2

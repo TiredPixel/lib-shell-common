@@ -1,13 +1,34 @@
 # shellcheck shell=bash
 #
-# Sourced, or read and run by eval, by bash or by the sh git submodule foreach
-# runs, before each git submodule sync, which would hand an http:// or git://
-# URL in .gitmodules to every later git in that submodule.
+# Read and run by eval in project/submodule-checkout, before each git submodule
+# sync, which would hand an unencrypted URL in .gitmodules to every later git in
+# that submodule. The sync reads .gitmodules from the work tree, else from the
+# index, else from HEAD, and so does this, leaving gitmodules naming the one
+# read, as git config's --file or --blob, else empty. An http://, git:// or
+# ftp:// anywhere in a URL is refused, so one behind a transport, as
+# https::http://, or in a relative URL, which can resolve to one, is refused
+# too.
 
-if git config -f "$(git rev-parse --show-toplevel)/.gitmodules" \
-    --get-regexp '^submodule\..*\.url$' |
-    grep -Ei '^[^ ]+ (http|git)://' >&2; then
-    # shellcheck disable=SC2154 # Set by the sourcing script.
-    echo "$prog: refusing unencrypted submodule URLs" >&2
-    exit 1
+gitmodules=$(git rev-parse --show-toplevel)/.gitmodules || exit
+if [ -e "$gitmodules" ]; then
+    gitmodules=--file=$gitmodules
+elif git rev-parse -q --verify :.gitmodules >/dev/null; then
+    gitmodules=--blob=:.gitmodules
+elif git rev-parse -q --verify HEAD:.gitmodules >/dev/null; then
+    gitmodules=--blob=HEAD:.gitmodules
+else
+    gitmodules=
+fi
+if [ -n "$gitmodules" ]; then
+    # --get-regexp exits 1 alike for no match and for a file it cannot read,
+    # which --list fails on.
+    git config "$gitmodules" --list >/dev/null || exit
+    urls=$(git config "$gitmodules" --get-regexp '^submodule\..*\.url$') ||
+        [ $? -eq 1 ] || exit
+    if printf '%s\n' "$urls" |
+        grep -Ei '(^|[^a-z0-9+.-])(http|git|ftp)://' >&2; then
+        # shellcheck disable=SC2154 # Set by the sourcing script.
+        echo "$prog: refusing unencrypted submodule URLs" >&2
+        exit 1
+    fi
 fi

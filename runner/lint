@@ -67,6 +67,11 @@ if defines yaml_lint_files; then
     check yamllint yamllint "${yamllint_args[@]}" -- "${yaml_lint[@]}"
 fi
 
+# Runs actionlint in directory $1, with the arguments after it.
+actionlint_in() (
+    cd -- "$1" && actionlint "${@:2}"
+)
+
 # A tool given no path fails or reads something else, so an empty list skips it.
 collect workflow --may-be-empty workflow_files
 say 'checking %d workflow(s)' "${#workflow[@]}"
@@ -74,7 +79,22 @@ if [ ${#workflow[@]} -gt 0 ]; then
     check yaml-keys "$lib/lint/form-diff" yq "${yq_args[@]}" \
         < <(printf '%s\0' "${workflow[@]}")
     check yamllint yamllint "${yamllint_args[@]}" -- "${workflow[@]}"
-    check actionlint actionlint "${actionlint_args[@]}" "${workflow[@]}"
+    # actionlint checks local actions and reusable workflows only in a project,
+    # a directory holding .git beside .github/workflows, which the image's copy
+    # of the tree leaves out. So it runs in a directory of its own linking each
+    # top-level path here, with an empty .git where none is linked, writing
+    # nothing to the tree.
+    project=$(mktemp -d)
+    (
+        shopt -s dotglob
+        ln -s -- "$PWD"/* "$project/"
+    )
+    if [ ! -L "$project/.git" ]; then
+        : >"$project/.git"
+    fi
+    check actionlint actionlint_in "$project" "${actionlint_args[@]}" \
+        "${workflow[@]}"
+    rm -r -- "$project"
 fi
 
 if defines kube_files; then
@@ -108,7 +128,7 @@ fi
 
 if defines dotenv_files; then
     take dotenv 'checking %d dotenv file(s)'
-    check dotenv-linter dotenv-linter check -q "${dotenv[@]}"
+    check dotenv-linter dotenv-linter check "${dotenv[@]}"
 fi
 
 if defines python_files; then
@@ -124,12 +144,12 @@ fi
 
 if defines css_files; then
     take css 'checking %d CSS file(s)'
-    check prettier prettier --log-level warn --check "${css[@]}"
+    check prettier prettier --check "${css[@]}"
 fi
 
 if defines html_files; then
     take html 'checking %d HTML file(s)'
-    check prettier prettier --log-level warn --check "${html[@]}"
+    check prettier prettier --check "${html[@]}"
 fi
 
 # Empty where the whole tree is the Ansible project: ansible-lint gets no path.

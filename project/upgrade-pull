@@ -25,15 +25,11 @@ while [ $# -gt 0 ]; do
     shift 2
 done
 
-# Nothing is fetched unencrypted, by this git or by any it runs, nested
-# submodules' included, since git passes its -c settings on to them. Exported,
-# so each project's own fetch below takes it too.
-git() {
-    command git -c protocol.http.allow=never -c protocol.git.allow=never "$@"
-}
+dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+source "$dir/git-settings"
+# Exported, so each project's own fetch below takes the git settings too.
 export -f git
 
-dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 top=$(git rev-parse --show-toplevel)
 
 # Each PATH, from the top, names a checked-out submodule's root exactly, so a

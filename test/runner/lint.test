@@ -16,8 +16,13 @@ source "$root/test/helpers"
 script=bin/lint
 
 test_runner_fakes shellcheck shfmt dockerfmt hadolint docker-compose checkmake \
-    yamllint actionlint taplo mdformat dotenv-linter ruff semistandard prettier \
-    extra
+    yamllint taplo mdformat dotenv-linter ruff semistandard prettier extra
+# actionlint also logs the directory it runs in, what that holds and where its
+# last path leads.
+# shellcheck disable=SC2016 # The fake expands it.
+test_runner_fake actionlint 'printf "%s\n" "$PWD" \
+    "$(LC_ALL=C ls -A | paste -sd " ")" "$(readlink -f -- "${!#}")" \
+    >'"$(printf %q "$test_tmp/actionlint.where")"
 # shellcheck disable=SC2016 # The fake expands it.
 test_runner_fake yq 'cat -- "${!#}"'
 # shellcheck disable=SC2016 # The fake expands it.
@@ -62,60 +67,47 @@ done
 echo 'kind: Pod' >"$t/k.yaml"
 echo '# Read me' >"$t/README.md"
 
-progress='lint: checking 2 shell file(s)
-lint:   shellcheck ok
-lint:   shfmt ok
-lint: checking 1 direnv file(s)
-lint:   shellcheck ok
-lint:   shfmt ok
-lint: checking 1 Dockerfile(s)
-lint:   dockerfmt ok
-lint:   hadolint ok
-lint:   dockerfile-pins ok
-lint: checking 2 Compose file(s)
-lint:   compose ok
-lint: checking 1 Makefile(s)
-lint:   checkmake ok
-lint: checking 1 YAML file(s)
-lint:   yaml-keys ok
-lint:   yamllint ok
-lint: checking 1 unsorted YAML file(s)
-lint:   yaml-layout ok
-lint:   yamllint ok
-lint: checking 1 YAML file(s) with yamllint alone
-lint:   yamllint ok
-lint: checking 1 workflow(s)
-lint:   yaml-keys ok
-lint:   yamllint ok
-lint:   actionlint ok
-lint: checking 1 Kubernetes manifest(s)
-lint:   kubeconform ok
+progress='
+lint: checking 2 shell file(s)
 
+lint: checking 1 direnv file(s)
+
+lint: checking 1 Dockerfile(s)
+
+lint: checking 2 Compose file(s)
+
+lint: checking 1 Makefile(s)
+
+lint: checking 1 YAML file(s)
+
+lint: checking 1 unsorted YAML file(s)
+
+lint: checking 1 YAML file(s) with yamllint alone
+
+lint: checking 1 workflow(s)
+
+lint: checking 1 Kubernetes manifest(s)
 lint/kubernetes: checked 1 file(s)
 
 lint: checking 1 JSON file(s)
-lint:   json-keys ok
+
 lint: checking 1 ordered JSON file(s)
-lint:   json-layout ok
+
 lint: checking 1 TOML file(s)
-lint:   taplo-fmt ok
-lint:   taplo-lint ok
+
 lint: checking 1 Markdown file(s)
-lint:   mdformat ok
+
 lint: checking 1 dotenv file(s)
-lint:   dotenv-linter ok
+
 lint: checking 1 Python file(s)
-lint:   ruff ok
-lint:   ruff-format ok
+
 lint: checking 1 JavaScript file(s)
-lint:   semistandard ok
+
 lint: checking 1 CSS file(s)
-lint:   prettier ok
+
 lint: checking 1 HTML file(s)
-lint:   prettier ok
-lint: checking Ansible
-lint:   ansible-lint ok
-lint:   extra ok'
+
+lint: checking Ansible'
 
 passes=(shellcheck shfmt shellcheck shfmt dockerfmt hadolint docker-compose
     docker-compose checkmake yq yamllint yq yamllint yamllint yq yamllint
@@ -141,11 +133,10 @@ test_calls full kubeconform \
 test_calls full jq '--sort-keys . a.json' '. o.json'
 test_calls full taplo 'fmt --check --diff a.toml' 'lint a.toml'
 test_calls full mdformat '--check README.md'
-test_calls full dotenv-linter 'check -q .env.example'
+test_calls full dotenv-linter 'check .env.example'
 test_calls full ruff 'check a.py' 'format --diff a.py'
 test_calls full semistandard a.js
-test_calls full prettier '--log-level warn --check a.css' \
-    '--log-level warn --check a.html'
+test_calls full prettier '--check a.css' '--check a.html'
 test_calls full ansible "$ansible_defaults -- play p\\ q" \
     ANSIBLE_CONFIG=play/ansible.cfg
 test_calls full extra ''
@@ -175,35 +166,65 @@ cat >"$t/bin/settings" <<'EOF'
 shell_files() { printf '%s\0' a; }
 docker_files() { :; }
 EOF
-test_check empty 1 '' 'lint: checking 1 shell file(s)
-lint:   shellcheck ok
-lint:   shfmt ok
+test_check empty 1 '' '
+lint: checking 1 shell file(s)
 lint: bin/settings: docker_files names nothing' \
     env -C "$t" "$script"
 test_calls empty order shellcheck shfmt
 
 # With only an Ansible set, printing nothing, ansible-lint gets no path, and the
 # workflows still go through each YAML check and actionlint, which reads a
-# config only where one is named.
+# config only where one is named, .yaml before .yml.
 t=$(test_runner_tree bare)
 cat >"$t/bin/settings" <<'EOF'
 # shellcheck shell=bash
 ansible_files() { :; }
 EOF
-bare='lint: checking 1 workflow(s)
-lint:   yaml-keys ok
-lint:   yamllint ok
-lint:   actionlint ok
-lint: checking Ansible
-lint:   ansible-lint ok'
+bare='
+lint: checking 1 workflow(s)
+
+lint: checking Ansible'
 test_check bare 0 '' "$bare" env -C "$t" "$script"
 test_calls bare order yq yamllint actionlint ansible-lint
 test_calls bare actionlint "$actionlint_ignore .github/workflows/build.yml"
 test_calls bare ansible "$ansible_defaults --" ANSIBLE_CONFIG=
+: >"$t/.github/actionlint.yml"
+test_check actionlint-yml 0 '' "$bare" env -C "$t" "$script"
+test_calls actionlint-yml actionlint \
+    "$actionlint_ignore -config-file .github/actionlint.yml .github/workflows/build.yml"
 : >"$t/.github/actionlint.yaml"
 test_check actionlint-config 0 '' "$bare" env -C "$t" "$script"
 test_calls actionlint-config actionlint \
     "$actionlint_ignore -config-file .github/actionlint.yaml .github/workflows/build.yml"
+
+# actionlint runs in a directory of its own, gone after it, linking each
+# top-level path and holding .git, so it finds a project, which it needs to
+# check local actions and reusable workflows, and the tree gains no .git.
+mapfile -t where <"$test_tmp/actionlint.where"
+want=$(readlink -f -- "$t/.github/workflows/build.yml")
+if [ "${where[1]}" != '.git .github bin' ] || [ "${where[2]}" != "$want" ]; then
+    test_fail project "actionlint ran in: $(<"$test_tmp/actionlint.where")"
+elif [ -e "${where[0]}" ] || [ -e "$t/.git" ]; then
+    test_fail project 'left a .git or its directory'
+fi
+# A tree's own .git is linked like any other path, and left as it was.
+echo 'gitdir: elsewhere' >"$t/.git"
+test_check own-git 0 '' "$bare" env -C "$t" "$script"
+test_calls own-git actionlint \
+    "$actionlint_ignore -config-file .github/actionlint.yaml .github/workflows/build.yml"
+if [ "$(<"$t/.git")" != 'gitdir: elsewhere' ]; then
+    test_fail own-git ".git now holds: $(<"$t/.git")"
+fi
+rm -- "$t/.git"
+# A .git link leading nowhere is linked too, and nothing is written through it.
+ln -s gone "$t/.git"
+test_check dangling-git 0 '' "$bare" env -C "$t" "$script"
+test_calls dangling-git actionlint \
+    "$actionlint_ignore -config-file .github/actionlint.yaml .github/workflows/build.yml"
+if [ -e "$t/gone" ]; then
+    test_fail dangling-git 'wrote through the .git link'
+fi
+rm -- "$t/.git"
 
 # The formatter's arguments reach the checks, so both enforce one layout, and
 # actionlint's and ansible-lint's are the repository's to change.
@@ -227,19 +248,16 @@ json_files() { printf '%s\0' a.json; }
 json_ordered_files() { printf '%s\0' o.json; }
 ansible_files() { :; }
 EOF
-test_check overrides 0 '' 'lint: checking 1 unsorted YAML file(s)
-lint:   yaml-layout ok
-lint:   yamllint ok
+test_check overrides 0 '' '
+lint: checking 1 unsorted YAML file(s)
+
 lint: checking 1 workflow(s)
-lint:   yaml-keys ok
-lint:   yamllint ok
-lint:   actionlint ok
+
 lint: checking 1 JSON file(s)
-lint:   json-keys ok
+
 lint: checking 1 ordered JSON file(s)
-lint:   json-layout ok
-lint: checking Ansible
-lint:   ansible-lint ok' env -C "$t" "$script"
+
+lint: checking Ansible' env -C "$t" "$script"
 test_calls overrides yq '-P -I4 . u.yml' \
     "-P -I4 sort_keys\\(..\\) .github/workflows/build.yml"
 test_calls overrides jq '--indent 4 --sort-keys . a.json' '--indent 4 . o.json'
@@ -255,13 +273,10 @@ cat >"$t/bin/settings" <<'EOF'
 kubeconform_args=(-schema-location 'k/{{.ResourceKind}}.json')
 kube_files() { printf '%s\0' k.yaml; }
 EOF
-test_check kube-args 0 '' 'lint: checking 1 workflow(s)
-lint:   yaml-keys ok
-lint:   yamllint ok
-lint:   actionlint ok
-lint: checking 1 Kubernetes manifest(s)
-lint:   kubeconform ok
+test_check kube-args 0 '' '
+lint: checking 1 workflow(s)
 
+lint: checking 1 Kubernetes manifest(s)
 lint/kubernetes: checked 1 file(s)' env -C "$t" "$script"
 test_calls kube-args kubeconform \
     "-schema-location k/\\{\\{.ResourceKind\\}\\}.json -"
@@ -273,29 +288,23 @@ t=$(test_runner_tree no-workflow)
 echo '# shellcheck shell=bash' >"$t/bin/settings"
 rm -r -- "$t/.github"
 : >"$t/docker-compose.yml"
-test_check no-workflow 0 '' 'lint: checking 0 workflow(s)' \
+test_check no-workflow 0 '' $'\nlint: checking 0 workflow(s)' \
     env -C "$t" "$script"
 test_calls no-workflow order
 
-# The Dockerfile pass also names each image taken by tag alone, what it prints
-# set apart under its failed status.
+# The Dockerfile pass also names each image taken by tag alone, on stdout.
 t=$(test_runner_tree tagged)
 cat >"$t/bin/settings" <<'EOF'
 # shellcheck shell=bash
 docker_files() { printf '%s\0' Dockerfile; }
 EOF
 echo 'FROM debian:13' >"$t/Dockerfile"
-test_check tagged 1 '' 'lint: checking 1 Dockerfile(s)
-lint:   dockerfmt ok
-lint:   hadolint ok
-lint:   dockerfile-pins failed
-
-Dockerfile:1: debian:13 is not pinned by digest
+test_check tagged 1 'Dockerfile:1: debian:13 is not pinned by digest' \
+    '
+lint: checking 1 Dockerfile(s)
 
 lint: checking 1 workflow(s)
-lint:   yaml-keys ok
-lint:   yamllint ok
-lint:   actionlint ok
+
 lint: failed: dockerfile-pins' \
     env -C "$t" "$script"
 

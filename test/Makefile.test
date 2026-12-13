@@ -2,7 +2,7 @@
 #
 # Runs the upgrade targets of copies of the Makefile and upgrade.mk in a scratch
 # repository, r, with fakes of docker and of the scripts they run; the fake
-# docker/upgrade writes one new lock file, marked as the real one marks it.
+# docker/upgrade writes one new lock file, put in the index as by the real one.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -26,9 +26,9 @@ printf '#!/bin/sh\n' >"$r/docker/build-compose"
 cat >"$r/docker/upgrade" <<'EOF'
 #!/bin/sh
 set -e
+git update-index --add --cacheinfo \
+    "100644,$(git hash-object -w --stdin </dev/null),Dockerfile.lock/y/requirements.txt"
 mkdir -p Dockerfile.lock/y
-: >Dockerfile.lock/y/requirements.txt
-git add -N -- Dockerfile.lock/y/requirements.txt
 echo y >Dockerfile.lock/y/requirements.txt
 EOF
 chmod +x "$r/docker/build-compose" "$r/docker/upgrade"
@@ -85,7 +85,7 @@ ok unbegun
 [ "$(git -C "$r" rev-parse HEAD)" = "$head" ] || test_fail unbegun "HEAD moved"
 rm -r "$r/Dockerfile.lock/z"
 
-# In an upgrade, upgrade-discard also removes the lock docker/upgrade marked.
+# In an upgrade, upgrade-discard also removes the lock docker/upgrade added.
 run upgrade-pre
 ok discard
 run upgrade-pin
@@ -97,8 +97,8 @@ ok discard
     test_fail discard "status is $(git -C "$r" status --porcelain)"
 [ ! -e "$r/tmp/upgrading" ] || test_fail discard "the mark is left"
 
-# upgrade-post commits the lock docker/upgrade marked, but neither a file named
-# as a lock nor a credential that appeared unmarked during the upgrade.
+# upgrade-post commits the lock docker/upgrade added, but neither a file named
+# as a lock nor a credential that appeared untracked during the upgrade.
 run upgrade-pre
 ok strays
 run upgrade-pin

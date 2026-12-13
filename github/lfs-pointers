@@ -21,5 +21,12 @@ if [ "$shallow" = true ]; then
     echo "$prog: the clone is shallow; check out with fetch-depth: 0" >&2
     exit 1
 fi
+# git-lfs panics in a partial clone, naming no cause.
+filter=$(git config --get-regexp '^remote\..*\.partialclonefilter$' ||
+    [ $? -eq 1 ])
+if [ -n "$filter" ]; then
+    echo "$prog: the clone is partial; check out with no filter" >&2
+    exit 1
+fi
 # git-lfs's exit 2 would read as a usage error.
 git lfs fsck --pointers "$base..HEAD" || exit 1

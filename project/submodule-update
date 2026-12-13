@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+#
+# Checks out each PATH, a submodule, at the commit the repository records, then
+# every submodule inside it, a level at a time, each level's URLs checked and
+# synced from its parent's .gitmodules before anything is fetched for it. A
+# submodule whose own remote is not at the URL .gitmodules names is refused, as
+# project/submodule-init refuses it. Uses no GNU-only form of a utility, so it
+# runs on macOS too.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+prog=project/submodule-update
+# Says what it syncs, initialises and checks out, and each submodule it enters.
+quiet=
+
+if [ $# -eq 0 ]; then
+    echo "Usage: $prog PATH..." >&2
+    exit 2
+fi
+
+dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+source "$dir/git-settings"
+source "$dir/submodule-checkout"
+
+submodule_checkout . "$@"

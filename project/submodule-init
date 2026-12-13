@@ -1,50 +1,32 @@
 #!/usr/bin/env bash
 #
-# Syncs each submodule's URL with .gitmodules and checks out, at the recorded
-# commit, each one not yet checked out. One already checked out stays where it
-# is, since it may hold work ahead of that commit. Uses no GNU-only form of a
-# utility, so it runs on macOS too.
+# Checks each submodule's URL and remote and syncs the URL with .gitmodules, as
+# submodule_check in project/submodule-checkout does, then checks out, at the
+# recorded commit, each one not yet checked out. One already checked out stays
+# where it is, since it may hold work ahead of that commit. Uses no GNU-only
+# form of a utility, so it runs on macOS too.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
 prog=project/submodule-init
+# Says what it syncs, initialises and checks out.
+quiet=
 
 if [ $# -ne 0 ]; then
     echo "Usage: $prog" >&2
     exit 2
 fi
 
-# Nothing is fetched unencrypted, by this git or by any it runs, nested
-# submodules' included, since git passes its -c settings on to them.
-git() {
-    command git -c protocol.http.allow=never -c protocol.git.allow=never "$@"
-}
+dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+source "$dir/git-settings"
+source "$dir/submodule-checkout"
 
 shopt -s lastpipe
 
-dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 toplevel=$(git rev-parse --show-toplevel)
 cd "$toplevel"
 
-source "$dir/submodule-urls"
-git submodule sync
-
-# Each checked-out submodule's remote clone.defaultRemoteName names there,
-# origin by default, must be at the URL the sync wrote here, which the sync may
-# have given another remote, so a URL .gitmodules dropped is never fetched from.
-# Read without insteadOf, as the sync wrote it.
-# shellcheck disable=SC2016 # Expanded by the sh foreach runs.
-git submodule foreach -q '
-    set -e
-    o=$(git config --get --default origin clone.defaultRemoteName)
-    if [ "$(git config --get-all "remote.$o.url")" != \
-        "$(git -C "$toplevel" config "submodule.$name.url")" ]; then
-        echo "project/submodule-init: $PWD: remote $o is not at the URL" \
-            ".gitmodules names; set it there with git remote set-url $o URL" \
-            "or, where the remote has another name, git remote rename NAME" \
-            "$o" >&2
-        exit 1
-    fi'
+submodule_check
 
 missing=()
 git ls-files -s -z |
@@ -54,7 +36,11 @@ git ls-files -s -z |
         [ -e "$path/.git" ] || missing+=(":(literal)$path")
     done
 
-# --checkout overrides a submodule.<name>.update of rebase, merge or none.
+# git submodule initialises a submodule given by path even where inactive, which
+# the check above passed over, so each is checked again as given, its sync's
+# lines, which repeat the first's, dropped. --checkout overrides a
+# submodule.<name>.update of rebase, merge or none.
 if [ ${#missing[@]} -gt 0 ]; then
+    submodule_check "${missing[@]}" >/dev/null
     git submodule update --init --checkout -- "${missing[@]}"
 fi

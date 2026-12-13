@@ -311,6 +311,30 @@ expect url-moved status "$rc" 0
 expect url-moved "deeper's commit" "$(head_of "$w/app/lib/deep/deeper")" \
     "$(git -C "$w/deeper2.git" rev-parse trunk)"
 
+# A submodule two levels down, not checked out, whose git dir git keeps, after a
+# deinit, and would take up again, is refused where that git dir's remote is not
+# at the URL .gitmodules names, here once deeper moves to deeper2.git.
+fixture
+mkrepo deeper trunk
+upadd deep deeper
+git -C "$w/lib.up/deep" pull -q
+git -C "$w/lib.up" commit -q -am "record deep"
+git -C "$w/lib.up" push -q
+run
+expect kept-setup status "$rc" 0
+git -C "$w/app/lib/deep" submodule deinit -q deeper
+git clone -q --bare "$w/deeper.git" "$w/deeper2.git"
+git -C "$w/deep.up" config -f .gitmodules submodule.deeper.url "$w/deeper2.git"
+git -C "$w/deep.up" commit -q -am "move deeper"
+git -C "$w/deep.up" push -q
+run
+expect_failure kept
+grep -qxF "project/submodule-init: \
+$w/app/.git/modules/lib/modules/deep/modules/deeper: remote origin is not at \
+the URL .gitmodules names; set it there with git remote set-url origin URL or, \
+where the remote has another name, git remote rename NAME origin" "$w/err" ||
+    test_fail kept "stderr lacks the refusal: $(output)"
+
 # A parent branch whose upstream origin no longer holds, as once a merged pull
 # request's branch is deleted, is fast-forwarded to origin's default branch.
 fixture

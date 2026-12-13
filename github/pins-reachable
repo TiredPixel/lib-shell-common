@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+#
+# Fails where a pinned commit is not reachable from what it tracks, since a pin
+# moved to a commit only a fork holds shows reviewers just an id, naming each
+# such pin on stdout. In each FILE, each uses: of a repository a # TRACK USES
+# OWNER/REPO@REF line names must pin by full commit id an ancestor of REF, taken
+# as docker/upgrade takes it. Each submodule the repository holding the current
+# directory records in HEAD must be pinned to a commit on the default branch of
+# the URL .gitmodules gives it, a relative one resolved against the remote
+# clone.defaultRemoteName names, origin by default; a nested submodule is left
+# alone, since the commit its parent pins fixes it. Only each tracked ref's
+# commits are fetched, so a commit no fetched ref reaches is absent. GH_TOKEN,
+# where set, authenticates each fetch from https://github.com/, a submodule's
+# git@github.com: URL fetched there too, for private repositories.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+prog=github/pins-reachable
+
+# Nothing is fetched unencrypted, as in project/git-settings.
+git() {
+    command git -c protocol.http.allow=never -c protocol.git.allow=never \
+        -c protocol.ftp.allow=never "$@"
+}
+
+for file; do
+    if [[ $file == -* ]]; then
+        echo "Usage: $prog [FILE...]" >&2
+        exit 2
+    fi
+done
+
+# So a fetch fails at once rather than ask. The header goes in the environment,
+# which only this user may read, rather than in arguments any user may.
+export GIT_TERMINAL_PROMPT=0
+if [ -n "${GH_TOKEN:-}" ]; then
+    auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
+    n=${GIT_CONFIG_COUNT:-0}
+    export "GIT_CONFIG_KEY_$n=http.https://github.com/.extraheader" \
+        "GIT_CONFIG_VALUE_$n=AUTHORIZATION: basic $auth"
+    export GIT_CONFIG_COUNT=$((n + 1))
+fi
+
+pins=$(mktemp -d)
+trap 'rm -rf -- "$pins"' EXIT
+git init -q --bare "$pins"
+declare -A fetched=()
+bad=0
+
+# Fetches ref $2 of URL $1, its commits alone, once.
+fetch() {
+    local key="$1 $2"
+    [ -z "${fetched[$key]:-}" ] || return 0
+    fetched[$key]=refs/pins/${#fetched[@]}
+    git -C "$pins" fetch -q --no-tags --filter=tree:0 "$1" \
+        "+$2:${fetched[$key]}"
+}
+
+# Whether commit $3 is ref $2 of URL $1, as fetched, or an ancestor of it. grep
+# reads all that rev-list prints, which would otherwise fail writing to it.
+contains() {
+    local key="$1 $2"
+    git -C "$pins" rev-list "${fetched[$key]}" | grep -xF "$3" >/dev/null
+}
+
+for file; do
+    mapfile -t lines <"$file"
+    for track in "${lines[@]}"; do
+        [[ $track =~ ^#\ TRACK\ USES\ ([^[:space:]@]+)@([^[:space:]]+)$ ]] ||
+            continue
+        repo=${BASH_REMATCH[1]} ref=${BASH_REMATCH[2]}
+        url=https://github.com/$repo
+        # The tag, else the branch, as docker/upgrade takes it; sorted, the tag
+        # comes last.
+        full=$(git ls-remote --sort=refname "$url" "refs/heads/$ref" \
+            "refs/tags/$ref" | awk -v r="$ref" '
+            $2 == "refs/heads/" r || $2 == "refs/tags/" r { v = $2 }
+            END { print v }')
+        if [ -z "$full" ]; then
+            echo "$prog: $file: $repo has no tag or branch $ref" >&2
+            exit 1
+        fi
+        fetch "$url" "$full"
+        re="^[[:space:]]*(- +)?uses:[[:space:]]+${repo//./\\.}(/[^@[:space:]]*)?@([^[:space:]]*)"
+        named="^[[:space:]]*([^#[:space:]].*)?uses:(.*[^[:alnum:]_.-])?${repo//./\\.}([^[:alnum:]_.-]|$)"
+        # OWNER/REPO in any case, as GitHub reads it.
+        shopt -s nocasematch
+        for i in "${!lines[@]}"; do
+            at="$file:$((i + 1)):"
+            if [[ ${lines[i]} =~ $re ]]; then
+                sha=${BASH_REMATCH[3]}
+                if [[ ! $sha =~ ^[0-9a-f]{40}$ ]]; then
+                    echo "$at $repo is not pinned by full commit id"
+                    bad=1
+                elif ! contains "$url" "$full" "${sha,,}"; then
+                    echo "$at $sha is not on $repo@$ref"
+                    bad=1
+                fi
+            elif [[ ${lines[i]} =~ $named ]]; then
+                echo "$at a uses: of $repo in a form this cannot read"
+                bad=1
+            fi
+        done
+        shopt -u nocasematch
+    done
+done
+
+top=$(git rev-parse --show-toplevel)
+cd "$top"
+if git rev-parse -q --verify HEAD:.gitmodules >/dev/null; then
+    remote=$(git config --get --default origin clone.defaultRemoteName)
+    shopt -s lastpipe
+    # Exit 1 is no match, as in a .gitmodules emptied of its last submodule.
+    { git config --blob HEAD:.gitmodules -z --get-regexp \
+        '^submodule\..*\.path$' || [ $? -eq 1 ]; } | mapfile -t -d '' entries
+    for entry in "${entries[@]}"; do
+        name=${entry%%$'\n'*}
+        name=${name#submodule.}
+        name=${name%.path}
+        path=${entry#*$'\n'}
+        # A .gitmodules entry with no submodule there pins nothing.
+        pin=$(git ls-tree HEAD -- "$path")
+        [[ $pin == "160000 commit "* ]] || continue
+        pin=${pin#160000 commit }
+        pin=${pin%%$'\t'*}
+        url=$(git config --blob HEAD:.gitmodules "submodule.$name.url")
+        # As git resolves it: each ../ drops a part of the remote's URL.
+        if [[ $url == ./* || $url == ../* ]]; then
+            base=$(git remote get-url "$remote")
+            base=${base%/}
+            while [[ $url == ./* || $url == ../* ]]; do
+                [[ $url == ./* ]] || base=${base%/*}
+                url=${url#*/}
+            done
+            url=$base/$url
+        fi
+        if [ -n "${GH_TOKEN:-}" ] && [[ $url == git@github.com:* ]]; then
+            url=https://github.com/${url#git@github.com:}
+        fi
+        fetch "$url" HEAD
+        if ! contains "$url" HEAD "$pin"; then
+            echo "$path: $pin is not on the default branch of $url"
+            bad=1
+        fi
+    done
+fi
+
+exit "$bad"

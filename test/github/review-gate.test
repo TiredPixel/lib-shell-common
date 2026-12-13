@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 #
 # gh is faked, answering each read from a file under $api and keeping each check
-# run posted. Each case starts from pull request 7 of o/p into main, whose rules
-# require both checks, open alone on $head, with no base change, comments or
-# reviews. The fixtures keep the form of Codex's summary, receipts and failure
-# comment.
+# run posted. Each case starts from pull request 7 of o/p into main, the default
+# branch, whose rules require both checks, open alone on $head, with no base
+# change, comments or reviews. The answers for pull request 7 are named for what
+# they hold, and another's end in -NUMBER. The fixtures keep the form of Codex's
+# summary, receipts and failure comment.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -22,28 +23,31 @@ bot="{\"login\": \"chatgpt-codex-connector\", \"databaseId\": $codex}"
 
 # shellcheck disable=SC2016 # the fake's own $variables, not the test's
 test_stub --stdin gh "api=$(printf %q "$api")"'
+# Prints the answer $1 for pull request $2.
+answer() {
+    if [ "$2" = 7 ]; then
+        echo "$api/$1"
+    else
+        echo "$api/$1-$2"
+    fi
+}
 case $* in
 "api repos/o/p/pulls/7") cat -- "$api/pull" ;;
-"api --paginate repos/o/p/rules/branches/main") cat -- "$api/rules" ;;
-"api --paginate repos/o/p/pulls?state=open&per_page=100")
-    cat -- "$api/open"
-    # A pull request opened while the gate runs shows from the next listing.
-    if [ -e "$api/opened" ]; then
-        mv -- "$api/opened" "$api/open"
-    fi
-    ;;
+"api --paginate repos/o/p/rules/branches/"*) cat -- "$api/rules" ;;
+"api --paginate repos/o/p/pulls?state=open&per_page=100") cat -- "$api/open" ;;
 "api graphql --paginate -f id="*" comments(first: 100"*)
     cat -- "$api/review-${5#id=}"
     ;;
 "api graphql --paginate -f id="*) cat -- "$api/edits-${5#id=}" ;;
-"api graphql --paginate -f owner=o -f name=p -F number=7 -f query="*COMMENT_DELETED_EVENT*)
-    cat -- "$api/deleted"
+"api graphql --paginate -f owner=o -f name=p -F number="*COMMENT_DELETED_EVENT*)
+    cat -- "$(answer deleted "${9#number=}")"
     ;;
-"api graphql --paginate -f owner=o -f name=p -F number=7 -f query="*)
-    cat -- "$api/comments"
+"api graphql --paginate -f owner=o -f name=p -F number="*)
+    cat -- "$(answer comments "${9#number=}")"
     ;;
-"api --paginate repos/o/p/pulls/7/reviews?per_page=100")
-    cat -- "$api/reviews"
+"api --paginate repos/o/p/pulls/"*"/reviews?per_page=100")
+    n=${3#repos/o/p/pulls/}
+    cat -- "$(answer reviews "${n%%/*}")"
     ;;
 "api -X POST repos/o/p/check-runs --input -") ;;
 *) exit 1 ;;
@@ -65,41 +69,70 @@ paged() {
     mv -- "$api/new" "$api/$1"
 }
 
+# Prints the name of answer or id $1 for pull request $pr.
+of() {
+    if [ "$pr" = 7 ]; then
+        echo "$1"
+    else
+        echo "$1-$pr"
+    fi
+}
+
+# Answers for pull request $pr no base change, comments or reviews.
+blank() {
+    jq -cn '{data: {repository: {pullRequest: {
+        timelineItems: {nodes: []}, comments: {nodes: []}}}}}' \
+        >"$api/$(of comments)"
+    jq -cn '{data: {repository: {pullRequest: {timelineItems: {nodes: []}}}}}' \
+        >"$api/$(of deleted)"
+    echo '[]' >"$api/$(of reviews)"
+}
+
 reset() {
     rm -rf -- "$api"
     mkdir -- "$api"
-    jq -cn --arg head "$head" \
-        '{state: "open", head: {sha: $head}, base: {ref: "main"}}' >"$api/pull"
+    jq -cn --arg head "$head" '{state: "open", head: {sha: $head},
+        base: {ref: "main", repo: {default_branch: "main"}}}' >"$api/pull"
     jq -cn '[{type: "required_status_checks", parameters: {
         required_status_checks: [{context: "review"},
             {context: "review/codex/security"},
             {context: "review/codex/code"}]}}]' \
         >"$api/rules"
-    jq -cn --arg head "$head" '[{number: 7, head: {sha: $head}}]' >"$api/open"
-    jq -cn '{data: {repository: {pullRequest: {
-        timelineItems: {nodes: []}, comments: {nodes: []}}}}}' \
-        >"$api/comments"
-    jq -cn '{data: {repository: {pullRequest: {timelineItems: {nodes: []}}}}}' \
-        >"$api/deleted"
-    echo '[]' >"$api/reviews"
+    jq -cn --arg head "$head" \
+        '[{number: 7, head: {sha: $head}, base: {ref: "main"}}]' >"$api/open"
+    pr=7
+    blank
 }
 reset
 
-# Appends a comment with body $2 by the Bot of id $1, posted at $3 and, where
-# given, edited, its versions' editors the actors in the JSON array $4.
-comment() {
-    local n
-    n=$(jq '.data.repository.pullRequest.comments.nodes | length + 1' \
-        "$api/comments")
+# Opens pull request $1 into $2, main by default, on commit $3, the head by
+# default, with no base change, comments or reviews, as the one the helpers
+# below change.
+opened() {
     # shellcheck disable=SC2016 # jq's own $variables, not the shell's
-    amend comments '.data.repository.pullRequest.comments.nodes += [{
-        id: "C\($n)", databaseId: $n, body: $body, createdAt: $at,
+    amend open '. += [{number: $n, head: {sha: $sha}, base: {ref: $base}}]' \
+        --argjson n "$1" --arg base "${2:-main}" --arg sha "${3:-$head}"
+    pr=$1
+    blank
+}
+
+# Appends to pull request $pr a comment with body $2 by the Bot of id $1,
+# posted at $3 and, where given, edited, its versions' editors the actors in the
+# JSON array $4.
+comment() {
+    local n id
+    n=$(jq '.data.repository.pullRequest.comments.nodes | length + 1' \
+        "$api/$(of comments)")
+    id=$(of "C$n")
+    # shellcheck disable=SC2016 # jq's own $variables, not the shell's
+    amend "$(of comments)" '.data.repository.pullRequest.comments.nodes += [{
+        id: $id, databaseId: $n, body: $body, createdAt: $at,
         author: {databaseId: $by},
         lastEditedAt: (if $editors then $at else null end)}]' \
-        --argjson n "$n" --argjson by "$1" --arg body "$2" --arg at "$3" \
-        --argjson editors "${4:-null}"
+        --arg id "$id" --argjson n "$n" --argjson by "$1" --arg body "$2" \
+        --arg at "$3" --argjson editors "${4:-null}"
     if [ -n "${4-}" ]; then
-        edits "C$n" "$4"
+        edits "$id" "$4"
     fi
 }
 
@@ -128,26 +161,27 @@ summary() {
 }
 clean=$(summary "$head" completed false false "$head" completed null null)
 
-# Records the deletion of a comment by the actor $1.
+# Records the deletion of a comment on pull request $pr by the actor $1.
 deleted() {
     # shellcheck disable=SC2016 # jq's own $variables, not the shell's
-    amend deleted '.data.repository.pullRequest.timelineItems.nodes += [{
+    amend "$(of deleted)" '.data.repository.pullRequest.timelineItems.nodes += [{
         deletedCommentAuthor: $by}]' --argjson by "$1"
 }
 
-# Appends a review by Codex of the head with body $1, submitted at $2, unedited
-# and with no review comments.
+# Appends to pull request $pr a review by Codex of the head with body $1,
+# submitted at $2, unedited and with no review comments.
 review() {
-    local n
-    n=$(jq 'length + 1' "$api/reviews")
+    local n id
+    n=$(jq 'length + 1' "$api/$(of reviews)")
+    id=$(of "R$n")
     # shellcheck disable=SC2016 # jq's own $variables, not the shell's
-    amend reviews '. += [{user: {id: $codex}, node_id: "R\($n)",
+    amend "$(of reviews)" '. += [{user: {id: $codex}, node_id: $id,
         commit_id: $head, body: $body, submitted_at: $at}]' \
-        --argjson codex "$codex" --argjson n "$n" --arg head "$head" \
+        --argjson codex "$codex" --arg id "$id" --arg head "$head" \
         --arg body "$1" --arg at "$2"
     # shellcheck disable=SC2016 # jq's own $variables, not the shell's
-    jq -cn --argjson n "$n" '{data: {node: {id: "R\($n)", lastEditedAt: null,
-        comments: {nodes: []}}}}' >"$api/review-R$n"
+    jq -cn --arg id "$id" '{data: {node: {id: $id, lastEditedAt: null,
+        comments: {nodes: []}}}}' >"$api/review-$id"
 }
 
 # Codex's clean receipt of kind $1 for commit $2, the head by default.
@@ -158,8 +192,9 @@ receipt() {
 }
 
 # Runs the gate, given $left where set, and fails case $1 unless it exits $2
-# having posted the check runs after it, each as KIND STATE TITLE, then on and
-# the commit's first 7 hex digits where not the head; then resets the answers.
+# having posted the check runs after it, each as KIND STATE TITLE, KIND ending
+# in @BASE where named for a base, then on and the commit's first 7 hex digits
+# where not the head; then resets the answers.
 expect() {
     local case=$1 status=$2 rc=0 posted
     shift 2
@@ -234,9 +269,9 @@ expect "a deleted comment by Codex fails" 0 \
 
 comment "$codex" "$clean" 2000-01-02T00:00:00Z
 deleted null
-expect "a deleted comment by an author GitHub does not name fails" 0 \
-    "code failure comment deleted" \
-    "security failure comment deleted"
+expect "a deleted comment by an author GitHub does not name passes" 0 \
+    "code success Codex review clean" \
+    "security success Codex review clean"
 
 comment "$codex" "$clean" 2000-01-02T00:00:00Z
 amend comments '.data.repository.pullRequest.timelineItems.nodes =
@@ -245,19 +280,47 @@ expect "a change of base fails" 0 \
     "code failure base changed" \
     "security failure base changed"
 
+opened 8
 comment "$codex" "$clean" 2000-01-02T00:00:00Z
-amend open '. += [{number: 8, head: .[0].head}]'
-expect "another open pull request on the head waits" 0 \
-    "code in_progress shared head" \
-    "security in_progress shared head"
+expect "a pass of another open pull request on the head into the base counts" \
+    0 "code success Codex review clean" \
+    "security success Codex review clean"
 
 comment "$codex" "$clean" 2000-01-02T00:00:00Z
-jq -c '. += [{number: 8, head: .[0].head}]' "$api/open" >"$api/opened"
-expect "one opened on the head while the gate runs waits after a pass" 0 \
+opened 8
+review "### 💡 Codex Review" 2000-01-03T00:00:00Z
+comment "$codex" "$(summary "$head" completed false false "$head" failed null \
+    null)" 2000-01-04T00:00:00Z
+expect "findings or a failed review on another open pull request fail" 0 \
+    "code failure findings" \
+    "security failure Codex review failed"
+
+amend comments '.data.repository.pullRequest.timelineItems.nodes =
+    [{__typename: "BaseRefChangedEvent"}]'
+opened 8
+comment "$codex" "$clean" 2000-01-02T00:00:00Z
+opened 9
+comment "$codex" "$(<"$fixtures/failure")" 2000-01-02T00:00:00Z
+deleted "$bot"
+expect "a failure of one pull request alone yields to another's pass" 0 \
     "code success Codex review clean" \
-    "security success Codex review clean" \
-    "code in_progress shared head" \
-    "security in_progress shared head"
+    "security success Codex review clean"
+
+opened 8
+amend comments-8 '.data.repository.pullRequest.timelineItems.nodes =
+    [{__typename: "BaseRefChangedEvent"}]'
+expect "the pull request the run is for decides where none passes" 0 \
+    "code in_progress waiting for Codex" \
+    "security in_progress waiting for Codex"
+
+comment "$codex" "$clean" 2000-01-02T00:00:00Z
+opened 8 release
+review "### 💡 Codex Review" 2000-01-03T00:00:00Z
+opened 9 main "$old"
+review "### 💡 Codex Review" 2000-01-03T00:00:00Z
+expect "a pull request into another base or on another commit is not read" 0 \
+    "code success Codex review clean" \
+    "security success Codex review clean"
 
 comment "$codex" "$clean" 2000-01-02T00:00:00Z
 review "Findings." 2000-01-03T00:00:00Z
@@ -405,10 +468,32 @@ expect "a deleted comment by Codex on a later page fails" 0 \
     "security failure comment deleted"
 
 amend rules '.[0].parameters.required_status_checks = [
-    {context: "review/codex/code"}]'
+    {context: "review/codex/code"}, {context: "review/codex/security@main"}]'
 comment "$codex" "$clean" 2000-01-02T00:00:00Z
 expect "only the checks the base requires are posted" 0 \
     "code success Codex review clean"
+
+amend pull '.base.ref = "release"'
+amend open '.[0].base.ref = "release"'
+amend rules '.[0].parameters.required_status_checks = [
+    {context: "review/codex/code@main"}, {context: "review/codex/code@release"},
+    {context: "review/codex/security@release"}]'
+comment "$codex" "$clean" 2000-01-02T00:00:00Z
+opened 8 release
+review "### 💡 Codex Review" 2000-01-03T00:00:00Z
+expect "a base not the default has checks named for it" 0 \
+    "code@release failure findings" \
+    "security@release success Codex review clean"
+
+amend pull '.base.ref = "release"'
+amend rules '.[0].parameters.required_status_checks = [
+    {context: "review/codex/code"}, {context: "review/codex/code@release"},
+    {context: "review/codex/security@release"}]'
+comment "$codex" "$clean" 2000-01-02T00:00:00Z
+expect "a base not the default requiring a bare name fails what it requires" 1 \
+    "code failure review gate failed" \
+    "code@release failure review gate failed" \
+    "security@release failure review gate failed"
 
 echo '[]' >"$api/rules"
 expect "a base requiring none posts nothing" 0
@@ -431,6 +516,41 @@ amend rules '.[0].parameters.required_status_checks = [
 left=$head
 expect "a pull request closed on its head fails the checks the base requires" \
     0 "security failure commit left"
+
+amend pull '.state = "closed"'
+amend open 'del(.[0])'
+left=$head
+comment "$codex" "$clean" 2000-01-02T00:00:00Z
+opened 8
+expect "the commit left is judged from those still open on it" 0 \
+    "code in_progress waiting for Codex" \
+    "security in_progress waiting for Codex"
+
+left=$old
+opened 8 main "$old"
+cleared=${clean//$head/$old}
+comment "$codex" "${cleared//abcdef0/fedcba9}" 2000-01-02T00:00:00Z
+expect "a commit a push left passes on another open on it" 0 \
+    "code success Codex review clean on fedcba9" \
+    "security success Codex review clean on fedcba9" \
+    "code in_progress waiting for Codex" \
+    "security in_progress waiting for Codex"
+
+left=$old
+echo '[1]' >"$api/open"
+expect "a failure before the commit left is judged fails it too" 5 \
+    "code failure review gate failed on fedcba9" \
+    "security failure review gate failed on fedcba9" \
+    "code failure review gate failed" \
+    "security failure review gate failed"
+
+left=$old
+echo '[1]' >"$api/reviews"
+expect "a failure once the commit left is judged fails the head alone" 5 \
+    "code failure commit left on fedcba9" \
+    "security failure commit left on fedcba9" \
+    "code failure review gate failed" \
+    "security failure review gate failed"
 
 echo '[1]' >"$api/rules"
 expect "a failure once the head is read fails both" 5 \

@@ -47,4 +47,13 @@ test_check shallow 1 '' \
     'github/lfs-pointers: the clone is shallow; check out with fetch-depth: 0' \
     env -C "$test_tmp/shallow" "$script" "$removed"
 
+# The source's own config, since a file URL's server side drops the client's.
+git config uploadpack.allowFilter true
+for filter in blob:none tree:0; do
+    git clone -q --filter="$filter" "file://$test_tmp/r" "$test_tmp/$filter"
+    test_check "partial $filter" 1 '' \
+        'github/lfs-pointers: the clone is partial; check out with no filter' \
+        env -C "$test_tmp/$filter" "$script" "$removed"
+done
+
 test_finish

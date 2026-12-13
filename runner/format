@@ -80,7 +80,7 @@ main() {
 
     if defines dotenv_files; then
         take dotenv 'formatting %d dotenv file(s)'
-        check dotenv-linter dotenv-linter fix -q --no-backup "${dotenv[@]}"
+        check dotenv-linter dotenv-linter fix --no-backup "${dotenv[@]}"
     fi
 
     if defines python_files; then
@@ -97,12 +97,12 @@ main() {
 
     if defines css_files; then
         take css 'formatting %d CSS file(s)'
-        check prettier prettier --log-level warn --write "${css[@]}"
+        check prettier prettier --write "${css[@]}"
     fi
 
     if defines html_files; then
         take html 'formatting %d HTML file(s)'
-        check prettier prettier --log-level warn --write "${html[@]}"
+        check prettier prettier --write "${html[@]}"
     fi
 
     # Empty where the tree is the Ansible project: no path for ansible-lint.

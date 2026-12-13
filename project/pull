@@ -7,32 +7,22 @@ set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
 prog=project/pull
+# Says what it syncs, initialises and checks out, and each submodule it enters.
+quiet=
 
 if [ $# -ne 0 ]; then
     echo "Usage: $prog" >&2
     exit 2
 fi
 
-# Nothing is fetched unencrypted, by this git or by any it runs, nested
-# submodules' included, since git passes its -c settings on to them.
-git() {
-    command git -c protocol.http.allow=never -c protocol.git.allow=never "$@"
-}
-
-# The URL check is read before anything moves and run from that copy, since the
-# pull and the checkouts below can move this library to commits no review has
-# passed, whose code must not run.
+# The git settings and the checkout's code, the URL check included, are read
+# before anything moves and run from that copy, since the pull and the checkouts
+# below can move this library to commits no review has passed, whose code must
+# not run.
 dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
-PROJECT_URLS=$(<"$dir/submodule-urls")
-export PROJECT_URLS prog
+source "$dir/git-settings"
+source "$dir/submodule-checkout"
 
 # --ff-only whatever pull.rebase or pull.ff say, so a diverged branch stops it.
-# --checkout overrides a submodule's update of rebase, merge or none.
 git pull --ff-only --no-recurse-submodules
-eval "$PROJECT_URLS"
-git submodule sync
-git submodule update --init --checkout
-# A level at a time, so each syncs the URLs its .gitmodules has just brought.
-# shellcheck disable=SC2016 # Expanded by the sh foreach runs.
-git submodule foreach --recursive 'eval "$PROJECT_URLS" &&
-    git submodule sync && git submodule update --init --checkout'
+submodule_checkout .

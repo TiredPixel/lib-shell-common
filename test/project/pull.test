@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 #
 # Runs against real repositories in a scratch dir: a parent, app, whose
-# submodule lib has a submodule of its own, deep, each with a bare remote and an
-# upstream clone that commits to it.
+# submodule lib has a submodule of its own, deep, which in some cases has one of
+# its own, core, each with a bare remote and an upstream clone that commits to
+# it.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -49,9 +50,11 @@ fixture() {
     git clone -q --recurse-submodules "$w/app.git" "$w/app"
 }
 
+# Runs project/pull in app, or in its subdirectory $1, keeping its status in rc,
+# its stdout in $w/out and its stderr in $w/err.
 run() {
     rc=0
-    (cd "$w/app" && "$pull") >"$w/out" 2>"$w/err" || rc=$?
+    (cd "$w/app/${1:-}" && "$pull") >"$w/out" 2>"$w/err" || rc=$?
 }
 
 # Fails case $1 unless lib and deep are each on the commit its parent records.
@@ -78,6 +81,15 @@ expect recorded "lib's commit" "$(head_of "$w/app/lib")" \
 expect recorded "deep's commit" "$(head_of "$w/app/lib/deep")" \
     "$(git -C "$w/deep.git" rev-parse main~)"
 expect_recorded recorded
+# It says on stdout what it syncs and checks out, naming each submodule as it
+# enters it, as git submodule foreach does.
+expect recorded "what it says" \
+    "$(grep -E '^(Synchronizing|Submodule path|Entering) ' "$w/out")" \
+    "Synchronizing submodule url for 'lib'
+Submodule path 'lib': checked out '$(recorded "$w/app" lib)'
+Entering 'lib'
+Synchronizing submodule url for 'deep'
+Entering 'lib/deep'"
 
 # A submodule added upstream, to the parent or inside a submodule, is
 # initialised at the commit recorded for it.
@@ -94,6 +106,21 @@ expect added "extra's commit" "$(head_of "$w/app/extra")" \
     "$(recorded "$w/app" extra)"
 expect added "more's commit" "$(head_of "$w/app/lib/more")" \
     "$(recorded "$w/app/lib" more)"
+
+# So is one inside a submodule outside the directory it runs from.
+fixture
+mkrepo more
+upadd lib more
+uprecord app lib
+mkdir "$w/app/sub"
+run sub
+expect added-sub status "$rc" 0
+expect added-sub "more's commit" "$(head_of "$w/app/lib/more")" \
+    "$(recorded "$w/app/lib" more)"
+expect added-sub "submodules entered" "$(grep '^Entering ' "$w/out")" \
+    "Entering '../lib'
+Entering '../lib/deep'
+Entering '../lib/more'"
 
 # A URL moved in the parent's .gitmodules, or in a submodule's, reaches its
 # configuration, and the commit recorded is fetched from it.
@@ -116,6 +143,74 @@ expect moved "deep's remote" \
     "$(git -C "$w/app/lib/deep" remote get-url origin)" "$w/deep-moved.git"
 expect moved "deep's commit" "$(head_of "$w/app/lib/deep")" \
     "$(git -C "$w/deep-moved.git" rev-parse main)"
+
+# Clones app to $w/app with every submodule, deep holding one of its own, core.
+fixture_core() {
+    fresh
+    mkrepo core
+    mkrepo deep
+    upadd deep core
+    mkrepo lib
+    upadd lib deep
+    mkrepo app
+    upadd app lib
+    git clone -q --recurse-submodules "$w/app.git" "$w/app"
+}
+
+# A URL moved in a nested .gitmodules, here two levels down, is never fetched
+# from, nor by a fetch above recursing into it: core moves to core-new.git,
+# which alone holds the commit deep records, and core.git takes a commit of its
+# own.
+fixture_core
+git clone -q --bare "$w/core.git" "$w/core-new.git"
+upcommit core dropped
+git -C "$w/core.up" reset -q --hard HEAD~
+git -C "$w/core.up" remote set-url origin "$w/core-new.git"
+git -C "$w/core.up" commit -q --allow-empty -m new
+git -C "$w/core.up" push -q origin main
+git -C "$w/deep.up" config -f .gitmodules submodule.core.url "$w/core-new.git"
+git -C "$w/deep.up" submodule sync -q
+uprecord deep core
+uprecord lib deep
+uprecord app lib
+run
+expect dropped-nested status "$rc" 0
+expect dropped-nested "core's commit" "$(head_of "$w/app/lib/deep/core")" \
+    "$(git -C "$w/core-new.git" rev-parse main)"
+expect dropped-nested "core's remote" \
+    "$(git -C "$w/app/lib/deep/core" remote get-url origin)" "$w/core-new.git"
+if git -C "$w/app/lib/deep/core" cat-file -e \
+    "$(git -C "$w/core.git" rev-parse main)^{commit}" 2>/dev/null; then
+    test_fail dropped-nested "core fetched from the URL dropped: $(output)"
+fi
+
+# A nested submodule not checked out whose git dir git keeps, and would take up
+# again, is refused where that git dir's remote is not at the URL .gitmodules
+# names, here once deep moves both path and URL upstream, and checked out once
+# set there.
+fixture_core
+git -C "$w/app/lib" submodule deinit -q deep
+mkdir "$w/lib.up/sub"
+git -C "$w/lib.up" mv deep sub/deep
+mv -- "$w/deep.git" "$w/deep-moved.git"
+git -C "$w/lib.up" config -f .gitmodules submodule.deep.url "$w/deep-moved.git"
+git -C "$w/lib.up" commit -q -am "move deep"
+git -C "$w/lib.up" push -q
+uprecord app lib
+run
+expect_failure kept
+grep -qxF "project/pull: $w/app/.git/modules/lib/modules/deep: remote origin \
+is not at the URL .gitmodules names; set it there with git remote set-url \
+origin URL or, where the remote has another name, git remote rename NAME \
+origin" "$w/err" || test_fail kept "stderr lacks the refusal: $(output)"
+git -C "$w/app/.git/modules/lib/modules/deep" remote set-url origin \
+    "$w/deep-moved.git"
+run
+expect kept status "$rc" 0
+expect kept "deep's commit" "$(head_of "$w/app/lib/sub/deep")" \
+    "$(recorded "$w/app/lib" sub/deep)"
+expect kept "core's commit" "$(head_of "$w/app/lib/sub/deep/core")" \
+    "$(recorded "$w/app/lib/sub/deep" core)"
 
 # An update of none, set in .gitmodules, is overridden: honoured, it would leave
 # a submodule added upstream empty.
@@ -162,14 +257,17 @@ mkrepo deep
 mkrepo lib
 upadd lib deep
 mkdir "$w/lib.up/project"
-cp -- "$pull" "$root/project/submodule-urls" "$w/lib.up/project/"
+cp -- "$pull" "$root/project/git-settings" "$root/project/submodule-checkout" \
+    "$root/project/submodule-urls" "$w/lib.up/project/"
 git -C "$w/lib.up" add project
 git -C "$w/lib.up" commit -q -m project
 git -C "$w/lib.up" push -q
 mkrepo app
 upadd app lib
 git clone -q --recurse-submodules "$w/app.git" "$w/app"
-printf 'echo ran >>%q\n' "$w/ran" >>"$w/lib.up/project/submodule-urls"
+for f in git-settings submodule-checkout submodule-urls; do
+    printf 'echo ran >>%q\n' "$w/ran" >>"$w/lib.up/project/$f"
+done
 git -C "$w/lib.up" commit -q -am "run code"
 git -C "$w/lib.up" push -q
 uprecord app lib
@@ -205,13 +303,34 @@ expect_failure http-url-nested
 expect http-url-nested "deep's remote" \
     "$(git -C "$w/app/lib/deep" remote get-url origin)" "$w/deep.git"
 
-# An http:// remote is refused rather than fetched unencrypted.
+# So is one in a submodule's .gitmodules missing from its work tree, read, as
+# git submodule sync reads it, from its index.
 fixture
-git -C "$w/app" remote set-url origin http://127.0.0.1:9/app.git
+git -C "$w/app/lib" config -f .gitmodules submodule.deep.url \
+    http://127.0.0.1:9/deep
+git -C "$w/app/lib" add .gitmodules
+rm "$w/app/lib/.gitmodules"
 run
-expect_failure http-fetch
-grep -qF "transport 'http' not allowed" "$w/err" ||
-    test_fail http-fetch "http allowed: $(output)"
+expect_failure missing-nested
+expect missing-nested "deep's remote" \
+    "$(git -C "$w/app/lib/deep" remote get-url origin)" "$w/deep.git"
+
+# An http://, git:// or ftp:// remote, plainly or behind a transport, is refused
+# rather than fetched unencrypted.
+while IFS='|' read -r url refusal; do
+    fixture
+    git -C "$w/app" remote set-url origin "$url"
+    run
+    expect_failure "fetch $url"
+    grep -qF "$refusal" "$w/err" ||
+        test_fail "fetch $url" "fetch allowed: $(output)"
+done <<'EOF'
+http://127.0.0.1:9/app.git|transport 'http' not allowed
+git://127.0.0.1:9/app.git|transport 'git' not allowed
+ftp://127.0.0.1:9/app.git|transport 'ftp' not allowed
+https::ftp://127.0.0.1:9/app.git|Protocol "ftp" disabled
+ftps::ftp://127.0.0.1:9/app.git|Protocol "ftp" disabled
+EOF
 
 # Any argument is a usage error.
 test_usage argument project/pull "$pull" x
