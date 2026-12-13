@@ -147,7 +147,7 @@ test_calls empty order shellcheck shfmt
 
 # With only an Ansible set, printing nothing, ansible-lint gets no path, and the
 # workflows still go through each YAML check and actionlint, which reads a
-# config only where one is named.
+# config only where one is named, .yaml before .yml.
 t=$(test_runner_tree bare)
 cat >"$t/bin/settings" <<'EOF'
 # shellcheck shell=bash
@@ -159,6 +159,10 @@ test_check bare 0 '' "$bare" env -C "$t" "$script"
 test_calls bare order yq yamllint actionlint ansible-lint
 test_calls bare actionlint "$actionlint_ignore .github/workflows/build.yml"
 test_calls bare ansible "$ansible_defaults --" ANSIBLE_CONFIG=
+: >"$t/.github/actionlint.yml"
+test_check actionlint-yml 0 '' "$bare" env -C "$t" "$script"
+test_calls actionlint-yml actionlint \
+    "$actionlint_ignore -config-file .github/actionlint.yml .github/workflows/build.yml"
 : >"$t/.github/actionlint.yaml"
 test_check actionlint-config 0 '' "$bare" env -C "$t" "$script"
 test_calls actionlint-config actionlint \
