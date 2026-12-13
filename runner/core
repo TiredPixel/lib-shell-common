@@ -74,44 +74,24 @@ take() {
     say "$2" "${#take_into[@]}"
 }
 
-# The status line check printed last, which one the same directly after it,
-# such as the next file's where a pass runs file by file, leaves unprinted.
-check_said=''
-
 # Prints a heading through the printf format $1 and the arguments after it,
-# after which check prints its next status line whatever it printed last.
+# after a blank line, so what the pass before it printed never runs into it.
 say() {
     # shellcheck disable=SC2059 # The format is the caller's.
-    printf "%s: $1\n" "$prog" "${@:2}" >&2
-    check_said=''
+    printf "\n%s: $1\n" "$prog" "${@:2}" >&2
 }
 
-# Runs the command after $1 as pass $1, printing whether it passed or failed,
-# then anything it printed, between blank lines. A failed pass is recorded once,
-# so every pass runs.
+# Records pass $1 as failed, once, where the command after it fails, so every
+# pass runs.
 check() {
-    local name=$1 out said
+    local name=$1
     shift
-    said="$prog:   $name ok"
-    if ! out=$("$@" 2>&1); then
-        said="$prog:   $name failed"
-        [[ " ${failed[*]} " == *" $name "* ]] || failed+=("$name")
-    fi
-    if [ "$said" != "$check_said" ]; then
-        echo "$said" >&2
-        check_said=$said
-    fi
-    # Without its leading blank lines; $() drops the trailing ones.
-    out=${out#"${out%%[!$'\n']*}"}
-    if [ -n "$out" ]; then
-        printf '\n%s\n\n' "$out" >&2
-        check_said=''
-    fi
+    "$@" || [[ " ${failed[*]} " == *" $name "* ]] || failed+=("$name")
 }
 
 finish() {
     if [ ${#failed[@]} -gt 0 ]; then
-        echo "$prog: failed: ${failed[*]}" >&2
+        say 'failed: %s' "${failed[*]}"
         exit 1
     fi
 }

@@ -107,9 +107,9 @@ kubeconform_args=()
 
 Any function `runner/core` defines may be defined again too; a `workflow_files` of the repository's own extends the default by calling `workflow_files_found`.
 
-`check NAME COMMAND...` runs a command as the pass `NAME` and prints `NAME ok` or `NAME failed`, then anything the command printed, on stdout or stderr, between blank lines; a status line the same as the one just before it, such as the next file's where a pass runs file by file, is left out. A failure is recorded and the run goes on, so every pass reports, and the run ends by naming each pass that failed and exiting 1. The command runs in an `if`'s test, where errexit is off, so a function run through it must test each of its own steps and return the failure. The library runs each tool in its quiet mode where that mode still prints every problem, so most print nothing when all is well; ruff and ansible-lint have none such, since their `-q` hides warnings, and in `ruff format` a file it cannot parse.
+`check NAME COMMAND...` runs a command as the pass `NAME`, its stdout and stderr those of the run: a failure is recorded and the run goes on, so every pass reports, and the run ends by naming each pass that failed and exiting 1. The command runs left of `||`, where errexit is off, so a function run through it must test each of its own steps and return the failure. taplo runs at `RUST_LOG=warn`, which hides its log lines at `INFO`.
 
-`say FORMAT [ARG...]` prints a heading, such as `lint: checking 2 link file(s)`, through `printf`, after which `check` prints its next status line in full. A hook prints its headings through it and runs its commands through `check`:
+`say FORMAT [ARG...]` prints a heading, such as `lint: checking 2 link file(s)`, through `printf`, after a blank line, so what the pass before it printed never runs into it. A hook prints its headings through it and runs its commands through `check`:
 
 ```sh
 lint_extra() {

@@ -67,60 +67,47 @@ done
 echo 'kind: Pod' >"$t/k.yaml"
 echo '# Read me' >"$t/README.md"
 
-progress='lint: checking 2 shell file(s)
-lint:   shellcheck ok
-lint:   shfmt ok
-lint: checking 1 direnv file(s)
-lint:   shellcheck ok
-lint:   shfmt ok
-lint: checking 1 Dockerfile(s)
-lint:   dockerfmt ok
-lint:   hadolint ok
-lint:   dockerfile-pins ok
-lint: checking 2 Compose file(s)
-lint:   compose ok
-lint: checking 1 Makefile(s)
-lint:   checkmake ok
-lint: checking 1 YAML file(s)
-lint:   yaml-keys ok
-lint:   yamllint ok
-lint: checking 1 unsorted YAML file(s)
-lint:   yaml-layout ok
-lint:   yamllint ok
-lint: checking 1 YAML file(s) with yamllint alone
-lint:   yamllint ok
-lint: checking 1 workflow(s)
-lint:   yaml-keys ok
-lint:   yamllint ok
-lint:   actionlint ok
-lint: checking 1 Kubernetes manifest(s)
-lint:   kubeconform ok
+progress='
+lint: checking 2 shell file(s)
 
+lint: checking 1 direnv file(s)
+
+lint: checking 1 Dockerfile(s)
+
+lint: checking 2 Compose file(s)
+
+lint: checking 1 Makefile(s)
+
+lint: checking 1 YAML file(s)
+
+lint: checking 1 unsorted YAML file(s)
+
+lint: checking 1 YAML file(s) with yamllint alone
+
+lint: checking 1 workflow(s)
+
+lint: checking 1 Kubernetes manifest(s)
 lint/kubernetes: checked 1 file(s)
 
 lint: checking 1 JSON file(s)
-lint:   json-keys ok
+
 lint: checking 1 ordered JSON file(s)
-lint:   json-layout ok
+
 lint: checking 1 TOML file(s)
-lint:   taplo-fmt ok
-lint:   taplo-lint ok
+
 lint: checking 1 Markdown file(s)
-lint:   mdformat ok
+
 lint: checking 1 dotenv file(s)
-lint:   dotenv-linter ok
+
 lint: checking 1 Python file(s)
-lint:   ruff ok
-lint:   ruff-format ok
+
 lint: checking 1 JavaScript file(s)
-lint:   semistandard ok
+
 lint: checking 1 CSS file(s)
-lint:   prettier ok
+
 lint: checking 1 HTML file(s)
-lint:   prettier ok
-lint: checking Ansible
-lint:   ansible-lint ok
-lint:   extra ok'
+
+lint: checking Ansible'
 
 passes=(shellcheck shfmt shellcheck shfmt dockerfmt hadolint docker-compose
     docker-compose checkmake yq yamllint yq yamllint yamllint yq yamllint
@@ -146,11 +133,10 @@ test_calls full kubeconform \
 test_calls full jq '--sort-keys . a.json' '. o.json'
 test_calls full taplo 'fmt --check --diff a.toml' 'lint a.toml'
 test_calls full mdformat '--check README.md'
-test_calls full dotenv-linter 'check -q .env.example'
+test_calls full dotenv-linter 'check .env.example'
 test_calls full ruff 'check a.py' 'format --diff a.py'
 test_calls full semistandard a.js
-test_calls full prettier '--log-level warn --check a.css' \
-    '--log-level warn --check a.html'
+test_calls full prettier '--check a.css' '--check a.html'
 test_calls full ansible "$ansible_defaults -- play p\\ q" \
     ANSIBLE_CONFIG=play/ansible.cfg
 test_calls full extra ''
@@ -180,9 +166,8 @@ cat >"$t/bin/settings" <<'EOF'
 shell_files() { printf '%s\0' a; }
 docker_files() { :; }
 EOF
-test_check empty 1 '' 'lint: checking 1 shell file(s)
-lint:   shellcheck ok
-lint:   shfmt ok
+test_check empty 1 '' '
+lint: checking 1 shell file(s)
 lint: bin/settings: docker_files names nothing' \
     env -C "$t" "$script"
 test_calls empty order shellcheck shfmt
@@ -195,12 +180,10 @@ cat >"$t/bin/settings" <<'EOF'
 # shellcheck shell=bash
 ansible_files() { :; }
 EOF
-bare='lint: checking 1 workflow(s)
-lint:   yaml-keys ok
-lint:   yamllint ok
-lint:   actionlint ok
-lint: checking Ansible
-lint:   ansible-lint ok'
+bare='
+lint: checking 1 workflow(s)
+
+lint: checking Ansible'
 test_check bare 0 '' "$bare" env -C "$t" "$script"
 test_calls bare order yq yamllint actionlint ansible-lint
 test_calls bare actionlint "$actionlint_ignore .github/workflows/build.yml"
@@ -265,19 +248,16 @@ json_files() { printf '%s\0' a.json; }
 json_ordered_files() { printf '%s\0' o.json; }
 ansible_files() { :; }
 EOF
-test_check overrides 0 '' 'lint: checking 1 unsorted YAML file(s)
-lint:   yaml-layout ok
-lint:   yamllint ok
+test_check overrides 0 '' '
+lint: checking 1 unsorted YAML file(s)
+
 lint: checking 1 workflow(s)
-lint:   yaml-keys ok
-lint:   yamllint ok
-lint:   actionlint ok
+
 lint: checking 1 JSON file(s)
-lint:   json-keys ok
+
 lint: checking 1 ordered JSON file(s)
-lint:   json-layout ok
-lint: checking Ansible
-lint:   ansible-lint ok' env -C "$t" "$script"
+
+lint: checking Ansible' env -C "$t" "$script"
 test_calls overrides yq '-P -I4 . u.yml' \
     "-P -I4 sort_keys\\(..\\) .github/workflows/build.yml"
 test_calls overrides jq '--indent 4 --sort-keys . a.json' '--indent 4 . o.json'
@@ -293,13 +273,10 @@ cat >"$t/bin/settings" <<'EOF'
 kubeconform_args=(-schema-location 'k/{{.ResourceKind}}.json')
 kube_files() { printf '%s\0' k.yaml; }
 EOF
-test_check kube-args 0 '' 'lint: checking 1 workflow(s)
-lint:   yaml-keys ok
-lint:   yamllint ok
-lint:   actionlint ok
-lint: checking 1 Kubernetes manifest(s)
-lint:   kubeconform ok
+test_check kube-args 0 '' '
+lint: checking 1 workflow(s)
 
+lint: checking 1 Kubernetes manifest(s)
 lint/kubernetes: checked 1 file(s)' env -C "$t" "$script"
 test_calls kube-args kubeconform \
     "-schema-location k/\\{\\{.ResourceKind\\}\\}.json -"
@@ -311,29 +288,23 @@ t=$(test_runner_tree no-workflow)
 echo '# shellcheck shell=bash' >"$t/bin/settings"
 rm -r -- "$t/.github"
 : >"$t/docker-compose.yml"
-test_check no-workflow 0 '' 'lint: checking 0 workflow(s)' \
+test_check no-workflow 0 '' $'\nlint: checking 0 workflow(s)' \
     env -C "$t" "$script"
 test_calls no-workflow order
 
-# The Dockerfile pass also names each image taken by tag alone, what it prints
-# set apart under its failed status.
+# The Dockerfile pass also names each image taken by tag alone, on stdout.
 t=$(test_runner_tree tagged)
 cat >"$t/bin/settings" <<'EOF'
 # shellcheck shell=bash
 docker_files() { printf '%s\0' Dockerfile; }
 EOF
 echo 'FROM debian:13' >"$t/Dockerfile"
-test_check tagged 1 '' 'lint: checking 1 Dockerfile(s)
-lint:   dockerfmt ok
-lint:   hadolint ok
-lint:   dockerfile-pins failed
-
-Dockerfile:1: debian:13 is not pinned by digest
+test_check tagged 1 'Dockerfile:1: debian:13 is not pinned by digest' \
+    '
+lint: checking 1 Dockerfile(s)
 
 lint: checking 1 workflow(s)
-lint:   yaml-keys ok
-lint:   yamllint ok
-lint:   actionlint ok
+
 lint: failed: dockerfile-pins' \
     env -C "$t" "$script"
 

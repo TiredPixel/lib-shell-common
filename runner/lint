@@ -128,7 +128,7 @@ fi
 
 if defines dotenv_files; then
     take dotenv 'checking %d dotenv file(s)'
-    check dotenv-linter dotenv-linter check -q "${dotenv[@]}"
+    check dotenv-linter dotenv-linter check "${dotenv[@]}"
 fi
 
 if defines python_files; then
@@ -144,12 +144,12 @@ fi
 
 if defines css_files; then
     take css 'checking %d CSS file(s)'
-    check prettier prettier --log-level warn --check "${css[@]}"
+    check prettier prettier --check "${css[@]}"
 fi
 
 if defines html_files; then
     take html 'checking %d HTML file(s)'
-    check prettier prettier --log-level warn --check "${html[@]}"
+    check prettier prettier --check "${html[@]}"
 fi
 
 # Empty where the whole tree is the Ansible project: ansible-lint gets no path.
