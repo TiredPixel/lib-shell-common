@@ -4,15 +4,20 @@
 # through module_init.
 
 # Runs terraform init with the arguments given, its git refusing http:// and
-# git:// module sources before any fetch, then fails, naming each, where
-# Terraform's record of the sources holds one, such as a plain http:// source,
-# which Terraform fetches itself (#137).
+# git:// module sources before any fetch, and its plain HTTP sent to a proxy
+# address that refuses connections, NO_PROXY emptied, so no request Terraform
+# makes itself over plain HTTP, such as for a module's http:// source or
+# download URL, gets through; HTTPS, which HTTPS_PROXY governs, is untouched. Go
+# never proxies a loopback address, so it then fails, naming each, where
+# Terraform's record of the sources still holds an http:// or git:// one.
 module_init() {
     local n=${GIT_CONFIG_COUNT:-0} sources
     env "GIT_CONFIG_COUNT=$((n + 2))" \
         "GIT_CONFIG_KEY_$n=protocol.http.allow" "GIT_CONFIG_VALUE_$n=never" \
         "GIT_CONFIG_KEY_$((n + 1))=protocol.git.allow" \
-        "GIT_CONFIG_VALUE_$((n + 1))=never" terraform init "$@"
+        "GIT_CONFIG_VALUE_$((n + 1))=never" \
+        HTTP_PROXY=http://127.0.0.1:9 http_proxy=http://127.0.0.1:9 \
+        NO_PROXY= no_proxy= terraform init "$@"
     sources=${TF_DATA_DIR:-.terraform}/modules/modules.json
     if [ -e "$sources" ]; then
         sources=$(grep -Eio '"Source": *"([^"]*::)?(http|git)://[^"]*"' \
