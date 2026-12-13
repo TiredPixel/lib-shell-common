@@ -181,7 +181,7 @@ Each setting may go before or after the `include`:
 
 `upgrade-pre` refuses a tree with changes, staged or untracked included. The repository may itself be a project that another repository sweeps (*Working across projects*). That sweep moves the project's submodules before it runs `make upgrade` in the project. So `upgrade-pre` passes over a submodule checked out at a commit other than the one the repository records. A repository that sweeps projects refuses such a submodule instead. `upgrade-pre` also refuses changes inside each submodule, at any depth, staged or untracked included, whatever `ignore` setting `.gitmodules` or Git's configuration gives, since the upgrade builds and tests them but commits only the commit the repository records. It refuses a held submodule's work in progress too, and the directory a nested submodule leaves behind once its parent moves to a commit that drops it: delete that directory by hand. Unless the repository sweeps projects, it likewise passes over the commit each submodule inside a submodule has checked out, since a sweep moves those too. `upgrade-pre` then checks out each submodule `UPGRADE_SUBMODULES` names, and each inside it, at the URL `.gitmodules` gives, so a fresh clone has them. It refuses one whose remote is not at that URL, held or not, and changes inside `lib/shell-common`, since the upgrade runs it. It then creates the file `tmp/upgrading`. `upgrade-post` refuses to run without this file, so `upgrade-post` runs only once an upgrade has begun. The repository's `.gitignore` must name `/tmp/`, so that Git ignores the file. Last, `project/submodule-upgrade` moves each submodule not held, fast-forward only, to the head of its own remote's default branch. `upgrade-pin` then re-pins the files `UPGRADE_PIN_ARGS` names with `docker/upgrade` (*Pinning versions*).
 
-`upgrade-post` commits every change to a tracked file, and each new file marked intent-to-add with `git add -N`, which Git then treats as tracked, but no other untracked file. `docker/upgrade` marks each lock file it writes this way. A step of the repository's own must likewise mark each file it creates with `git add -N -- PATH`, as `upgrade-providers` does, so the file is committed with the pins or removed by `upgrade-discard`.
+`upgrade-post` commits every change to a tracked file, and each new file marked intent-to-add with `git add -N`, which Git then treats as tracked, but no other untracked file. `docker/upgrade` puts each lock file in the index before writing it, so Git treats the file as tracked too (*Pinning versions*). A step of the repository's own must mark each file it creates with `git add -N -- PATH`, as `upgrade-providers` does, so the file is committed with the pins or removed by `upgrade-discard`.
 
 Where a step of the repository's own stops, fix it, then rerun it and each step after it, then finish. Where the build or tests fail, fix them, then finish. To finish:
 
@@ -189,13 +189,13 @@ Where a step of the repository's own stops, fix it, then rerun it and each step 
 make upgrade-post
 ```
 
-To abandon the upgrade instead, run `upgrade-discard`. It discards every change to a tracked file and removes each new file marked with `git add -N`. It then returns each submodule `UPGRADE_SUBMODULES` names, and each inside it, to the commit its parent records, refusing one whose remote is not at the URL `.gitmodules` gives:
+To abandon the upgrade instead, run `upgrade-discard`. It discards every change to a tracked file, removing each new lock file `docker/upgrade` wrote and each new file marked with `git add -N`. It then returns each submodule `UPGRADE_SUBMODULES` names, and each inside it, to the commit its parent records, refusing one whose remote is not at the URL `.gitmodules` gives:
 
 ```sh
 make upgrade-discard
 ```
 
-`upgrade-discard` leaves each untracked file not marked with `git add -N`. A step of the repository's own leaves such a file where it stops after writing the file but before marking it. `docker/upgrade` leaves an empty one where it stops after creating a lock file but before marking it (*Pinning versions*). The next `upgrade-pre` refuses while one is there, unless `.gitignore` ignores it.
+`upgrade-discard` leaves each untracked file not marked with `git add -N`. A step of the repository's own leaves such a file where it stops after writing the file but before marking it. The next `upgrade-pre` refuses while one is there, unless `.gitignore` ignores it.
 
 An upgrade re-pins the workflows a repository already has and adds none, so it never adds or refreshes the review gate's workflow: a repository copies `github/review.yml` when it adopts the gate (*Setting a repository up*), and again whenever the template changes other than in its two `# TRACK USES` pins.
 
@@ -268,7 +268,7 @@ An upgrade never edits these files, so a repository brings them into line by han
 
 ## Pinning versions
 
-`docker/upgrade [FILE...]` re-pins each `# TRACK` comment line of each file named, `Dockerfile` by default, and rewrites the file in place where a pin moved. Before writing each file under `FILE.lock/`, it creates the file empty, then marks it intent-to-add with `git add -N`. Once the file is marked, Git treats it as tracked: `git add -u` stages a new lock file, and `git reset --hard` removes it, even where the command producing its content fails or is interrupted. A run that stops after creating the file but before marking it leaves the empty file unmarked, and `git reset --hard` leaves it in place. `git add -N` refuses a path `.gitignore` ignores, so a lock under such a path fails the run and leaves its empty file. `--workflows` before the files changes nothing. The run fails where a file named or its `FILE.lock` is a symbolic link, or `FILE.lock` is or holds a submodule, which would keep the lock it pins. A `# TRACK` line not of these forms, or a comment such as `# track from` that reads as a mistyped one, fails the run, as does one that finds nothing, matches no line or tracks what another already does:
+`docker/upgrade [FILE...]` re-pins each `# TRACK` comment line of each file named, `Dockerfile` by default, and rewrites the file in place where a pin moved. Before creating each file under `FILE.lock/` that the index lacks, it puts the file there as an empty file, so Git treats it as tracked: `git add -u` stages a new lock file, and `git reset --hard` removes it, wherever the run stops. Until the upgrade is committed or discarded, `git diff --cached` therefore shows each new lock file the run wrote. A lock file under a path git ignores fails the run before it is written or put in the index, since the index entry would commit a file the repository keeps out. `--workflows` before the files changes nothing. The run fails where a file named or its `FILE.lock` is a symbolic link, or `FILE.lock` is or holds a submodule, which would keep the lock it pins. A `# TRACK` line not of these forms, or a comment such as `# track from` that reads as a mistyped one, fails the run, as does one that finds nothing, matches no line or tracks what another already does:
 
 - `# TRACK FROM IMAGE:TAG`: each `FROM IMAGE`, in any case, with or without options such as `--platform` before it, takes `IMAGE@DIGEST`, the digest `docker pull IMAGE:TAG` gives now; any other `FROM` of `IMAGE`, such as one with no tag, and any `FROM` continued over lines fail the run
 - `# TRACK ARG VAR github:OWNER/REPO[@VERSION]`: `ARG VAR=` takes the tag of the repository's latest GitHub release, its leading `v` dropped, or with `@VERSION` the highest of its tags that is `VERSION` or starts with it and a dot, a pre-release never (*Holding a pin back*)
@@ -978,7 +978,7 @@ make build
 
 ### Upgrading
 
-`make upgrade` refuses a tree with changes, re-pins each `# TRACK` line in the `Dockerfile`, the workflows and `github/review.yml` (*Pinning versions*), then builds, formats, tests and commits the result as `Upgrade pins`. It runs the targets of `upgrade.mk`, which this repository's `Makefile` includes. Another repository includes the same file as `lib/shell-common/upgrade.mk` (*Upgrading the library*). `make upgrade` commits no untracked file but the locks `docker/upgrade` marks, and never pushes:
+`make upgrade` refuses a tree with changes, re-pins each `# TRACK` line in the `Dockerfile`, the workflows and `github/review.yml` (*Pinning versions*), then builds, formats, tests and commits the result as `Upgrade pins`. It runs the targets of `upgrade.mk`, which this repository's `Makefile` includes. Another repository includes the same file as `lib/shell-common/upgrade.mk` (*Upgrading the library*). `make upgrade` commits no untracked file but the locks `docker/upgrade` writes, and never pushes:
 
 ```sh
 make upgrade
@@ -990,7 +990,7 @@ Where the build or tests fail, fix them, then finish the upgrade:
 make upgrade-post
 ```
 
-To abandon the upgrade instead, `make upgrade-discard` discards every change to a tracked file and removes each new lock file `docker/upgrade` marked intent-to-add with `git add -N`:
+To abandon the upgrade instead, `make upgrade-discard` discards every change to a tracked file and removes each new lock file `docker/upgrade` wrote:
 
 ```sh
 make upgrade-discard

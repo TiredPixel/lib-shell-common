@@ -3,7 +3,7 @@
 # Re-pins the fixture Dockerfile and workflow in a scratch repository, with
 # docker, curl and git faked on PATH: each answers only the exact calls
 # docker/upgrade should make, and exits 2 at any other, save git's ls-files and
-# its marking of each lock file intent-to-add, which the real git answers.
+# the calls putting each lock file in the index, which the real git answers.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -116,13 +116,12 @@ case $* in
 "ls-remote --sort=refname https://github.com/o/b refs/heads/main refs/tags/main refs/tags/main^{}")
     printf "%s\trefs/%s\n" 4 heads/main 5 tags/x/refs/heads/main ;;
 "-C . ls-files -s -- Dockerfile.lock" | \
-    "-C Dockerfile.lock/md add -N -- requirements.txt" | \
-    "-C Dockerfile.lock/js add -N -- package-lock.json" | \
-    "-C Dockerfile.lock/js add -N -- package.json" | \
-    "-C Dockerfile.lock/tools add -N -- amd64" | \
-    "-C Dockerfile.lock/tools add -N -- arm64" | \
-    "-C Dockerfile.lock/tools add -N -- snapshot.sources" | \
-    "-C Dockerfile.lock/tools add -N -- fedora.repo")
+    "-C ../sub ls-files -s -- Dockerfile.lock" | \
+    "-C "*"Dockerfile.lock/"*" check-ignore -- "* | \
+    "-C "*"Dockerfile.lock/"*" ls-files -- "* | \
+    "-C "*"Dockerfile.lock/"*" hash-object -w --stdin" | \
+    "-C "*"Dockerfile.lock/"*" rev-parse --show-prefix" | \
+    "-C "*"Dockerfile.lock/"*" update-index --add --cacheinfo 100644,"*)
     exec '"$(printf %q "$git")"' "$@" ;;
 *) exit 2 ;;
 esac'
@@ -132,14 +131,14 @@ holds() {
     local diff
     diff=$(diff -u - "$2" 2>&1) || test_fail "$1" "$diff"
 }
-# Fails case $1 unless each file after it is marked intent-to-add, then drops
-# every mark.
+# Fails case $1 unless the index holds each file after it as the empty file put
+# there before writing it, then empties the index.
 added() {
     local case=$1 f
     shift
     for f; do
-        [ "$("$git" status --porcelain -- "$f")" = " A $f" ] ||
-            test_fail "$case" "$f is not marked intent-to-add"
+        [ "$("$git" ls-files -s -- "$f")" = "100644 $empty 0"$'\t'"$f" ] ||
+            test_fail "$case" "$f is not in the index empty"
     done
     "$git" read-tree --empty
 }
@@ -147,6 +146,7 @@ added() {
 mkdir -p "$test_tmp/r/.github/workflows"
 cd "$test_tmp/r"
 "$git" init -q
+empty=$("$git" hash-object --stdin </dev/null)
 cp "$fixtures/Dockerfile" .
 cp "$fixtures/workflow.yml" .github/workflows/ci.yml
 
@@ -438,12 +438,47 @@ printf '%s\n' "# TRACK FROM docker.io/library/debian:13" \
 test_check mixed-dist 1 "" "$pulled
 docker/upgrade: Dockerfile: # TRACK LOCK x debian:git fedora:git mixes registries" "$upgrade"
 
+# A lock file's entry takes its path from the repository's root, from a FILE in
+# a subdirectory run from another.
+md=("# TRACK FROM docker.io/library/debian:13"
+    "# TRACK LOCK md pypi:mdformat~=1.0" "FROM docker.io/library/debian:13")
+mkdir sub elsewhere
+printf '%s\n' "${md[@]}" >sub/Dockerfile
+cd elsewhere
+test_check subdirectory 0 "" "$pulled" "$upgrade" ../sub/Dockerfile
+cd ..
+added subdirectory sub/Dockerfile.lock/md/requirements.txt
+rm -r sub elsewhere tmp
+
+# A lock file the index already holds keeps its entry, which git reset --hard
+# restores, rather than one that would stage it emptied.
+printf '%s\n' "${md[@]}" >Dockerfile
+echo old >Dockerfile.lock/md/requirements.txt
+"$git" add Dockerfile.lock/md/requirements.txt
+entry=$("$git" ls-files -s)
+test_check indexed 0 "" "$pulled" "$upgrade"
+[ "$("$git" ls-files -s)" = "$entry" ] ||
+    test_fail indexed "the index holds $("$git" ls-files -s)"
+
+# A lock file under a path git ignores is refused before it is written or put in
+# the index, where the entries earlier cases left would have kept it.
+"$git" read-tree --empty
+echo /Dockerfile.lock/md/ >.gitignore
+printf '%s\n' "${md[@]}" >Dockerfile
+test_check ignored 1 "" "$pulled
+docker/upgrade: Dockerfile: git ignores Dockerfile.lock/md/requirements.txt" \
+    "$upgrade"
+[ ! -e Dockerfile.lock/md/requirements.txt ] ||
+    test_fail ignored "the lock file was written"
+[ -z "$("$git" ls-files)" ] || test_fail ignored "the index holds $("$git" ls-files)"
+rm .gitignore
+
 rm -r Dockerfile.lock
 ln -s .. Dockerfile.lock
 test_check linked-lock 1 "" \
     "docker/upgrade: Dockerfile: it or its .lock is a symbolic link" "$upgrade"
 
-# A submodule would keep the lock it pins; the marks earlier cases left, paths
+# A submodule would keep the lock it pins; the entries earlier cases left, paths
 # under it, are dropped first.
 rm Dockerfile.lock
 mkdir Dockerfile.lock
