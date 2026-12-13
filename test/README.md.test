@@ -126,11 +126,18 @@ called hold
 ok hold "$w/app" upgrade-discard
 
 # upgrade-pre refuses a moved submodule's pointer once staged, which the tree's
-# check passes over, since upgrade-post would commit it.
+# check passes over, since upgrade-post would commit it, whatever the ignore
+# setting in Git's configuration or .gitmodules.
 git -C "$w/app/lib/shell-common" pull -q origin HEAD
 git -C "$w/app" add lib/shell-common
 refused staged "$w/app"
-git -C "$w/app" reset -q
+git -C "$w/app" config diff.ignoreSubmodules all
+refused staged-config "$w/app"
+git -C "$w/app" config --unset diff.ignoreSubmodules
+git -C "$w/app" config -f .gitmodules submodule.lib/shell-common.ignore all
+git -C "$w/app" commit -q -m 'ignore all' .gitmodules
+refused staged-gitmodules "$w/app"
+git -C "$w/app" reset -q --hard HEAD~
 ok staged "$w/app" upgrade-discard
 
 # upgrade-pre refuses changes in the library's own checkout, which the tree's
