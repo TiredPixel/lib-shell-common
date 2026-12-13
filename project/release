@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 #
-# Releases HEAD onto BRANCH as TAG, by default project/tag-next's, here and in
-# every project .projects lists: commits moved submodule pointers as "Release
-# TAG", signs TAG where it is not on HEAD, and pushes it with HEAD as BRANCH,
-# atomically per project to its own remote, the one clone.defaultRemoteName
-# names there, origin by default, once that remote says the branch push
-# fast-forwards, so nothing is pulled in; --check stops there, having only
-# fetched. Each step passes over what is done, so running a failed release again
-# finishes it. Given no TAG, it refuses a HEAD released, or part-way, with
-# nothing moved since, naming the tag that finishes it.
+# Releases HEAD as TAG, by default project/tag-next's, here and in every project
+# .projects lists, once BRANCH on each one's own remote, the one
+# clone.defaultRemoteName names there, origin by default, holds it: signs TAG
+# where it is not on HEAD and pushes the tag alone. It commits and pushes no
+# branch, so what it releases reaches BRANCH first through whatever review the
+# branch requires. --check stops before signing, having only fetched. Each step
+# passes over what is done, so running a failed release again finishes it. Given
+# no TAG, it refuses a HEAD released, or part-way, naming the tag that finishes
+# it.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -33,48 +33,15 @@ branch=$1
 toplevel=$(git rev-parse --show-toplevel)
 cd "$toplevel"
 
-if [ $# -eq 2 ]; then
-    tag=$2
-else
-    # With nothing moved, a HEAD whose subject is "Release X", as a release that
-    # moved pointers commits, or carrying a MAJOR.MINOR tag is released, or
-    # part-way, and tag-next would tag the same commits again. git diff, unlike
-    # diff-index, refreshes the index, so a file only touched reads unchanged.
-    moved=$(git diff --name-only --ignore-submodules=dirty HEAD)
-    if [ -z "$moved" ]; then
-        subject=$(git log -1 --no-show-signature --format=%s)
-        released=$(git tag -l --no-column --points-at HEAD |
-            awk '/^[0-9]+\.[0-9]+$/' | sort -V | tail -n 1)
-        if [[ $subject =~ ^Release\ ([^ ]*[0-9][^ ]*)$ ]]; then
-            released=${BASH_REMATCH[1]}
-        fi
-        if [ -n "$released" ]; then
-            echo "$prog: HEAD is released as $released, or part-way, with" \
-                "nothing moved since, so give that tag:" \
-                "$prog ${check:+--check }$branch $released" >&2
-            exit 1
-        fi
-    fi
-    tag=$("$dir/tag-next")
-    if [ -n "$check" ]; then
-        echo "$prog: checking $tag" >&2
-    else
-        echo "$prog: releasing $tag" >&2
-    fi
-fi
-
-# Refuses work other than submodule pointers, printing it; a merge, cherry-pick,
-# revert, rebase, am or bisect in progress, which the release would complete or
-# cut short; and a tag not on the commit to release, HEAD unless a pointer
-# moved, as another release's, or failing git verify-tag, as one pushed by
-# someone else. Fetch refuses a tag on its own remote that differs from the one
-# here. Fetches leave submodules alone, as a release needs nothing from their
-# remotes.
+# Refuses uncommitted work, printing it, a moved submodule pointer included,
+# since the tag goes on the commit HEAD records; and a merge, cherry-pick,
+# revert, rebase, am or bisect in progress, which the release would cut short.
+# The command line's --ignore-submodules overrides submodule.<name>.ignore.
 # shellcheck disable=SC2016 # Expanded by the bash each runs.
 "$dir/each" bash -c '
     set -Eeuo pipefail
     shopt -s inherit_errexit failglob
-    s=$(git status --porcelain -unormal --ignore-submodules=all)
+    s=$(git status --porcelain -unormal --ignore-submodules=dirty)
     [ -z "$s" ] || {
         echo "$0: $PWD: uncommitted work, so commit or discard it first:"
         printf "%s\n" "$s" | sed "s|^|$0: |"
@@ -85,20 +52,10 @@ fi
         sequencer BISECT_LOG; do
         [ ! -e "$g/$f" ] ||
             { echo "$0: $PWD: $f: an operation is in progress" >&2; exit 1; }
-    done
-    git fetch -q --no-recurse-submodules --tags "$(git config --get \
-        --default origin clone.defaultRemoteName)"
-    t=$(git rev-parse -q --verify "refs/tags/$1^{commit}") || exit 0
-    [ "$t" = "$(git rev-parse HEAD)" ] && git verify-tag "$1" &&
-        git diff --quiet --ignore-submodules=dirty HEAD && exit
-    echo "$0: $PWD: tag $1 is not on the commit to release, or does not" \
-        "verify" >&2
-    exit 1' \
-    "$prog" "$tag"
+    done' \
+    "$prog"
 
-# A release records each submodule's commit and nothing in it, and only the
-# pointers of the projects .projects lists, since an upgrade commits the others.
-# The command line's --ignore-submodules overrides submodule.<name>.ignore.
+# A release records each submodule's commit and nothing in it.
 # shellcheck disable=SC2016 # Expanded by the sh foreach runs.
 s=$(git submodule foreach -q --recursive 's=$(git status --porcelain \
     -unormal --ignore-submodules=dirty) &&
@@ -111,13 +68,6 @@ if [ -n "$s" ]; then
 fi
 listed=.projects
 [ -f "$listed" ] || listed=/dev/null
-s=$(git diff-index --name-only --ignore-submodules=dirty HEAD |
-    grep -vxF -f "$listed") || [ $? -eq 1 ]
-if [ -n "$s" ]; then
-    printf '%s\n' "$prog: ${s//$'\n'/$'\n'$prog: }" >&2
-    echo "$prog: changed but not in .projects, so commit these first" >&2
-    exit 1
-fi
 s=$(git ls-files -s | awk -F '\t' '/^160000 / { print $2 }' |
     grep -vxF -f "$listed") || [ $? -eq 1 ]
 if [ -n "$s" ]; then
@@ -125,39 +75,67 @@ if [ -n "$s" ]; then
     printf '%s\n' "$prog: ${s//$'\n'/$'\n'$prog: }" >&2
 fi
 
-# Fetch refuses a BRANCH its own remote lacks. The dry run neither pushes
-# submodules, whatever push.recurseSubmodules says, nor checks they are pushed,
-# which the push does once the projects before it are: a release run again after
-# a failure can hold a Release commit pointing at a project not yet pushed.
+if [ $# -eq 2 ]; then
+    tag=$2
+else
+    # A HEAD carrying a MAJOR.MINOR tag is released, or part-way, since a
+    # release tags the repository first, and tag-next would tag the same commits
+    # again.
+    released=$(git tag -l --no-column --points-at HEAD |
+        awk '/^[0-9]+\.[0-9]+$/' | sort -V | tail -n 1)
+    if [ -n "$released" ]; then
+        echo "$prog: HEAD is released as $released, or part-way, so give" \
+            "that tag: $prog ${check:+--check }$branch $released" >&2
+        exit 1
+    fi
+    tag=$("$dir/tag-next")
+    if [ -n "$check" ]; then
+        echo "$prog: checking $tag" >&2
+    else
+        echo "$prog: releasing $tag" >&2
+    fi
+fi
+
+# Refuses a tag not on HEAD, as another release's, or failing git verify-tag, as
+# one pushed by someone else, and a HEAD that BRANCH on its own remote lacks,
+# naming the commits to merge into it. Fetch refuses a tag on its own remote
+# that differs from the one here, and a BRANCH the remote lacks. Fetches leave
+# submodules alone, as a release needs nothing from their remotes.
 # shellcheck disable=SC2016 # Expanded by the bash each runs.
 "$dir/each" bash -c '
     set -Eeuo pipefail
     shopt -s inherit_errexit failglob
-    git fetch -q --no-recurse-submodules "$(git config --get --default origin \
-        clone.defaultRemoteName)" "refs/heads/$1"' bash "$branch"
-# shellcheck disable=SC2016 # Expanded by the bash each runs.
-"$dir/each" bash -c '
-    set -Eeuo pipefail
-    shopt -s inherit_errexit failglob
-    git push -q --dry-run --no-recurse-submodules "$(git config --get \
-        --default origin clone.defaultRemoteName)" "HEAD:refs/heads/$1"' \
-    bash "$branch"
+    o=$(git config --get --default origin clone.defaultRemoteName)
+    git fetch -q --no-recurse-submodules --tags "$o"
+    if t=$(git rev-parse -q --verify "refs/tags/$1^{commit}"); then
+        [ "$t" = "$(git rev-parse HEAD)" ] && git verify-tag "$1" || {
+            echo "$0: $PWD: tag $1 is not on HEAD, or does not verify" >&2
+            exit 1
+        }
+    fi
+    git fetch -q --no-recurse-submodules "$o" "refs/heads/$2"
+    git merge-base --is-ancestor HEAD FETCH_HEAD || {
+        echo "$0: $PWD: $2 on $o lacks these commits, so merge them into it" \
+            "first:"
+        git log --no-show-signature --format="%h %s" FETCH_HEAD..HEAD |
+            sed "s|^|$0: |"
+        exit 1
+    } >&2' \
+    "$prog" "$tag" "$branch"
 [ -z "$check" ] || exit 0
 
-# Each path named, unlike -a or ., commits a pointer whatever
-# submodule.<name>.ignore says.
-moved=$(git diff-index --name-only --ignore-submodules=dirty HEAD)
-if [ -n "$moved" ]; then
-    mapfile -t moved <<<"$moved"
-    git commit -qm "Release $tag" --only -- "${moved[@]/#/:(literal)}"
-fi
+# The repository first, so a release stopped part-way leaves TAG on its HEAD,
+# where a release given no TAG finds it.
 # shellcheck disable=SC2016 # Expanded by the sh each runs.
-"$dir/each" sh -ec 't=$(git rev-parse -q --verify "refs/tags/$1^{commit}") &&
-    [ "$t" = "$(git rev-parse HEAD)" ] || git tag -s "$1" -m "$1"' sh "$tag"
+sign='t=$(git rev-parse -q --verify "refs/tags/$1^{commit}") &&
+    [ "$t" = "$(git rev-parse HEAD)" ] || git tag -s "$1" -m "$1"'
+sh -ec "$sign" sh "$tag"
+"$dir/each" sh -ec "$sign" sh "$tag"
+# Only the tag, whatever push.followTags or push.recurseSubmodules say.
 # shellcheck disable=SC2016 # Expanded by the bash each runs.
 "$dir/each" bash -c '
     set -Eeuo pipefail
     shopt -s inherit_errexit failglob
-    git push --atomic --no-follow-tags --recurse-submodules=check \
+    git push --no-follow-tags --no-recurse-submodules \
         "$(git config --get --default origin clone.defaultRemoteName)" \
-        "refs/tags/$1" "HEAD:refs/heads/$2"' bash "$tag" "$branch"
+        "refs/tags/$1"' bash "$tag"

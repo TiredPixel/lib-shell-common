@@ -182,8 +182,8 @@ ok no-pin "$w/app" upgrade-pin UPGRADE_PIN_ARGS=
 called no-pin
 rm -r "$w/app/.github"
 
-# A sweep's upgrade-post leaves the listed projects' pointers for a release to
-# commit.
+# A sweep's upgrade-post leaves the listed projects' pointers uncommitted until
+# the projects' own commits have merged.
 fresh
 mklib
 mkrepo api

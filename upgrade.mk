@@ -73,8 +73,8 @@ upgrade-post:
 # Commits every change to a tracked file, those make format made included, and
 # each new file marked intent-to-add with git add -N, but no other untracked
 # file. In a repository with a .projects file, upgrade-commit does not stage the
-# change to each listed project's recorded submodule commit. A release commits
-# that change.
+# change to each listed project's recorded submodule commit, which is committed
+# once the project's own commits have merged, at the commit they merged as.
 upgrade-commit:
 	git add -u -- . $(addprefix :!,$(if $(wildcard .projects),$(shell cat .projects)))
 	git diff --cached --quiet || git commit -m 'Upgrade pins'

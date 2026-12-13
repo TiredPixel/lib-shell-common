@@ -3,8 +3,8 @@
 # Runs in place against real repositories in a scratch dir: a parent, app, whose
 # .projects names its submodule lib and not its submodule dep, which holds lib
 # too, each with a bare origin whose default branch is latest. app is a clone
-# recording lib at its first commit, with lib checked out at a second, as an
-# upgrade leaves it.
+# whose HEAD, its origin's latest, records lib at its second commit, checked
+# out, as a sweep leaves them once its pull requests have merged.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -21,6 +21,20 @@ release=$root/project/release
 test_git_sandbox "gpg.program=$root/test/fixtures/project/gpg" \
     user.signingKey=test-key
 
+# Checks out $w/$1, a clone, at its origin's latest.
+at_latest() {
+    git -C "$w/$1" fetch -q
+    git -C "$w/$1" checkout -q --detach origin/latest
+}
+
+# Commits app's moved pointer of $1 and pushes it to its origin's latest, as a
+# merged pull request would, naming the commit init.
+merged() {
+    git -C "$w/app" commit -qm "$1" "$1"
+    git -C "$w/app" push -q origin HEAD:latest
+    init=$(git -C "$w/app" rev-parse HEAD)
+}
+
 # A fresh fixture in $w, as the header describes, with init naming app's HEAD.
 fixture() {
     fresh
@@ -33,10 +47,9 @@ fixture() {
     upadd app lib
     upadd app dep
     git clone -q --recurse-submodules "$w/app.git" "$w/app"
-    init=$(git -C "$w/app" rev-parse HEAD)
     upcommit lib two
-    git -C "$w/app/lib" fetch -q
-    git -C "$w/app/lib" checkout -q --detach origin/latest
+    at_latest app/lib
+    merged lib
 }
 
 # Runs project/release in app, or its subdirectory $sub, keeping its status in
@@ -46,16 +59,13 @@ run() {
     (cd "$w/app/${sub-}" && "$release" "$@") >"$w/out" 2>"$w/err" || rc=$?
 }
 
-# Records a failure of case $1 unless rc is 0 and 1.2 was released on latest:
-# lib's pointer committed on init as "Release 1.2", and in both projects a
-# signed 1.2 on HEAD pushed with latest.
+# Records a failure of case $1 unless rc is 0 and 1.2 was released: app's HEAD
+# still init, and in both projects a signed 1.2 on HEAD, pushed, and, unless $2
+# is given, their origins' latest still at HEAD.
 expect_release() {
     local case=$1 r head
     expect "$case" status "$rc" 0
-    expect "$case" "app's commits" \
-        "$(git -C "$w/app" log --format=%s "$init..")" "Release 1.2"
-    expect "$case" "app's HEAD:lib" "$(git -C "$w/app" rev-parse HEAD:lib)" \
-        "$(git -C "$w/app/lib" rev-parse HEAD)"
+    expect "$case" "app's HEAD" "$(git -C "$w/app" rev-parse HEAD)" "$init"
     for r in app app/lib; do
         head=$(git -C "$w/$r" rev-parse HEAD)
         expect "$case" "$r's 1.2" \
@@ -65,17 +75,19 @@ expect_release() {
         expect "$case" "$r's origin's 1.2" \
             "$(git -C "$w/${r#*/}.git" rev-parse -q --verify refs/tags/1.2)" \
             "$(git -C "$w/$r" rev-parse 1.2)"
-        expect "$case" "$r's origin's latest" \
-            "$(git -C "$w/${r#*/}.git" rev-parse -q --verify latest)" "$head"
+        [ -n "${2-}" ] ||
+            expect "$case" "$r's origin's latest" \
+                "$(git -C "$w/${r#*/}.git" rev-parse latest)" "$head"
     done
 }
 
-# Records a failure of case $1 unless rc is 1, stderr holds $2 and app's HEAD is
-# still init, so the release stopped before anything moved.
+# Records a failure of case $1 unless rc is 1, stderr holds $2, and app's HEAD
+# is still init with no 1.2, so the release stopped before anything moved.
 expect_refused() {
     expect "$1" status "$rc" 1
     grep -qF -- "$2" "$w/err" || test_fail "$1" "stderr lacks $2: $(output)"
     expect "$1" "app's HEAD" "$(git -C "$w/app" rev-parse HEAD)" "$init"
+    expect "$1" "app's 1.2" "$(git -C "$w/app" tag -l 1.2)" ''
 }
 
 usage='project/release [--check] BRANCH [TAG]'
@@ -92,36 +104,44 @@ expect_release release
 grep -qxF 'project/release: dep' "$w/err" ||
     test_fail release "stderr lacks dep: $(output)"
 
-# With no TAG, project/tag-next's, though HEAD has a tag, since a pointer has
-# moved.
+# With no TAG, project/tag-next's.
 fixture
-git -C "$w/app" tag 1.1 "$init"
+git -C "$w/app" tag 1.1 HEAD~
 run latest
 expect_release next
 grep -qxF 'project/release: releasing 1.2' "$w/err" ||
     test_fail next "stderr lacks the tag: $(output)"
 
-# With no TAG and nothing moved, a HEAD with a MAJOR.MINOR tag or a "Release X"
-# subject is released, or part-way, so the release is refused, naming X, rather
-# than tagging the same commits anew. lib's HEAD~ is the commit app records.
+# With no TAG, a HEAD with a MAJOR.MINOR tag is released, or part-way, so the
+# release is refused, naming it, rather than tagging the same commits anew.
 fixture
-git -C "$w/app/lib" checkout -q --detach HEAD~
 git -C "$w/app" tag 1.1
 run latest
 expect_refused released-tag 'project/release latest 1.1'
 
 fixture
-git -C "$w/app/lib" checkout -q --detach HEAD~
 git -C "$w/app" tag 1.1
 run --check latest
 expect_refused released-check 'project/release --check latest 1.1'
 
+# A release stopped part-way, here by a lock on lib's 1.2, has tagged app first,
+# so one given no TAG names the tag, and running again with it finishes.
 fixture
-git -C "$w/app/lib" checkout -q --detach HEAD~
-git -C "$w/app" commit -q --allow-empty -m 'Release 1.1.1'
-init=$(git -C "$w/app" rev-parse HEAD)
+lock=$(git -C "$w/app/lib" rev-parse --path-format=absolute \
+    --git-path refs/tags/1.2.lock)
+mkdir -p "${lock%/*}"
+touch "$lock"
+run latest 1.2
+expect_failure part-way
+expect part-way "app's 1.2" "$(git -C "$w/app" tag -l 1.2)" 1.2
+expect part-way "app's origin's 1.2" "$(git -C "$w/app.git" tag -l 1.2)" ''
+rm "$lock"
 run latest
-expect_refused released-subject 'project/release latest 1.1.1'
+expect part-way status "$rc" 1
+grep -qF 'project/release latest 1.2' "$w/err" ||
+    test_fail part-way "stderr lacks the tag: $(output)"
+run latest 1.2
+expect_release part-way-finished
 
 # Where only one of two listed projects has moved since both were released as
 # 1.1, a release with no TAG releases 1.2, tagging the other's unchanged commit
@@ -136,22 +156,18 @@ upadd app a
 upadd app b
 git clone -q --recurse-submodules "$w/app.git" "$w/app"
 upcommit a two
-git -C "$w/app/a" fetch -q
-git -C "$w/app/a" checkout -q --detach origin/latest
+at_latest app/a
+merged a
 run latest 1.1
 expect partial status "$rc" 0
-expect partial "app's subject" "$(git -C "$w/app" log -1 --format=%s)" \
-    "Release 1.1"
 b=$(git -C "$w/app/b" rev-parse HEAD)
 upcommit a three
-git -C "$w/app/a" fetch -q
-git -C "$w/app/a" checkout -q --detach origin/latest
+at_latest app/a
+merged a
 run latest
 expect partial status "$rc" 0
 grep -qxF 'project/release: releasing 1.2' "$w/err" ||
     test_fail partial "stderr lacks the tag: $(output)"
-expect partial "app's subject" "$(git -C "$w/app" log -1 --format=%s)" \
-    "Release 1.2"
 for r in app app/a app/b; do
     expect partial "$r's 1.2" \
         "$(git -C "$w/$r" rev-parse -q --verify '1.2^{commit}')" \
@@ -163,13 +179,17 @@ done
 expect partial "a's 1.2" "$(git -C "$w/app/a" log -1 --format=%s 1.2)" three
 expect partial "b's 1.2" "$(git -C "$w/app/b" rev-parse '1.2^{commit}')" "$b"
 
-# A pointer submodule.<name>.ignore hides is committed all the same.
+# A moved pointer is refused, since the tag goes on the commit HEAD records,
+# even one submodule.<name>.ignore hides.
 fixture
 git -C "$w/app" config -f .gitmodules submodule.lib.ignore all
 git -C "$w/app" commit -qm ignore -- .gitmodules
+git -C "$w/app" push -q origin HEAD:latest
 init=$(git -C "$w/app" rev-parse HEAD)
+upcommit lib three
+at_latest app/lib
 run latest 1.2
-expect_release ignored
+expect_refused moved 'project/release:  M lib'
 
 fixture
 mkdir "$w/app/docs"
@@ -177,8 +197,7 @@ git -C "$w/app" config diff.relative true
 sub=docs run latest 1.2
 expect_release subdirectory
 
-# A check stops after the push's dry run, having committed, signed and pushed
-# nothing.
+# A check stops before signing, having signed and pushed nothing.
 fixture
 run --check latest 1.2
 expect check status "$rc" 0
@@ -186,12 +205,10 @@ expect check "app's HEAD" "$(git -C "$w/app" rev-parse HEAD)" "$init"
 for r in app app/lib app.git lib.git; do
     expect check "$r's 1.2" "$(git -C "$w/$r" tag -l 1.2)" ''
 done
-expect check "app's origin's latest" "$(git -C "$w/app.git" rev-parse latest)" \
-    "$init"
 
 # A check with no TAG names project/tag-next's as checked, not released.
 fixture
-git -C "$w/app" tag 1.1 "$init"
+git -C "$w/app" tag 1.1 HEAD~
 run --check latest
 expect check-next status "$rc" 0
 grep -qxF 'project/release: checking 1.2' "$w/err" ||
@@ -200,11 +217,34 @@ if grep -qF releasing "$w/err"; then
     test_fail check-next "stderr says releasing: $(output)"
 fi
 
-# The dry run is part of the check.
+# A HEAD its origin's latest lacks is refused, naming the commits to merge
+# first, here or in a listed project, and by a check too.
 fixture
-upcommit app ahead
+git -C "$w/app" commit -q --allow-empty -m unmerged
+init=$(git -C "$w/app" rev-parse HEAD)
+short=$(git -C "$w/app" rev-parse --short HEAD)
 run --check latest 1.2
-expect_refused check-origin-ahead '[rejected]'
+expect_refused unmerged-check "project/release: $short unmerged"
+run latest 1.2
+expect_refused unmerged "project/release: $w/app: latest on origin lacks"
+
+fixture
+git -C "$w/app/lib" commit -q --allow-empty -m unmerged
+git -C "$w/app" commit -qm lib lib
+git -C "$w/app" push -q origin HEAD:latest
+init=$(git -C "$w/app" rev-parse HEAD)
+run latest 1.2
+expect_refused unmerged-project \
+    "project/release: $w/app/lib: latest on origin lacks"
+
+# A HEAD behind its origin's latest is released there, the branch left alone.
+fixture
+git -C "$w/app.up" pull -q
+upcommit app ahead
+run latest 1.2
+expect_release behind origin
+expect behind "app's origin's latest" \
+    "$(git -C "$w/app.git" log -1 --format=%s latest)" ahead
 
 fixture
 touch "$w/app/lib/stray"
@@ -235,15 +275,14 @@ expect_refused sequencer 'sequencer: an operation is in progress'
 
 fixture
 upcommit dep two
-git -C "$w/app/dep" fetch -q
-git -C "$w/app/dep" checkout -q --detach origin/latest
+at_latest app/dep
 run latest 1.2
-expect_refused unlisted-moved 'changed but not in .projects'
+expect_refused unlisted-moved 'project/release:  M dep'
 
 fixture
 rm -rf "$w/app/dep"
 run latest 1.2
-expect_refused unlisted-removed 'changed but not in .projects'
+expect_refused unlisted-removed 'project/release:  D dep'
 
 fixture
 run lates 1.2
@@ -251,29 +290,19 @@ expect unknown-branch status "$rc" 128
 expect unknown-branch "app's HEAD" "$(git -C "$w/app" rev-parse HEAD)" "$init"
 
 fixture
-upcommit app ahead
-run latest 1.2
-expect_refused origin-ahead '[rejected]'
-
-fixture
 git -C "$w/lib.up" tag 1.2 HEAD~
 git -C "$w/lib.up" push -q origin 1.2
 run latest 1.2
-expect_refused tag-taken "project/release: $w/app/lib: tag 1.2 is not on the"
+expect_refused tag-taken "project/release: $w/app/lib: tag 1.2 is not on HEAD"
 
-# A tag on the commit to release that does not verify, such as one pushed to
-# origin by someone else, is no release to finish.
+# A tag on HEAD that does not verify, such as one pushed to origin by someone
+# else, is no release to finish.
 fixture
 git -C "$w/lib.up" tag 1.2
 git -C "$w/lib.up" push -q origin 1.2
 run latest 1.2
-expect_refused tag-unsigned "project/release: $w/app/lib: tag 1.2 is not on the"
-
-# A tag signed before a pointer moved is not on the commit to release.
-fixture
-git -C "$w/app" tag -s -m 1.2 1.2
-run latest 1.2
-expect_refused moved "project/release: $w/app: tag 1.2 is not on the"
+expect_refused tag-unsigned \
+    "project/release: $w/app/lib: tag 1.2 is not on HEAD"
 
 # push.followTags sends no tag but the release's: an annotated tag on each
 # project's HEAD that was never pushed stays local.
@@ -290,12 +319,11 @@ for r in app lib; do
 done
 
 # A release whose push origin declines is finished by running it again. app's
-# origin refuses latest alone, so the atomic push leaves it without 1.2 too,
-# while lib, pushed before it, has both.
+# origin refuses 1.2, while lib, pushed before it, has it.
 fixture
 cat >"$w/app.git/hooks/update" <<'EOF'
 #!/bin/sh
-[ "$1" != refs/heads/latest ]
+[ "$1" != refs/tags/1.2 ]
 EOF
 chmod +x "$w/app.git/hooks/update"
 run latest 1.2
@@ -312,7 +340,7 @@ for push in '' --push; do
     fixture
     git -C "$w/app/lib" remote set-url ${push:+"$push"} origin \
         http://127.0.0.1:9/lib
-    run --check latest 1.2
+    run latest 1.2
     expect_failure "http${push}"
     grep -qF "transport 'http' not allowed" "$w/err" ||
         test_fail "http${push}" "stderr lacks the refusal: $(output)"
@@ -333,17 +361,17 @@ expect submodule-fetch-check status "$rc" 0
 run latest 1.2
 expect_release submodule-fetch
 
-# The dry run pushes no submodule whatever push.recurseSubmodules says, so it
+# The push pushes no submodule whatever push.recurseSubmodules says, so it
 # contacts no submodule's remote, here an unreachable one over http:// lacking
 # the commit app records for dep, on the branch app is on, as on-demand needs.
 fixture
 git -C "$w/app/dep" switch -q -C latest
 git -C "$w/app/dep" commit -q --allow-empty -m unpushed
-git -C "$w/app" commit -qm dep dep
+merged dep
 git -C "$w/app/dep" remote set-url origin http://127.0.0.1:9/dep
 git -C "$w/app" config push.recurseSubmodules on-demand
-run --check latest 1.2
-expect push-recurse status "$rc" 0
+run latest 1.2
+expect_release push-recurse
 
 # Each project releases to the remote clone.defaultRemoteName names there, set
 # here in app and lib alone.
