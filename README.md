@@ -412,7 +412,7 @@ A Fedora lock resolves against Fedora's `fedora` and `updates` repositories, eac
 
 ## Installing locked Debian packages
 
-Locked packages take two stages. The first downloads the locked versions over HTTPS, from deb.debian.org where it still serves them and from snapshot.debian.org where not, each checked against the signed indices. The image has no CA certificates, so the stage first installs `ca-certificates` from the image's own sources, over Debian's signed HTTP; nothing installed in this stage reaches the image, whose packages come from the lock alone:
+Locked packages take two stages. The first downloads the locked versions over HTTPS, from deb.debian.org where it still serves them and from snapshot.debian.org where not, each checked against the signed indices. The image has no CA certificates, so the stage first installs `ca-certificates` from the image's own sources, over Debian's signed HTTP; nothing installed in this stage reaches the image, whose packages come from the lock alone. `--` ends apt-get's options, so each lock line is read as a package, never an option:
 
 ```dockerfile
 FROM docker.io/library/debian@sha256:DIGEST AS debs
@@ -434,7 +434,7 @@ RUN --mount=type=bind,source=Dockerfile.lock/tools,target=/lock \
     && cp /lock/snapshot.sources /etc/apt/sources.list.d/ \
     && apt-get update \
     && chown _apt . \
-    && cut -d ' ' -f 1 "/lock/$TARGETARCH" | xargs apt-get download \
+    && cut -d ' ' -f 1 "/lock/$TARGETARCH" | xargs apt-get download -- \
     && rm -rf /var/lib/apt/lists/*
 ```
 
@@ -460,7 +460,7 @@ RUN --network=none \
 
 ## Installing locked Fedora packages
 
-Fedora takes the same two stages. The first downloads the locked versions from the repositories of the lock's `fedora.repo` alone, over HTTPS, from Fedora's mirrors where `updates` still serves them and from the Updates Archive where not:
+Fedora takes the same two stages. The first downloads the locked versions from the repositories of the lock's `fedora.repo` alone, over HTTPS, from Fedora's mirrors where `updates` still serves them and from the Updates Archive where not. `--` ends dnf's options, as for Debian:
 
 ```dockerfile
 FROM docker.io/library/fedora@sha256:DIGEST AS rpms
@@ -472,7 +472,7 @@ ARG TARGETARCH
 WORKDIR /rpms
 
 RUN --mount=type=bind,source=Dockerfile.lock/tools,target=/lock \
-    cut -d ' ' -f 1 "/lock/$TARGETARCH" | xargs dnf download --setopt=reposdir=/lock \
+    cut -d ' ' -f 1 "/lock/$TARGETARCH" | xargs dnf download --setopt=reposdir=/lock -- \
     && dnf clean all
 ```
 
