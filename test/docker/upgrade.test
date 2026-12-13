@@ -19,8 +19,8 @@ fixtures=$root/test/fixtures/docker/upgrade
 # fakes of python3 and npm give pip's report and npm's lock for the one SPEC.
 # A distribution lock's container is c-ARCH, its database a tar of one file
 # naming it and the path; its resolver, given -i and its own script, echoes the
-# platform, its arguments and what it reads, a Debian one then two of its runs,
-# and fails for the package fail.
+# platform, its arguments and what it reads, a Debian or Ubuntu one then two of
+# its runs, and fails for the package fail.
 # shellcheck disable=SC2016 # Expanded by the fake.
 test_stub docker 'case "$1 ${8-} ${11-}" in
 "pull "*) echo "${2##*:}: Pulling from x" && echo "Digest: sha256:d${2##*:}" ;;
@@ -35,15 +35,21 @@ test_stub docker 'case "$1 ${8-} ${11-}" in
 "rm "*) ;;
 "run --entrypoint -c")
     [ "$2" = -i ] || exit 2
-    case "${10} ${14}" in
-    "docker.io/library/debian@sha256:d13 sources")
+    case "${10} ${14} ${15}" in
+    "docker.io/library/debian@sha256:d13 sources debian" | \
+        "docker.io/library/ubuntu@sha256:d24.04 sources ubuntu")
         [[ ${12} == *"apt-get -q --error-on=any \$o update"* ]] || exit 2
-        echo "$7 sources ${15} / ${16}" ;;
-    "docker.io/library/debian@sha256:d13 lock")
+        echo "$7 sources ${15} ${16} / ${17}" ;;
+    "docker.io/library/debian@sha256:d13 lock debian" | \
+        "docker.io/library/ubuntu@sha256:d24.04 lock ubuntu")
         [[ ${12} == *"apt-get -q --error-on=any \$o update"* ]] || exit 2
-        [[ " ${*:18} " != *" fail "* ]] || exit 1
-        echo "$7 lock ${15} / ${16} ${17} ${*:18} < $(cat)"
-        echo "run debian 20200102T000000Z" && echo "run debian-security 20190202T000000Z" ;;
+        [[ " ${*:19} " != *" fail "* ]] || exit 1
+        echo "$7 lock ${15} ${16} / ${17} ${18} ${*:19} < $(cat)"
+        if [ "${15}" = debian ]; then
+            echo "run debian 20200102T000000Z" && echo "run debian-security 20190202T000000Z"
+        else
+            echo "run ubuntu ${16%% *}" && echo "run ubuntu 20190101T000000Z"
+        fi ;;
     "docker.io/library/fedora@sha256:d44 "*)
         [[ ${12} == *"rpm -K"* ]] || exit 2
         [[ ${15} == *"&protocol=https"* ]] || exit 2
@@ -331,9 +337,9 @@ printf '%s\n' "URIs: https://snapshot.debian.org/archive/debian/20190101T000000Z
     >Dockerfile.lock/tools/snapshot.sources
 : >"$test_tmp/docker.calls"
 test_check debian-lock 0 "" "$pulled" "$upgrade"
-runs="20200102T000000Z 20190101T000000Z / 20200102T000000Z 20190202T000000Z"
+runs="debian 20200102T000000Z 20190101T000000Z / 20200102T000000Z 20190202T000000Z"
 holds debian-sources Dockerfile.lock/tools/snapshot.sources \
-    <<<"linux/arm64 sources 20200102T000000Z / 20200102T000000Z 20190202T000000Z"
+    <<<"linux/arm64 sources debian 20200102T000000Z / 20200102T000000Z 20190202T000000Z"
 for arch in amd64 arm64; do
     holds "debian-$arch" "Dockerfile.lock/tools/$arch" <<<"linux/arm64 lock $runs \
 $arch git jq=1.0-1 < db c-$arch:/var/lib/dpkg/status"
@@ -352,8 +358,31 @@ added debian-added Dockerfile.lock/tools/{amd64,arm64,snapshot.sources}
 printf '%s\n' "# TRACK FROM docker.io/library/debian:13" \
     "# TRACK LOCK tools debian:git" "FROM docker.io/library/debian:13" >Dockerfile
 test_check debian-unheld 0 "" "$pulled" "$upgrade"
-holds debian-unheld Dockerfile.lock/tools/arm64 <<<"linux/arm64 lock \
+holds debian-unheld Dockerfile.lock/tools/arm64 <<<"linux/arm64 lock debian \
 20200102T000000Z / 20200102T000000Z arm64 git < db c-arm64:/var/lib/dpkg/status"
+
+# Ubuntu's newest run is the time an hour back, of snapshot.ubuntu.com's one
+# archive, a held version's runs following it, and the sources keep an older
+# run only while a file comes from it, as for Debian.
+printf '%s\n' "# TRACK FROM docker.io/library/ubuntu:24.04" \
+    "# TRACK LOCK tools ubuntu:git ubuntu:jq=1.0-1" \
+    "FROM docker.io/library/ubuntu:24.04" >Dockerfile
+printf '%s\n' "URIs: https://snapshot.ubuntu.com/ubuntu/20190101T000000Z \
+https://snapshot.ubuntu.com/ubuntu/20180101T000000Z" >Dockerfile.lock/tools/snapshot.sources
+stamp='now - 3600 | strftime("%Y%m%dT%H%M%SZ")'
+before=$(jq -nr "$stamp")
+test_check ubuntu-lock 0 "" "24.04: Pulling from x
+Digest: sha256:d24.04" "$upgrade"
+after=$(jq -nr "$stamp")
+run=$(awk '{ print $4 }' Dockerfile.lock/tools/amd64)
+[[ ! $run < $before && ! $run > $after ]] ||
+    test_fail ubuntu-lock "$run is not an hour back"
+holds ubuntu-sources Dockerfile.lock/tools/snapshot.sources \
+    <<<"linux/arm64 sources ubuntu $run 20190101T000000Z / "
+for arch in amd64 arm64; do
+    holds "ubuntu-$arch" "Dockerfile.lock/tools/$arch" <<<"linux/arm64 lock ubuntu \
+$run 20190101T000000Z 20180101T000000Z /  $arch git jq=1.0-1 < db c-$arch:/var/lib/dpkg/status"
+done
 
 # A resolve that fails stops the run, its container removed.
 printf '%s\n' "# TRACK FROM docker.io/library/debian:13" \
@@ -425,8 +454,8 @@ holds fedora-pattern Dockerfile.lock/tools/arm64 \
 
 # Refused before any fetch: an option, a version not starting with a digit, a
 # Fedora spec not in dnf's own form, and two registries.
-for spec in debian:-oDebug::NoLocking=1 debian:jq=v1 fedora:jq=1.0 fedora:jq:1 \
-    fedora:-x pypi:mdformat@https://x.test/m.whl pypi:./m npm:snazzy@github:o/r \
+for spec in debian:-oDebug::NoLocking=1 debian:jq=v1 ubuntu:-oDebug::NoLocking=1 \
+    ubuntu:jq=v1 fedora:jq=1.0 fedora:jq:1 fedora:-x pypi:mdformat@https://x.test/m.whl pypi:./m npm:snazzy@github:o/r \
     npm:snazzy@o/r; do
     printf '%s\n' "# TRACK LOCK x $spec" >Dockerfile
     test_check "lock-$spec" 1 "" "docker/upgrade: Dockerfile:1:# TRACK LOCK x $spec

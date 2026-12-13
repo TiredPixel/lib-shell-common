@@ -8,7 +8,7 @@ Bash 4.4 or newer, for `inherit_errexit`, first on `PATH`; `testing/run`, which 
 
 The scripts also run these, which a repository needs wherever it runs them:
 
-- `docker/`: git, and the docker CLI with BuildKit and Compose v2; `docker/upgrade` also runs `curl` and `sha256sum`, and for a `# TRACK LOCK` line `jq` and a container of the image the lock resolves in, with network, and for a `debian:` or `fedora:` one `tar` and that image's amd64 and arm64 variants
+- `docker/`: git, and the docker CLI with BuildKit and Compose v2; `docker/upgrade` also runs `curl` and `sha256sum`, and for a `# TRACK LOCK` line `jq` and a container of the image the lock resolves in, with network, and for a `debian:`, `ubuntu:` or `fedora:` one `tar` and that image's amd64 and arm64 variants
 - `github/`: git; `gh` and `jq` for `github/review-gate`; `base64` and `tr` for `github/pins-reachable`; git-lfs for `github/lfs-pointers`, and `gh` for the step that runs it
 - `lint/`: `diff`, and the tool it is given, for `lint/form-diff`; kubeconform for `lint/kubernetes`
 - `project/`: git and `make`; the docker CLI with Compose v2 for `project/start` and `project/stop`, with a Compose whose `up` takes `--pull`, `--wait` and `--wait-timeout`, and whose `pull` takes `--ignore-buildable`, for `project/start`
@@ -285,7 +285,7 @@ An upgrade never edits these files, so a repository brings them into line by han
 - `# TRACK ARG VAR sha256:URL`: `ARG VAR=` takes the SHA-256 of what `URL` serves
 - `# TRACK ARG VAR sha256:URL SUMS`: `ARG VAR=` takes the hash the checksums file at `SUMS` gives for the file `URL` names, in `sha256sum`'s form or BSD's
 - `# TRACK USES OWNER/REPO@REF`: each `uses:` of that repository's action, or of an action or reusable workflow in it, `OWNER/REPO` in any case, takes the commit the tag `REF` names now or, where there is no such tag, the commit its branch `REF` holds, dropping any comment after it, which would go stale; any other line holding `uses:` that names `OWNER/REPO`, such as a quoted one, fails the run
-- `# TRACK LOCK NAME [from=IMAGE:TAG] REGISTRY:SPEC...`: the lock `NAME`, `REGISTRY` one of `pypi`, `npm`, `debian` and `fedora` on each line, and each `SPEC` a package in its tool's own syntax, held back there by a version or range (*Holding a pin back*), with no space and never an option, a URL or a path (*Locking Python and npm tools*, *Locking distribution packages*)
+- `# TRACK LOCK NAME [from=IMAGE:TAG] REGISTRY:SPEC...`: the lock `NAME`, `REGISTRY` one of `pypi`, `npm`, `debian`, `ubuntu` and `fedora` on each line, and each `SPEC` a package in its tool's own syntax, held back there by a version or range (*Holding a pin back*), with no space and never an option, a URL or a path (*Locking Python and npm tools*, *Locking distribution packages*)
 
 `URL` and `SUMS` start `https://`, and curl and git fetch over https alone, redirects included.
 
@@ -394,7 +394,7 @@ ENV PATH=/opt/js/node_modules/.bin:$PATH
 
 ## Locking distribution packages
 
-A Dockerfile installs Debian or Fedora packages from a lock committed beside it, as it does Python and npm tools, so an uncached build installs what the lock holds rather than what the distribution serves that day. A `# TRACK LOCK` line naming `debian:` or `fedora:` packages locks what installing them in the image would add or upgrade, dependencies included and recommended or weak ones left out:
+A Dockerfile installs Debian, Ubuntu or Fedora packages from a lock committed beside it, as it does Python and npm tools, so an uncached build installs what the lock holds rather than what the distribution serves that day. A `# TRACK LOCK` line naming `debian:`, `ubuntu:` or `fedora:` packages locks what installing them in the image would add or upgrade, dependencies included and recommended or weak ones left out:
 
 ```dockerfile
 # TRACK FROM docker.io/library/debian:13
@@ -410,6 +410,8 @@ git=1:2.47.3-0+deb13u1 8c6b1e96b226211260d7814472215a8a1ed38ee37400c421d454391c1
 Each architecture's package database is copied out of that variant of the image without running it, and resolved in a container of the variant the Docker daemon runs, so neither needs emulation.
 
 A Debian lock resolves over HTTPS against the newest runs of snapshot.debian.org at least an hour old, of both `debian` and `debian-security`, since snapshot can list a run before it serves it; `apt-get update` checks the signatures of their indices, which give each SHA-256. apt is told to accept a run's indices once they expire, so over HTTP it could be handed an older index Debian signed. The lock's `snapshot.sources` names those runs, so a build still finds a version deb.debian.org has since replaced.
+
+An Ubuntu lock resolves the same way over HTTPS against snapshot.ubuntu.com as it was an hour before the upgrade. The service serves the archive as it was at any time from 1 March 2023, but as it is now for a time still to come, so a run an hour old no longer changes (snapshot.ubuntu.com, read 2026-12-13). One run holds every suite and architecture. The lock takes the components the image's own sources enable, `main`, `restricted`, `universe` and `multiverse`, and its suites save `-backports`, from which apt installs only when asked, with every phased update. Ubuntu's indices never expire, so over HTTP apt could be handed an older one Ubuntu signed. The lock's `snapshot.sources` names the run, so a build still finds a version the archive has since replaced.
 
 A Fedora lock resolves against Fedora's `fedora` and `updates` repositories, each package downloaded and its signature checked against a key the image trusts before it is hashed. The lock's `fedora.repo` names those repositories, with mirror lists of HTTPS mirrors alone, and Fedora's Updates Archive, which keeps every update Fedora has published, so a build still finds a version `updates` has since replaced.
 
@@ -459,6 +461,34 @@ RUN --network=none \
         "/lock/$TARGETARCH" - \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         /debs/*.deb
+```
+
+## Installing locked Ubuntu packages
+
+Ubuntu takes the same two stages, the second as for Debian. The first downloads from the image's own sources over HTTPS, which Ubuntu's archive serves too, where they still serve a version, and from snapshot.ubuntu.com where not. An image of Ubuntu 22.04 keeps its sources in `/etc/apt/sources.list` rather than `/etc/apt/sources.list.d/ubuntu.sources`:
+
+```dockerfile
+FROM docker.io/library/ubuntu@sha256:DIGEST AS debs
+
+SHELL ["/bin/bash", "-Eeuo", "pipefail", "-c"]
+
+ARG TARGETARCH
+
+WORKDIR /debs
+
+# ca-certificates, from the image's own sources over Ubuntu's signed http, so
+# the rest comes over https; nothing installed here reaches the image.
+# hadolint ignore=DL3008
+RUN --mount=type=bind,source=Dockerfile.lock/tools,target=/lock \
+    apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        ca-certificates \
+    && sed -i 's|http://|https://|' /etc/apt/sources.list.d/ubuntu.sources \
+    && cp /lock/snapshot.sources /etc/apt/sources.list.d/ \
+    && apt-get update \
+    && chown _apt . \
+    && cut -d ' ' -f 1 "/lock/$TARGETARCH" | xargs apt-get download -- \
+    && rm -rf /var/lib/apt/lists/*
 ```
 
 ## Installing locked Fedora packages
@@ -528,7 +558,7 @@ A pin is held back by narrowing its `# TRACK` line, with a comment above saying 
 # TRACK LOCK tools debian:git debian:jq=1.7.1-6+deb13u3 debian:libjq1=1.7.1-6+deb13u3
 ```
 
-A held Debian version is one the newest runs list or one the lock already holds: a line holding a version resolves against the runs the lock's `snapshot.sources` named too, and the new `snapshot.sources` keeps an older run only while a locked file comes from it. A version is therefore held before an upgrade replaces it, or after `make upgrade-discard` undoes one that did (*Upgrading the library*). apt takes an older version of a dependency only where it is held too, so a held package's dependencies that require its exact version, such as `jq`'s `libjq1`, are held on the same line. A Fedora spec giving a version or pattern resolves against the Updates Archive too, so an older version is still found.
+A held Debian or Ubuntu version is one the newest runs list or one the lock already holds: a line holding a version resolves against the runs the lock's `snapshot.sources` named too, and the new `snapshot.sources` keeps an older run only while a locked file comes from it. A version is therefore held before an upgrade replaces it, or after `make upgrade-discard` undoes one that did (*Upgrading the library*). apt takes an older version of a dependency only where it is held too, so a held package's dependencies that require its exact version, such as `jq`'s `libjq1`, are held on the same line. A Fedora spec giving a version or pattern resolves against the Updates Archive too, so an older version is still found.
 
 A value edited by hand, in the file or its lock, builds as committed until the next upgrade rewrites it. A lock with settings of its own, such as an npm `overrides` entry or a pip `--extra-index-url` line, has no `# TRACK LOCK` line, since an upgrade rebuilds a tracked lock whole and keeps nothing else of it; `docker/upgrade` then neither reads nor writes its directory.
 
