@@ -46,12 +46,43 @@ passes() {
     check b true
     finish
 }
+said() {
+    check a true
+    check a true
+    check a printf '\n\nx\n\n'
+    check a true
+    say 'heading %d' 2
+    check a true
+    check b sh -c 'echo out; echo err >&2; exit 1'
+    finish
+}
 EOF
 
-# Every check runs, and each failed name is given once, in the order it first
-# failed.
-test_check check-fails 1 after 'lint: failed: a c' env -C "$t" "$driver" checks
-test_check check-passes 0 '' '' env -C "$t" "$driver" passes
+# Every check runs and says whether it passed, and each failed name is given
+# once at the end, in the order it first failed.
+test_check check-fails 1 after 'lint:   a failed
+lint:   b ok
+lint:   c failed
+lint:   a failed
+lint: failed: a c' env -C "$t" "$driver" checks
+test_check check-passes 0 '' 'lint:   b ok' env -C "$t" "$driver" passes
+
+# A status line the same as the one just before it is left out, unless what a
+# command printed or a heading came between; what a command prints, on stdout
+# or stderr, is set apart by one blank line on each side.
+test_check check-said 1 '' 'lint:   a ok
+
+x
+
+lint:   a ok
+lint: heading 2
+lint:   a ok
+lint:   b failed
+
+out
+err
+
+lint: failed: b' env -C "$t" "$driver" said
 
 t=$(tree shebang)
 echo '# shellcheck shell=bash' >"$t/bin/settings"
