@@ -68,6 +68,19 @@ jobs:
         run: |
           docker/build dev --push
     timeout-minutes: 15
+  pins:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check pins are reachable
+        run: |
+          github/pins-reachable .github/workflows/*.yml github/review.yml
+    timeout-minutes: 5
 name: CI
 "on":
   pull_request:
