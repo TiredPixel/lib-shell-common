@@ -14,8 +14,9 @@ source "$root/test/helpers"
 # shellcheck source=test/fixtures/project/submodules
 source "$root/test/fixtures/project/submodules"
 
-# shellcheck disable=SC2119 # No key beyond its defaults.
-test_git_sandbox
+# With protocol.allow=always, as a user may set, git fetches a submodule over
+# ftp:// too, so only the README's own settings refuse the library over it.
+test_git_sandbox protocol.allow=always
 
 # Writes to $1/Makefile empty build, format and test targets, then the README's
 # make blocks holding each line after it, in turn, and commits it with a
@@ -103,6 +104,18 @@ git clone -q "$w/app" "$w/clone"
 ok fresh "$w/clone" upgrade-pre
 [ -e "$w/clone/lib/shell-common/upgrade.mk" ] ||
     test_fail fresh "the library is not checked out"
+
+# It refuses to fetch the library unencrypted.
+for url in http://127.0.0.1:9/lib git://127.0.0.1:9/lib ftp://127.0.0.1:9/lib; do
+    clone=$w/clone-${url%%:*}
+    git clone -q "$w/app" "$clone"
+    git -C "$clone" config -f .gitmodules submodule.lib/shell-common.url "$url"
+    if make -s -C "$clone" upgrade-pre >"$test_tmp/out" 2>&1; then
+        test_fail "fresh $url" "upgrade-pre passed"
+    fi
+    grep -qF "transport '${url%%:*}' not allowed" "$test_tmp/out" ||
+        test_fail "fresh $url" "not refused: $(<"$test_tmp/out")"
+done
 
 # upgrade-pre passes over a submodule a sweep has moved, then moves the library.
 upcommit lib on

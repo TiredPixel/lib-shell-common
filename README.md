@@ -161,10 +161,11 @@ A repository's `Makefile` takes these targets from the library's `upgrade.mk` th
 UPGRADE_STEPS = upgrade-providers
 
 # Checks the library out on a fresh clone, since make first runs the rule for an
-# included file that is missing. Under make -B, which runs it every time, the
+# included file that is missing. The -c settings refuse to fetch it unencrypted,
+# as the library's own scripts do. Under make -B, which runs it every time, the
 # test leaves a checkout already there alone.
 lib/shell-common/upgrade.mk:
-	test -e lib/shell-common/.git || git submodule update --init lib/shell-common
+	test -e lib/shell-common/.git || git -c protocol.http.allow=never -c protocol.git.allow=never -c protocol.ftp.allow=never submodule update --init lib/shell-common
 include lib/shell-common/upgrade.mk
 upgrade-providers:
 	lib/shell-common/terraform/upgrade linux_amd64 darwin_arm64
