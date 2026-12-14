@@ -69,10 +69,12 @@ check() {
 }
 
 # Pass: the repository in any case, an action in it, a trailing comment, a
-# submodule on its remote's default branch and other repositories' lines.
+# submodule on its remote's default branch, other repositories' lines, a
+# comment naming it and an escape in a value not opened on that line.
 pin s "file://$w/o/s.git" "$s"
 check pass 0 '' '' '# TRACK USES o/a@v1' "- uses: o/a@$c1" \
-    "  uses: O/A/sub@$init # v1" '- uses: o/b@main'
+    "  uses: O/A/sub@$init # v1" '- uses: o/b@main' "  # o/a@$fork" \
+    '- run: echo "a\nb"'
 
 check fork 1 "wf.yml:2: $fork is not on o/a@v1" '' \
     '# TRACK USES o/a@v1' "- uses: o/a@$fork"
@@ -86,8 +88,15 @@ check branch 0 '' '' '# TRACK USES o/a@main' "- uses: o/a@$c2"
 check name 1 'wf.yml:2: o/a is not pinned by full commit id' '' \
     '# TRACK USES o/a@v1' '- uses: o/a@v1'
 
-check quoted 1 'wf.yml:2: a uses: of o/a in a form this cannot read' '' \
-    '# TRACK USES o/a@v1' "- uses: \"o/a@$c1\""
+# Any other line naming the repository, and any opening a double-quoted value
+# holding an escape, may be a uses: of it in another of YAML's forms.
+unread=$(printf 'wf.yml:%s: a line this cannot read, which may use o/a\n' \
+    2 3 4 5 6 8 10 11 12 13 14)
+check forms 1 "$unread" '' '# TRACK USES o/a@v1' "- uses: \"o/a@$c1\"" \
+    "- \"uses\": o/a@$fork" "- 'uses': o/a@$fork" "- uses : o/a@$fork" \
+    "- uses: \"\\x6f/a@$fork\"" '- uses: >-' "    o/a@$fork" '- ? uses' \
+    "  : o/a@$fork" "- &p uses: o/a@$fork" "  uses: !!str o/a@$fork" \
+    "- {\"uses\":\"\\x6f/a@$fork\"}" "- uses: o/a.git@$fork"
 
 check missing 1 '' \
     'github/pins-reachable: wf.yml: o/a has no tag or branch v9' \

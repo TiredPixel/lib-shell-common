@@ -4,11 +4,13 @@
 # moved to a commit only a fork holds shows reviewers just an id, naming each
 # such pin on stdout. In each FILE, each uses: of a repository a # TRACK USES
 # OWNER/REPO@REF line names must pin by full commit id an ancestor of REF, taken
-# as docker/upgrade takes it. Each submodule the repository holding the current
-# directory records in HEAD must be pinned to a commit on the default branch of
-# the URL .gitmodules gives it, a relative one resolved against the remote
-# clone.defaultRemoteName names, origin by default; a nested submodule is left
-# alone, since the commit its parent pins fixes it. Only each tracked ref's
+# as docker/upgrade takes it, and no other line but a comment may name the
+# repository or open a double-quoted value holding an escape, since such a line
+# may be a uses: this cannot read. Each submodule the repository holding the
+# current directory records in HEAD must be pinned to a commit on the default
+# branch of the URL .gitmodules gives it, a relative one resolved against the
+# remote clone.defaultRemoteName names, origin by default; a nested submodule is
+# left alone, since the commit its parent pins fixes it. Only each tracked ref's
 # commits are fetched, so a commit no fetched ref reaches is absent. GH_TOKEN,
 # where set, authenticates each fetch from https://github.com/, a submodule's
 # git@github.com: URL fetched there too, for private repositories.
@@ -82,12 +84,19 @@ for file; do
         fi
         fetch "$url" "$full"
         re="^[[:space:]]*(- +)?uses:[[:space:]]+${repo//./\\.}(/[^@[:space:]]*)?@([^[:space:]]*)"
-        named="^[[:space:]]*([^#[:space:]].*)?uses:(.*[^[:alnum:]_.-])?${repo//./\\.}([^[:alnum:]_.-]|$)"
+        # Any other line naming it, with or without the .git GitHub also takes,
+        # and any opening a double-quoted value holding an escape, which can
+        # spell its name, may be a uses: of it in another of YAML's forms, or
+        # continue one begun on the line before.
+        named="(^|[^[:alnum:]_.-])${repo//./\\.}(\.git)?([^[:alnum:]_.-]|$)|(^[[:space:]]*|[-?][[:space:]]+|[[{,:][[:space:]]*)([&!][^[:space:]]+[[:space:]]+)*\"[^\"]*\\\\"
         # OWNER/REPO in any case, as GitHub reads it.
         shopt -s nocasematch
         for i in "${!lines[@]}"; do
             at="$file:$((i + 1)):"
-            if [[ ${lines[i]} =~ $re ]]; then
+            # A comment, the # TRACK line among them, uses nothing.
+            if [[ ${lines[i]} =~ ^[[:space:]]*# ]]; then
+                continue
+            elif [[ ${lines[i]} =~ $re ]]; then
                 sha=${BASH_REMATCH[3]}
                 if [[ ! $sha =~ ^[0-9a-f]{40}$ ]]; then
                     echo "$at $repo is not pinned by full commit id"
@@ -97,7 +106,7 @@ for file; do
                     bad=1
                 fi
             elif [[ ${lines[i]} =~ $named ]]; then
-                echo "$at a uses: of $repo in a form this cannot read"
+                echo "$at a line this cannot read, which may use $repo"
                 bad=1
             fi
         done

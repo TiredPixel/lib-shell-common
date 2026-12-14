@@ -424,10 +424,13 @@ for file; do
                 $2 == "refs/heads/" r || $2 == "refs/tags/" r ||
                     $2 == "refs/tags/" r "^{}" { v = $1 } END { print v }') sep=@
             re="[[:space:]]*(- +)?uses:[[:space:]]+${w[1]%@*}(/[^@[:space:]]*)?"
-            # Any other uses: line naming it, such as a quoted one, would keep
-            # its pin.
+            # Any other line naming it, with or without the .git GitHub also
+            # takes, and any opening a double-quoted value holding an escape,
+            # which can spell its name, may be a uses: of it in another of
+            # YAML's forms, or continue one begun on the line before, which
+            # would keep its pin.
             repo=${w[1]%@*}
-            named="^[[:space:]]*([^#[:space:]].*)?uses:(.*[^[:alnum:]_.-])?${repo//./\\.}([^[:alnum:]_.-]|$)"
+            named="(^|[^[:alnum:]_.-])${repo//./\\.}(\.git)?([^[:alnum:]_.-]|$)|(^[[:space:]]*|[-?][[:space:]]+|[[{,:][[:space:]]*)([&!][^[:space:]]+[[:space:]]+)*\"[^\"]*\\\\"
             ;;
         "LOCK "*)
             set -- "${w[@]:2}"
@@ -485,7 +488,9 @@ for file; do
                 lines[i]=${BASH_REMATCH[1]}$sep$value${BASH_REMATCH[-1]} hit=1
                 # A comment after it, such as a version, would go stale.
                 [ "${w[0]}" != USES ] || lines[i]=${BASH_REMATCH[1]}$sep$value
-            elif [ -n "$named" ] && [[ ${lines[i]} =~ $named ]]; then
+            # A comment, the # TRACK line among them, pins nothing.
+            elif [ -n "$named" ] && [[ ! ${lines[i]} =~ ^[[:space:]]*# ]] &&
+                [[ ${lines[i]} =~ $named ]]; then
                 die "# TRACK $t cannot re-pin line $((i + 1))"
             fi
         done

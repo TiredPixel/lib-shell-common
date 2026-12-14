@@ -59,8 +59,9 @@ topic() {
     printf 'lib\n' >"$w/app/.projects"
 }
 
-# On a feature branch, each submodule follows its own default branch rather than
-# one named for the parent's.
+# On a feature branch, each submodule of the parent follows its own default
+# branch rather than one named for the parent's, and deep, inside lib, which
+# no commit of app's can record a move of, takes the commit lib records.
 fixture
 topic
 rm -- "$w/app/.projects"
@@ -72,9 +73,35 @@ expect feature "app's branch" "$(branch_of "$w/app")" topic
 expect feature "lib's branch" "$(branch_of "$w/app/lib")" release/x
 expect feature "lib's commit" "$(head_of "$w/app/lib")" \
     "$(git -C "$w/lib.git" rev-parse release/x)"
-expect feature "deep's branch" "$(branch_of "$w/app/lib/deep")" trunk
+expect feature "deep's branch" "$(branch_of "$w/app/lib/deep")" detached
 expect feature "deep's commit" "$(head_of "$w/app/lib/deep")" \
+    "$(recorded "$w/app/lib" deep)"
+
+# A listed project's own submodule follows its own default branch, and one
+# inside that takes the commit its parent records; .projects's last line needs
+# no newline.
+fixture
+topic
+printf lib >"$w/app/.projects"
+mkrepo deeper trunk
+upadd deep deeper
+git -C "$w/lib.up/deep" pull -q
+git -C "$w/lib.up" commit -q -am "record deep"
+git -C "$w/lib.up" push -q
+upcommit deeper deeper2
+run
+expect listed-nested status "$rc" 0
+expect listed-nested "deep's branch" "$(branch_of "$w/app/lib/deep")" trunk
+expect listed-nested "deep's commit" "$(head_of "$w/app/lib/deep")" \
     "$(git -C "$w/deep.git" rev-parse trunk)"
+expect listed-nested "deeper's branch" \
+    "$(branch_of "$w/app/lib/deep/deeper")" detached
+expect listed-nested "deeper's commit" \
+    "$(head_of "$w/app/lib/deep/deeper")" \
+    "$(recorded "$w/app/lib/deep" deeper)"
+[ "$(head_of "$w/app/lib/deep/deeper")" != \
+    "$(git -C "$w/deeper.git" rev-parse trunk)" ] ||
+    test_fail listed-nested "deeper moved: $(output)"
 
 # On a feature branch, commits its upstream holds that it lacks are refused
 # before anything moves.
@@ -230,15 +257,19 @@ expect added "extra's commit" "$(head_of "$w/app/extra")" \
     "$(git -C "$w/extra.git" rev-parse trunk)"
 
 # A submodule added inside a submodule upstream is initialised by its parent's
-# step of the sweep, before the sweep descends into it.
+# step of the sweep, before the sweep descends into it, at the commit its
+# parent records.
 fixture
 mkrepo more trunk
 upadd lib more
+upcommit more more2
 run
 expect nested-added status "$rc" 0
-expect nested-added "more's branch" "$(branch_of "$w/app/lib/more")" trunk
 expect nested-added "more's commit" "$(head_of "$w/app/lib/more")" \
-    "$(git -C "$w/more.git" rev-parse trunk)"
+    "$(recorded "$w/app/lib" more)"
+[ "$(head_of "$w/app/lib/more")" != \
+    "$(git -C "$w/more.git" rev-parse trunk)" ] ||
+    test_fail nested-added "more moved: $(output)"
 
 # A parent branch with no upstream, as one made for the sweep, is fast-forwarded
 # to origin's default branch and goes on to move the submodules.
@@ -327,6 +358,9 @@ git clone -q --bare "$w/deeper.git" "$w/deeper2.git"
 git -C "$w/deep.up" config -f .gitmodules submodule.deeper.url "$w/deeper2.git"
 git -C "$w/deep.up" commit -q -am "move deeper"
 git -C "$w/deep.up" push -q
+git -C "$w/lib.up/deep" pull -q
+git -C "$w/lib.up" commit -q -am "move deep"
+git -C "$w/lib.up" push -q
 run
 expect_failure kept
 grep -qxF "project/submodule-init: \
@@ -436,6 +470,21 @@ upcommit lib lib2
 run
 expect_failure sub-diverged
 
+# A listed project spelt otherwise, as git takes it, is listed all the same.
+fixture
+topic
+printf './lib/\n' >"$w/app/.projects"
+upcommit deep deep2
+run
+expect listed-spelt status "$rc" 0
+expect listed-spelt "deep's commit" "$(head_of "$w/app/lib/deep")" \
+    "$(git -C "$w/deep.git" rev-parse trunk)"
+run --hold lib
+expect_failure hold-listed-spelt
+grep -qxF "project/upgrade-pull: lib: listed in .projects, whose release \
+moves it" "$w/err" ||
+    test_fail hold-listed-spelt "stderr lacks the refusal: $(output)"
+
 # A listed project's own fetch, here rewritten to http://, is refused rather than
 # made unencrypted.
 fixture
@@ -462,8 +511,10 @@ expect hold "app's commit" "$(head_of "$w/app")" \
 expect hold "lib's commit" "$(head_of "$w/app/lib")" "$before_lib"
 expect hold "deep's commit" "$(head_of "$w/app/lib/deep")" "$before_deep"
 
-# A nested submodule is held by its path from the top, its parent moving.
+# A listed project's own submodule is held by its path from the top, its parent
+# moving.
 fixture
+topic
 upcommit lib lib2
 upcommit deep deep2
 before_deep=$(head_of "$w/app/lib/deep")
@@ -474,15 +525,19 @@ expect hold-nested "lib's commit" "$(head_of "$w/app/lib")" \
 expect hold-nested "deep's commit" "$(head_of "$w/app/lib/deep")" \
     "$before_deep"
 
-# A PATH that is not a checked-out submodule's root, written exactly, or that
-# .projects lists, stops the run before anything moves.
-for p in lib/ . lib/missing listed; do
+# A PATH that is not a checked-out submodule's root, written exactly, that
+# .projects lists, or inside a submodule it does not list, stops the run before
+# anything moves.
+for p in lib/ . lib/missing listed lib/deep; do
     fixture
     message="$p: not a checked-out submodule"
     if [ "$p" = listed ]; then
         topic
         p=lib
         message="lib: listed in .projects, whose release moves it"
+    elif [ "$p" = lib/deep ]; then
+        message="lib/deep: inside a submodule .projects does not list, whose \
+own commit pins it"
     fi
     upcommit app app2
     upcommit lib lib2
@@ -496,6 +551,63 @@ for p in lib/ . lib/missing listed; do
     grep -qxF "project/upgrade-pull: $message" "$w/err" ||
         test_fail "hold-path-$p" "stderr lacks the refusal: $(output)"
 done
+
+# The .projects the repository fast-forwards to sets which submodules move: deep
+# moves once it lists lib, and takes the commit lib records once it no longer
+# does.
+fixture
+printf 'lib\n' >"$w/app.up/.projects"
+git -C "$w/app.up" add .projects
+git -C "$w/app.up" commit -q -m "list lib"
+git -C "$w/app.up" push -q
+upcommit deep deep2
+run
+expect projects-added status "$rc" 0
+expect projects-added "deep's commit" "$(head_of "$w/app/lib/deep")" \
+    "$(git -C "$w/deep.git" rev-parse trunk)"
+git -C "$w/app.up" rm -q .projects
+git -C "$w/app.up" commit -q -m "list nothing"
+git -C "$w/app.up" push -q
+run
+expect projects-dropped status "$rc" 0
+expect projects-dropped "deep's commit" "$(head_of "$w/app/lib/deep")" \
+    "$(recorded "$w/app/lib" deep)"
+
+# A held PATH inside a project the .projects the repository fast-forwards to no
+# longer lists stops the run before any submodule moves.
+fixture
+printf 'lib\n' >"$w/app.up/.projects"
+git -C "$w/app.up" add .projects
+git -C "$w/app.up" commit -q -m "list lib"
+git -C "$w/app.up" push -q
+git -C "$w/app" pull -q
+git -C "$w/app.up" rm -q .projects
+git -C "$w/app.up" commit -q -m "list nothing"
+git -C "$w/app.up" push -q
+upcommit lib lib2
+before_lib=$(head_of "$w/app/lib")
+run --hold lib/deep
+expect_failure hold-unlisted
+expect hold-unlisted "lib's commit" "$(head_of "$w/app/lib")" "$before_lib"
+grep -qxF "project/upgrade-pull: lib/deep: inside a submodule .projects does \
+not list, whose own commit pins it" "$w/err" ||
+    test_fail hold-unlisted "stderr lacks the refusal: $(output)"
+
+# A held PATH the .projects the repository fast-forwards to lists stops the run
+# before any submodule moves.
+fixture
+printf 'lib\n' >"$w/app.up/.projects"
+git -C "$w/app.up" add .projects
+git -C "$w/app.up" commit -q -m "list lib"
+git -C "$w/app.up" push -q
+upcommit lib lib2
+before_lib=$(head_of "$w/app/lib")
+run --hold lib
+expect_failure hold-listed
+expect hold-listed "lib's commit" "$(head_of "$w/app/lib")" "$before_lib"
+grep -qxF "project/upgrade-pull: lib: listed in .projects, whose release \
+moves it" "$w/err" ||
+    test_fail hold-listed "stderr lacks the refusal: $(output)"
 
 # Under clone.defaultRemoteName, the clones and their submodules take that name
 # for their remote, and the sweep follows it.
@@ -511,7 +623,7 @@ expect remote-named "app's commit" "$(head_of "$w/app")" \
 expect remote-named "lib's commit" "$(head_of "$w/app/lib")" \
     "$(git -C "$w/lib.git" rev-parse release/x)"
 expect remote-named "deep's commit" "$(head_of "$w/app/lib/deep")" \
-    "$(git -C "$w/deep.git" rev-parse trunk)"
+    "$(recorded "$w/app/lib" deep)"
 
 # A URL .gitmodules drops is never fetched from, whichever remote the sync
 # writes the new one to: the sweep moves lib from the new URL, or refuses it.
