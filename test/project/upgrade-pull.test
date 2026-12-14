@@ -578,6 +578,22 @@ grep -qxF "project/upgrade-pull: lib/deep: inside a submodule .projects does \
 not list, whose own commit pins it" "$w/err" ||
     test_fail hold-unlisted "stderr lacks the refusal: $(output)"
 
+# A held PATH the .projects the repository fast-forwards to lists stops the run
+# before any submodule moves.
+fixture
+printf 'lib\n' >"$w/app.up/.projects"
+git -C "$w/app.up" add .projects
+git -C "$w/app.up" commit -q -m "list lib"
+git -C "$w/app.up" push -q
+upcommit lib lib2
+before_lib=$(head_of "$w/app/lib")
+run --hold lib
+expect_failure hold-listed
+expect hold-listed "lib's commit" "$(head_of "$w/app/lib")" "$before_lib"
+grep -qxF "project/upgrade-pull: lib: listed in .projects, whose release \
+moves it" "$w/err" ||
+    test_fail hold-listed "stderr lacks the refusal: $(output)"
+
 # Under clone.defaultRemoteName, the clones and their submodules take that name
 # for their remote, and the sweep follows it.
 test_git_sandbox clone.defaultRemoteName=up
