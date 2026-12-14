@@ -3,7 +3,8 @@
 # Runs a driver named lint that sources shell/collect and a bin/settings
 # defining set_none and set_fails, defines its own listers and collects its
 # arguments in a function run under ||, where errexit is off as in a hook run
-# through check, printing what it read one element per line.
+# through check, printing what it read one element per line; with READ=reserved
+# it collects into a name of collect's own instead.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -29,7 +30,10 @@ read_set() {
     collect got "\$@"
     printf '%s\n' "\${got[@]}"
 }
-read_set "\$@" || exit 5
+reserved() {
+    collect collect_out two
+}
+"\${READ:-read_set}" "\$@" || exit 5
 EOF
 chmod +x -- "$driver"
 
@@ -46,5 +50,9 @@ test_check settings-fails 1 '' \
     "$driver" set_fails
 # The lister runs in a subshell, so what it sets stays there.
 test_check isolated 1 '' 'lint: leaky names nothing' "$driver" leaky
+# collect's own locals start collect_, so such a name would fill one of them.
+test_check reserved 1 '' \
+    'lint: collect cannot fill collect_out, a name of its own' \
+    env READ=reserved "$driver"
 
 test_finish
