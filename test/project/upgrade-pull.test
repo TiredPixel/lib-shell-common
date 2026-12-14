@@ -479,6 +479,11 @@ run
 expect listed-spelt status "$rc" 0
 expect listed-spelt "deep's commit" "$(head_of "$w/app/lib/deep")" \
     "$(git -C "$w/deep.git" rev-parse trunk)"
+run --hold lib
+expect_failure hold-listed-spelt
+grep -qxF "project/upgrade-pull: lib: listed in .projects, whose release \
+moves it" "$w/err" ||
+    test_fail hold-listed-spelt "stderr lacks the refusal: $(output)"
 
 # A listed project's own fetch, here rewritten to http://, is refused rather than
 # made unencrypted.

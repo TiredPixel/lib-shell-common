@@ -56,7 +56,7 @@ parents() {
 # and holding it elsewhere would leave a commit nothing can record.
 hold_projects() {
     local parent
-    if [ -f "$top/.projects" ] && grep -qxF -- "$1" "$top/.projects"; then
+    if printf %s "$PROJECT_PARENTS" | grep -qxF -- "$top/$1"; then
         echo "$prog: $1: listed in .projects, whose release moves it" >&2
         exit 1
     fi
