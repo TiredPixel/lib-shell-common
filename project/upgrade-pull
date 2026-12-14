@@ -40,10 +40,12 @@ parents() {
     PROJECT_PARENTS=$top$'\n'
     if [ -f "$top/.projects" ]; then
         # Read as project/each-without-project reads it, a last line with no
-        # newline included.
+        # newline included, and each path spelt as git spells $toplevel, as
+        # lib for ./lib or lib/, which git takes alike.
         mapfile -t projects <"$top/.projects"
         for p in "${projects[@]}"; do
-            [ -z "$p" ] || PROJECT_PARENTS+=$top/$p$'\n'
+            [ -z "$p" ] ||
+                PROJECT_PARENTS+=$(realpath -m -s -- "$top/$p")$'\n'
         done
     fi
 }

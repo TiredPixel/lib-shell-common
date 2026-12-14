@@ -470,6 +470,16 @@ upcommit lib lib2
 run
 expect_failure sub-diverged
 
+# A listed project spelt otherwise, as git takes it, is listed all the same.
+fixture
+topic
+printf './lib/\n' >"$w/app/.projects"
+upcommit deep deep2
+run
+expect listed-spelt status "$rc" 0
+expect listed-spelt "deep's commit" "$(head_of "$w/app/lib/deep")" \
+    "$(git -C "$w/deep.git" rev-parse trunk)"
+
 # A listed project's own fetch, here rewritten to http://, is refused rather than
 # made unencrypted.
 fixture
