@@ -33,24 +33,41 @@ export -f git
 
 top=$(git rev-parse --show-toplevel)
 
-# The repository and each listed project, whose commits record a move of their
-# own submodules.
-export PROJECT_PARENTS=$top$'\n'
-if [ -f "$top/.projects" ]; then
-    # Read as project/each-without-project reads it, a last line with no
-    # newline included.
-    mapfile -t projects <"$top/.projects"
-    for p in "${projects[@]}"; do
-        [ -z "$p" ] || PROJECT_PARENTS+=$top/$p$'\n'
-    done
-fi
+# Sets PROJECT_PARENTS to the repository and each listed project, whose commits
+# record a move of their own submodules.
+parents() {
+    local p projects
+    PROJECT_PARENTS=$top$'\n'
+    if [ -f "$top/.projects" ]; then
+        # Read as project/each-without-project reads it, a last line with no
+        # newline included.
+        mapfile -t projects <"$top/.projects"
+        for p in "${projects[@]}"; do
+            [ -z "$p" ] || PROJECT_PARENTS+=$top/$p$'\n'
+        done
+    fi
+}
+
+# Refuses a held PATH $1 whose parent is neither the repository nor a listed
+# project, since a deeper one is checked out at the commit its parent records,
+# and holding it elsewhere would leave a commit nothing can record.
+hold_parent() {
+    local parent
+    parent=$(git -C "$top/$1" rev-parse --show-superproject-working-tree)
+    if ! printf %s "$PROJECT_PARENTS" | grep -qxF -- "$parent"; then
+        echo "$prog: $1: inside a submodule .projects does not list," \
+            "whose own commit pins it" >&2
+        exit 1
+    fi
+}
+
+export PROJECT_PARENTS
+parents
 
 # Each PATH, from the top, names a checked-out submodule's root exactly, so a
 # mistyped one holds nothing back unseen, and no project .projects lists, since
-# its release moves it with the repository. Its parent is the repository or a
-# listed project, since a deeper one is checked out at the commit its parent
-# records, and holding it elsewhere would leave a commit nothing can record.
-# Checked before anything moves.
+# its release moves it with the repository, and passes hold_parent. Checked
+# before anything moves.
 export PROJECT_HOLD=
 for p in "${hold[@]}"; do
     if [ "$(git -C "$top/$p" rev-parse --show-toplevel)" != "$top/$p" ] ||
@@ -63,12 +80,7 @@ for p in "${hold[@]}"; do
         echo "$prog: $p: listed in .projects, whose release moves it" >&2
         exit 1
     fi
-    parent=$(git -C "$top/$p" rev-parse --show-superproject-working-tree)
-    if ! printf %s "$PROJECT_PARENTS" | grep -qxF -- "$parent"; then
-        echo "$prog: $p: inside a submodule .projects does not list," \
-            "whose own commit pins it" >&2
-        exit 1
-    fi
+    hold_parent "$p"
     PROJECT_HOLD+=$top/$p$'\n'
 done
 
@@ -101,6 +113,12 @@ if git rev-parse -q --verify '@{upstream}' >/dev/null; then
 else
     git merge --ff-only "refs/remotes/$origin/HEAD"
 fi
+# The repository's new .projects may list other projects, so each held PATH is
+# checked against it again before any submodule moves.
+parents
+for p in "${hold[@]}"; do
+    hold_parent "$p"
+done
 "$dir/submodule-init"
 
 # A listed project takes the sweep's branch, ready for a pull request. One only

@@ -537,6 +537,47 @@ own commit pins it"
         test_fail "hold-path-$p" "stderr lacks the refusal: $(output)"
 done
 
+# The .projects the repository fast-forwards to sets which submodules move: deep
+# moves once it lists lib, and takes the commit lib records once it no longer
+# does.
+fixture
+printf 'lib\n' >"$w/app.up/.projects"
+git -C "$w/app.up" add .projects
+git -C "$w/app.up" commit -q -m "list lib"
+git -C "$w/app.up" push -q
+upcommit deep deep2
+run
+expect projects-added status "$rc" 0
+expect projects-added "deep's commit" "$(head_of "$w/app/lib/deep")" \
+    "$(git -C "$w/deep.git" rev-parse trunk)"
+git -C "$w/app.up" rm -q .projects
+git -C "$w/app.up" commit -q -m "list nothing"
+git -C "$w/app.up" push -q
+run
+expect projects-dropped status "$rc" 0
+expect projects-dropped "deep's commit" "$(head_of "$w/app/lib/deep")" \
+    "$(recorded "$w/app/lib" deep)"
+
+# A held PATH inside a project the .projects the repository fast-forwards to no
+# longer lists stops the run before any submodule moves.
+fixture
+printf 'lib\n' >"$w/app.up/.projects"
+git -C "$w/app.up" add .projects
+git -C "$w/app.up" commit -q -m "list lib"
+git -C "$w/app.up" push -q
+git -C "$w/app" pull -q
+git -C "$w/app.up" rm -q .projects
+git -C "$w/app.up" commit -q -m "list nothing"
+git -C "$w/app.up" push -q
+upcommit lib lib2
+before_lib=$(head_of "$w/app/lib")
+run --hold lib/deep
+expect_failure hold-unlisted
+expect hold-unlisted "lib's commit" "$(head_of "$w/app/lib")" "$before_lib"
+grep -qxF "project/upgrade-pull: lib/deep: inside a submodule .projects does \
+not list, whose own commit pins it" "$w/err" ||
+    test_fail hold-unlisted "stderr lacks the refusal: $(output)"
+
 # Under clone.defaultRemoteName, the clones and their submodules take that name
 # for their remote, and the sweep follows it.
 test_git_sandbox clone.defaultRemoteName=up
