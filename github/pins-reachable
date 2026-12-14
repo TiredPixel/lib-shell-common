@@ -84,10 +84,11 @@ for file; do
         fi
         fetch "$url" "$full"
         re="^[[:space:]]*(- +)?uses:[[:space:]]+${repo//./\\.}(/[^@[:space:]]*)?@([^[:space:]]*)"
-        # Any other line naming it, and any opening a double-quoted value
-        # holding an escape, which can spell its name, may be a uses: of it in
-        # another of YAML's forms, or continue one begun on the line before.
-        named="(^|[^[:alnum:]_.-])${repo//./\\.}([^[:alnum:]_.-]|$)|(^[[:space:]]*|[-?][[:space:]]+|[[{,:][[:space:]]*)([&!][^[:space:]]+[[:space:]]+)*\"[^\"]*\\\\"
+        # Any other line naming it, with or without the .git GitHub also takes,
+        # and any opening a double-quoted value holding an escape, which can
+        # spell its name, may be a uses: of it in another of YAML's forms, or
+        # continue one begun on the line before.
+        named="(^|[^[:alnum:]_.-])${repo//./\\.}(\.git)?([^[:alnum:]_.-]|$)|(^[[:space:]]*|[-?][[:space:]]+|[[{,:][[:space:]]*)([&!][^[:space:]]+[[:space:]]+)*\"[^\"]*\\\\"
         # OWNER/REPO in any case, as GitHub reads it.
         shopt -s nocasematch
         for i in "${!lines[@]}"; do

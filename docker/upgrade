@@ -424,12 +424,13 @@ for file; do
                 $2 == "refs/heads/" r || $2 == "refs/tags/" r ||
                     $2 == "refs/tags/" r "^{}" { v = $1 } END { print v }') sep=@
             re="[[:space:]]*(- +)?uses:[[:space:]]+${w[1]%@*}(/[^@[:space:]]*)?"
-            # Any other line naming it, and any opening a double-quoted value
-            # holding an escape, which can spell its name, may be a uses: of
-            # it in another of YAML's forms, or continue one begun on the line
-            # before, which would keep its pin.
+            # Any other line naming it, with or without the .git GitHub also
+            # takes, and any opening a double-quoted value holding an escape,
+            # which can spell its name, may be a uses: of it in another of
+            # YAML's forms, or continue one begun on the line before, which
+            # would keep its pin.
             repo=${w[1]%@*}
-            named="(^|[^[:alnum:]_.-])${repo//./\\.}([^[:alnum:]_.-]|$)|(^[[:space:]]*|[-?][[:space:]]+|[[{,:][[:space:]]*)([&!][^[:space:]]+[[:space:]]+)*\"[^\"]*\\\\"
+            named="(^|[^[:alnum:]_.-])${repo//./\\.}(\.git)?([^[:alnum:]_.-]|$)|(^[[:space:]]*|[-?][[:space:]]+|[[{,:][[:space:]]*)([&!][^[:space:]]+[[:space:]]+)*\"[^\"]*\\\\"
             ;;
         "LOCK "*)
             set -- "${w[@]:2}"

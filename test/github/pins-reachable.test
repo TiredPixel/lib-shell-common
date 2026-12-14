@@ -91,12 +91,12 @@ check name 1 'wf.yml:2: o/a is not pinned by full commit id' '' \
 # Any other line naming the repository, and any opening a double-quoted value
 # holding an escape, may be a uses: of it in another of YAML's forms.
 unread=$(printf 'wf.yml:%s: a line this cannot read, which may use o/a\n' \
-    2 3 4 5 6 8 10 11 12 13)
+    2 3 4 5 6 8 10 11 12 13 14)
 check forms 1 "$unread" '' '# TRACK USES o/a@v1' "- uses: \"o/a@$c1\"" \
     "- \"uses\": o/a@$fork" "- 'uses': o/a@$fork" "- uses : o/a@$fork" \
     "- uses: \"\\x6f/a@$fork\"" '- uses: >-' "    o/a@$fork" '- ? uses' \
     "  : o/a@$fork" "- &p uses: o/a@$fork" "  uses: !!str o/a@$fork" \
-    "- {\"uses\":\"\\x6f/a@$fork\"}"
+    "- {\"uses\":\"\\x6f/a@$fork\"}" "- uses: o/a.git@$fork"
 
 check missing 1 '' \
     'github/pins-reachable: wf.yml: o/a has no tag or branch v9' \

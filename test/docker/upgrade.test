@@ -210,7 +210,8 @@ EOF
 # double-quoted value holding an escape, may be a uses: of it in another of
 # YAML's forms.
 for form in '- uses: "o/a@v0"' '- "uses": o/a@v0' '- uses : o/a@v0' \
-    '    o/a@v0' '- uses: "\x6f/a@v0"' '- {"uses":"\x6f/a@v0"}'; do
+    '    o/a@v0' '- uses: "\x6f/a@v0"' '- {"uses":"\x6f/a@v0"}' \
+    '- uses: o/a.git@v0'; do
     printf '%s\n' "# TRACK USES o/a@v1" "# o/a@v0" "- uses: o/a@v0" "$form" \
         >a.yml
     test_check "uses-form $form" 1 "" \
