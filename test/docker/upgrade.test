@@ -206,9 +206,17 @@ $(sed -n '1,/^jobs:/p' "$fixtures/workflow.yml")
 EOF
 [ ! -e .github/workflows.new ] || test_fail workflow "a proposal was written"
 
-printf '%s\n' "# TRACK USES o/a@v1" "- uses: o/a@v0" "- uses: \"o/a@v0\"" >a.yml
-test_check uses-quoted 1 "" \
-    "docker/upgrade: a.yml: # TRACK USES o/a@v1 cannot re-pin line 3" "$upgrade" a.yml
+# Any other line naming the repository, save a comment, and any opening a
+# double-quoted value holding an escape, may be a uses: of it in another of
+# YAML's forms.
+for form in '- uses: "o/a@v0"' '- "uses": o/a@v0' '- uses : o/a@v0' \
+    '    o/a@v0' '- uses: "\x6f/a@v0"' '- {"uses":"\x6f/a@v0"}'; do
+    printf '%s\n' "# TRACK USES o/a@v1" "# o/a@v0" "- uses: o/a@v0" "$form" \
+        >a.yml
+    test_check "uses-form $form" 1 "" \
+        "docker/upgrade: a.yml: # TRACK USES o/a@v1 cannot re-pin line 4" \
+        "$upgrade" a.yml
+done
 
 pulled="13: Pulling from x
 Digest: sha256:d13"
