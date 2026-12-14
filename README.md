@@ -132,6 +132,8 @@ services:
       - ./src/Makefile:/home/x/r/src/Makefile:ro
 ```
 
+A format pass must write each file it formats, so other files the host runs stay writable where a pass rewrites them, such as the Compose file, the `Dockerfile` and scripts a make target runs. That is a risk taken knowingly: a buggy or compromised formatter could change them, and `make upgrade` builds and runs them in `make test` straight after `make format`, before anyone reviews the change.
+
 ```make
 format:
 	docker compose run --rm --build -T tooling format
