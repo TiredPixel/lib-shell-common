@@ -50,11 +50,11 @@ upgrade:
 # git submodule foreach then runs both tests in each submodule, at any depth,
 # since the upgrade builds and tests a submodule's changes but commits only the
 # commit the repository records. There, --ignore-submodules=all passes over the
-# submodules each holds: the sweep moves them at every depth, and foreach tests
-# their own files in turn. Both --ignore-submodules options there likewise
-# override any ignore setting. The tests refuse a held submodule's work in
-# progress too, and the directory a nested submodule leaves behind once its
-# parent moves to a commit that drops it, until it is deleted by hand.
+# submodules each holds, whose own files foreach tests in turn. Both
+# --ignore-submodules options there likewise override any ignore setting. The
+# tests refuse a held submodule's work in progress too, and the directory a
+# nested submodule leaves behind once its parent moves to a commit that drops
+# it, until it is deleted by hand.
 # tmp/upgrading, created once the checks pass, lets upgrade-post run only once
 # an upgrade has begun.
 upgrade-pre:
