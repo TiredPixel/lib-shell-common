@@ -118,6 +118,10 @@ lint_extra() {
 }
 ```
 
+`collect ARRAY [--may-be-empty] COMMAND...` runs the command, such as a set, in a subshell and reads its NUL-separated output into the array named `ARRAY`, whose name must not start with `collect_`. It ends the run where the command fails or, without `--may-be-empty`, prints nothing.
+
+`rewrite FILE COMMAND...` runs the command with the file on stdin and writes its output back only where it differs, through the same inode, so a mount of the file alone sees the change. It returns 1 where the command or the write fails, restoring the original after a failed write or naming the copy that holds it. A format hook runs it through `check`, as `check NAME rewrite FILE COMMAND...`.
+
 `bin/format` writes to the tree through the mounts of the Compose service it runs in; what it writes anywhere else stays in the container's copy. The service mounts each directory and top-level file the format passes write, `.github` among them where the repository has workflows. A formatter can read anything mounted, so the service has no network and mounts no directory holding an untracked credential; and it can write anything mounted, so each make file inside a mounted directory is mounted again read-only, since the host's next `make` runs it:
 
 ```yaml
@@ -181,7 +185,7 @@ upgrade-providers:
 Each setting may go before or after the `include`:
 
 - `UPGRADE_SUBMODULES`: the submodules `upgrade-pre` checks out and moves, the library alone by default
-- `UPGRADE_HOLD`: the submodules held back, each with a comment in the `Makefile` saying why. `upgrade-pre` checks out each one `UPGRADE_SUBMODULES` also names, but does not move it. A repository sweeps projects where it has a `.projects` file (*Working across projects*). In such a repository, `projects-upgrade` also passes each held submodule to `project/upgrade-pull` as `--hold`
+- `UPGRADE_HOLD`: the submodules held back. `upgrade-pre` checks out each one `UPGRADE_SUBMODULES` also names, but does not move it. A repository sweeps projects where it has a `.projects` file (*Working across projects*). In such a repository, `projects-upgrade` also passes each held submodule to `project/upgrade-pull` as `--hold`
 - `UPGRADE_PIN_ARGS`: the files `upgrade-pin` re-pins with `docker/upgrade`, by default `Dockerfile` and each workflow in `.github/workflows/`; set empty, `upgrade-pin` re-pins nothing
 - `UPGRADE_STEPS`: targets of the repository's own, run in turn after the re-pinning
 
@@ -223,7 +227,7 @@ A `Makefile` written before the library had `upgrade.mk` defines its own upgrade
 - `docker/build-tags-nopush`: `docker/build-tags --no-push`
 - `docker/login`: `printf '%s' "$DOCKER_PASSWORD" | docker login -u "$DOCKER_USERNAME" --password-stdin REGISTRY`, `REGISTRY` the registry host `.dockerrepo` names, left out for Docker Hub
 - a package's *Inherit access from repository* turned off and the repository given only Read under *Manage Actions access*, as the old image-push advice had it: Write for the repository there again, or the workflow token's pushes fail (*Building and pushing images*)
-- `lint/dockerfile-locks`: none; hadolint's DL3013, DL3016 and DL3028 refuse only an install naming no version (*Locking Python and npm tools*), and a `# dockerfile-locks ignore: REASON` line becomes `# hadolint ignore=RULE` directly above the `RUN`, the reason on a comment line above that
+- `lint/dockerfile-locks`: none; delete its `# dockerfile-locks ignore:` lines
 - `stage=STAGE` on a `# TRACK LOCK` line: `from=IMAGE:TAG`, as the stage's `# TRACK FROM` line names it, or nothing in a file with one `# TRACK FROM`; a lock in an image whose `# TRACK FROM` is held back is held back too (*Holding a pin back*)
 - `lint/yaml-keys [--keep-order | -- YQ_ARG...]`: `lint/form-diff yq -P 'sort_keys(..)'`, `yq -P .` or `yq YQ_ARG...` (*Checking a file's form*)
 - `lint/json-keys [--keep-order | -- JQ_ARG...]`: `lint/form-diff jq --sort-keys .`, `jq .` or `jq JQ_ARG...`
@@ -272,8 +276,6 @@ An upgrade never edits these files, so a repository brings them into line by han
 - the `Makefile` includes `upgrade.mk` in place of upgrade targets of its own, as *Upgrading the library* shows. The `include` reads `upgrade.mk` from the library, so make this change only once an upgrade has moved the library to a commit that holds the file. Where the old targets stop that upgrade, make the change before running `make upgrade` again (*Replacing removed scripts and settings*). Otherwise, make it once that upgrade has committed. In a repository that sweeps projects, `projects-upgrade` also matches the target *Working across projects* shows
 - `.dockerignore` lets `lib/shell-common` and `.github` into the image, since `make lint` and `make test` run in it, and keeps out every dot path at any depth, those below a directory it lets in included (*Building and pushing images*)
 - the Compose service `bin/format` runs in has no network, mounts `.github` where the repository has workflows, and mounts each make file inside a mounted directory again read-only (*Linting and formatting a repository*)
-- `.hadolint.yaml` ignores none of DL3013, DL3016 and DL3028 (*Locking Python and npm tools*)
-- each `apt-get` or `dnf` install of distribution packages installs a lock (*Locking distribution packages*), after which `.hadolint.yaml` ignores neither DL3008 nor DL3041
 - a locked npm tool installs with no network from a stage that downloads it (*Installing a locked npm tool*)
 - `.github/workflows/review.yml` runs on `closed` too, as `github/review.yml` does: copy the template again (*Setting a repository up*)
 - `.github/workflows/review.yml` runs on a comment only by Codex or by an owner, member or collaborator, as `github/review.yml` does: copy the template again
@@ -306,7 +308,7 @@ A workflow, or an action of the repository's own, names each action it follows t
 
 ## Locking Python and npm tools
 
-A Dockerfile installs a PyPI or npm tool from a hashed lock committed beside it, so a plain `docker build` installs exactly what the lock holds. A repository keeps hadolint's DL3013, DL3016 and DL3028 on, and names no package in an install: a project's own packages come from its package manager's lock, such as Bundler's, Poetry's or npm's, and an image's tools from a lock below.
+A Dockerfile installs a PyPI or npm tool from a hashed lock committed beside it, so a plain `docker build` installs exactly what the lock holds.
 
 A `# TRACK LOCK` line names a lock and the packages it holds, each with its registry, `pypi` or `npm`, one registry to a line, a line mixing them failing the run:
 
@@ -556,7 +558,7 @@ Each entry gives the switch that turns off an automatic behaviour of a tool the 
 
 ## Holding a pin back
 
-A pin is held back by narrowing its `# TRACK` line, with a comment above saying why, and released by widening it again; the line stays, so the pin is still seen to be tracked, and each upgrade moves it within what the line allows:
+A pin is held back by narrowing its `# TRACK` line and released by widening it again; the line stays, so the pin is still seen to be tracked, and each upgrade moves it within what the line allows:
 
 - an image by a narrower tag, such as `# TRACK FROM docker.io/library/debian:13.2`
 - an action by a narrower tag, such as `# TRACK USES actions/checkout@v7.1.0`
@@ -564,9 +566,7 @@ A pin is held back by narrowing its `# TRACK` line, with a comment above saying 
 - a lock's package by a version or range in its tool's own syntax: pip's `==`, `~=` or `>=0.7,<0.8`, npm's `@9.0.0` or `@^9`, apt's `=VERSION`, and dnf's `-VERSION-RELEASE` or a pattern such as `-1.8*`
 
 ```dockerfile
-# snazzy 10 breaks our config: REASON.
 # TRACK LOCK js npm:semistandard npm:snazzy@^9
-# jq held at 1.7.1-6+deb13u3: REASON.
 # TRACK LOCK tools debian:git debian:jq=1.7.1-6+deb13u3 debian:libjq1=1.7.1-6+deb13u3
 ```
 
