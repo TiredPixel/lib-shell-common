@@ -241,8 +241,10 @@ ok nested "$w/app" upgrade-discard "${nested[@]}"
 
 # upgrade-pre refuses changes inside a submodule at any depth, here a tracked
 # edit and an untracked file in ext, one in core, and a staged pointer in deep
-# whatever diff.ignoreSubmodules says, but passes over the commit a sweep has
-# checked out at each level.
+# whatever diff.ignoreSubmodules says. It passes over the commit a sweep has
+# checked out in ext, but refuses one inside ext, here core, at a commit other
+# than the one its parent records, save where UPGRADE_SUBMODULES names ext,
+# which it then checks out at the commit recorded.
 echo b >"$w/app/ext/f"
 refused modified-in-submodule "$w/app"
 git -C "$w/app/ext" checkout -q -- f
@@ -252,16 +254,26 @@ rm "$w/app/ext/new"
 echo x >"$w/app/ext/deep/core/new"
 refused untracked-in-nested "$w/app"
 rm "$w/app/ext/deep/core/new"
-for sub in ext/deep/core ext/deep ext; do
-    git -C "$w/app/$sub" commit -q --allow-empty -m moved
-done
+git -C "$w/app/ext" commit -q --allow-empty -m moved
 : >"$w/calls"
-ok moved-nested "$w/app" upgrade-pre
-called moved-nested 'project/submodule-upgrade lib/shell-common'
-ok moved-nested "$w/app" upgrade-discard
+ok moved-sub "$w/app" upgrade-pre
+called moved-sub 'project/submodule-upgrade lib/shell-common'
+ok moved-sub "$w/app" upgrade-discard
+git -C "$w/app" submodule update -q --recursive
+git -C "$w/app/ext/deep/core" commit -q --allow-empty -m moved
+refused moved-nested "$w/app"
+# ext is named as git takes it, with a leading ./ and trailing /.
+spelt=('UPGRADE_SUBMODULES=lib/shell-common ./ext/' UPGRADE_HOLD=./ext/)
+ok moved-nested-named "$w/app" upgrade-pre "${spelt[@]}"
+[ "$(head_of "$w/app/ext/deep/core")" = "$(recorded "$w/app/ext/deep" core)" ] ||
+    test_fail moved-nested-named "core is not checked out"
+ok moved-nested-named "$w/app" upgrade-discard "${spelt[@]}"
+# Inside ext, named, git status passes over core's commit, so git diff --cached
+# alone refuses the staged pointer.
+git -C "$w/app/ext/deep/core" commit -q --allow-empty -m moved
 git -C "$w/app/ext/deep" add core
 git -C "$w/app/ext/deep" config diff.ignoreSubmodules all
-refused staged-in-nested "$w/app"
+refused staged-in-nested "$w/app" "${nested[@]}"
 git -C "$w/app/ext/deep" config --unset diff.ignoreSubmodules
 git -C "$w/app/ext/deep" reset -q
 git -C "$w/app" submodule update -q --recursive
