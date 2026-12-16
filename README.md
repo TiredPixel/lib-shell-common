@@ -279,6 +279,7 @@ An upgrade never edits these files, so a repository brings them into line by han
 - a locked npm tool installs with no network from a stage that downloads it (*Installing a locked npm tool*)
 - `.github/workflows/review.yml` runs on `closed` too, as `github/review.yml` does: copy the template again (*Setting a repository up*)
 - `.github/workflows/review.yml` runs on a comment only by Codex or by an owner, member or collaborator, as `github/review.yml` does: copy the template again
+- a workflow running `github/workflows-pending` as a step of its build job runs it in a job of its own instead, which the ruleset requiring the build job's check requires too (*Checking for workflow proposals in CI*)
 
 ## Pinning versions
 
@@ -657,18 +658,22 @@ A passing run counts as checked even where this step was skipped, and renaming t
 
 ## Checking for workflow proposals in CI
 
-`github/workflows-pending` fails while anything is in `.github/workflows.new/`, listing each entry, so a workflow proposal, a workflow left there to be moved into `.github/workflows/` by hand, cannot pass CI. A repository runs it as its build job's last step, so the job's other results still report beside a proposal, after a checkout that takes submodules:
+`github/workflows-pending` fails while anything is in `.github/workflows.new/`, listing each entry, so a workflow proposal, a workflow left there to be moved into `.github/workflows/` by hand, cannot pass CI. A repository runs it in a job of its own, after a checkout that takes submodules, so its check fails within seconds of a proposal while the build and test still report. A ruleset requiring the build job's check does not cover this one, so the ruleset requires this job's check too:
 
 ```yaml
-- name: Check out
-  uses: actions/checkout@SHA
-  with:
-    persist-credentials: false
-    submodules: recursive
-- name: Test
-  run: make test
-- name: Check for workflow proposals
-  run: lib/shell-common/github/workflows-pending
+workflows:
+  permissions:
+    contents: read
+  runs-on: ubuntu-latest
+  steps:
+    - name: Check out
+      uses: actions/checkout@SHA
+      with:
+        persist-credentials: false
+        submodules: recursive
+    - name: Check for workflow proposals
+      run: lib/shell-common/github/workflows-pending
+  timeout-minutes: 5
 ```
 
 ## Checking pins are reachable
