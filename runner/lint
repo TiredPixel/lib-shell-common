@@ -12,8 +12,8 @@ source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/core"
 
 # Filled by collect, through a nameref ShellCheck cannot follow.
 declare -a shell envrc docker compose make yaml yaml_unsorted yaml_lint \
-    workflow kube json json_ordered toml md dotenv python js css html xml \
-    ansible vault jinja
+    workflow kube json json_ordered toml hcl md dotenv python js css html \
+    xml ansible vault jinja
 
 take shell 'checking %d shell file(s)'
 if [ ${#shell[@]} -gt 0 ]; then
@@ -146,6 +146,16 @@ take toml 'checking %d TOML file(s)'
 if [ ${#toml[@]} -gt 0 ]; then
     check taplo-fmt env RUST_LOG=warn taplo fmt --check --diff "${toml[@]}"
     check taplo-lint env RUST_LOG=warn taplo lint "${toml[@]}"
+fi
+
+# On stdin, since terraform fmt refuses a path whose name it does not format,
+# such as .tflint.hcl. CHECKPOINT_DISABLE, unless the caller sets it, stops
+# Terraform asking HashiCorp for a newer release, as the terraform/ scripts do.
+take hcl 'checking %d Terraform file(s)'
+if [ ${#hcl[@]} -gt 0 ]; then
+    check terraform-fmt env CHECKPOINT_DISABLE="${CHECKPOINT_DISABLE-1}" \
+        "$lib/lint/form-diff" --stdin terraform fmt - \
+        < <(printf '%s\0' "${hcl[@]}")
 fi
 
 take md 'checking %d Markdown file(s)'

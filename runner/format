@@ -28,11 +28,23 @@ unmisread() {
     return 1
 }
 
+# Runs terraform fmt on stdin, naming file $1 where it fails, since Terraform
+# names its input <stdin>. On stdin, since terraform fmt refuses a path whose
+# name it does not format, such as .tflint.hcl. CHECKPOINT_DISABLE, unless the
+# caller sets it, stops Terraform asking HashiCorp for a newer release, as the
+# terraform/ scripts do.
+# shellcheck disable=SC2317 # Called through rewrite.
+terraform_fmt() {
+    CHECKPOINT_DISABLE=${CHECKPOINT_DISABLE-1} terraform fmt - && return
+    echo "$prog: $1: terraform fmt failed" >&2
+    return 1
+}
+
 main() {
     [ $# -eq 0 ] || usage
     # Filled by collect, through a nameref ShellCheck cannot follow.
     local -a shell envrc docker yaml yaml_unsorted workflow json json_ordered \
-        toml md dotenv python js css html ansible
+        toml hcl md dotenv python js css html ansible
 
     take shell 'formatting %d shell file(s)'
     if [ ${#shell[@]} -gt 0 ]; then
@@ -102,6 +114,13 @@ main() {
     take toml 'formatting %d TOML file(s)'
     if [ ${#toml[@]} -gt 0 ]; then
         check taplo env RUST_LOG=warn taplo fmt "${toml[@]}"
+    fi
+
+    take hcl 'formatting %d Terraform file(s)'
+    if [ ${#hcl[@]} -gt 0 ]; then
+        for f in "${hcl[@]}"; do
+            check terraform-fmt rewrite "$f" terraform_fmt "$f"
+        done
     fi
 
     take md 'formatting %d Markdown file(s)'

@@ -239,6 +239,15 @@ d/docker-compose.yml'
 test_check found-yaml 0 "$yaml" '' env -C "$t" "$driver" yaml_found
 test_check found-json 0 a.json '' env -C "$t" "$driver" json_found
 test_check found-toml 0 a.toml '' env -C "$t" "$driver" toml_found
+# Terraform's files, as terraform fmt -recursive finds them, none below a dot
+# path, such as the modules terraform init fetches into .terraform/.
+mkdir -p -- "$t/d/.terraform/modules/m"
+touch -- "$t/a.tf" "$t/d/b.tfvars" "$t/c.tftest.hcl" "$t/d/e.tfmock.hcl" \
+    "$t/f.tfquery.hcl" "$t/.tflint.hcl" "$t/.g.tf" "$t/h.tf.json" \
+    "$t/d/.terraform/modules/m/main.tf"
+test_check found-hcl 0 \
+    $'a.tf\nc.tftest.hcl\nd/b.tfvars\nd/e.tfmock.hcl\nf.tfquery.hcl' '' \
+    env -C "$t" "$driver" hcl_found
 test_check found-dotenv 0 $'.env.example\nd/app.env.example' '' \
     env -C "$t" "$driver" dotenv_found
 test_check found-js 0 $'a.js\na.mjs' '' env -C "$t" "$driver" js_found

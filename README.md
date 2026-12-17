@@ -12,7 +12,7 @@ The scripts also run these, which a repository needs wherever it runs them:
 - `github/`: git; `gh` and `jq` for `github/review-gate`; `base64` and `tr` for `github/pins-reachable`; git-lfs for `github/lfs-pointers`, and `gh` for the step that runs it
 - `lint/`: `diff`, and the tool it is given, for `lint/form-diff`; kubeconform for `lint/kubernetes`; mikefarah's yq and jq for `lint/repeat-keys`, and yq for `lint/misread-keys`; `python3`, 3.11 or newer, and jinja2 for `lint/jinja-parse`
 - `project/`: git and `make`; the docker CLI with Compose v2 for `project/start` and `project/stop`, with a Compose whose `up` takes `--pull`, `--wait`, and `--wait-timeout`, and whose `pull` takes `--ignore-buildable`, for `project/start`
-- `runner/`: for each pass that runs, its tools: ShellCheck and shfmt, hadolint and dockerfmt, Compose, checkmake, yq and yamllint, actionlint, kubeconform, jq, taplo, mdformat, dotenv-linter, ruff, semistandard, Prettier, expat's xmlwf, ansible-lint, and `python3` with jinja2; and git where the tree holds `.gitmodules`
+- `runner/`: for each pass that runs, its tools: ShellCheck and shfmt, hadolint and dockerfmt, Compose, checkmake, yq and yamllint, actionlint, kubeconform, jq, taplo, Terraform, mdformat, dotenv-linter, ruff, semistandard, Prettier, expat's xmlwf, ansible-lint, and `python3` with jinja2; and git where the tree holds `.gitmodules`
 - `testing/` and `shell/`: Bash alone, 5.1 or newer for `testing/run`
 - `ansible/`: ansible-lint, and `jq` for `ansible/inventory-ssh-known-hosts`
 - `helm/`: Helm 4 and kubectl
@@ -64,6 +64,7 @@ Each pass reads a set, a function in `bin/settings` printing NUL-separated paths
 - `json_files`: searched for as each `*.json` but `package-lock.json` and those `json_ordered_files` names: jq with keys sorted
 - `json_ordered_files`: jq with keys in their own order
 - `toml_files`: searched for as each `*.toml`: taplo
+- `hcl_files`: searched for as each `*.tf`, `*.tfvars`, `*.tftest.hcl`, `*.tfmock.hcl`, and `*.tfquery.hcl` outside a dot path, such as `.terraform/`: `terraform fmt`, given each file on stdin, so the set may also name another HCL file, such as `.tflint.hcl`
 - `md_files`: searched for as each `*.md`: mdformat
 - `dotenv_files`: searched for as each `.env.example` and `*.env.example`: dotenv-linter
 - `python_files`: searched for as each `*.py`, and each other file whose first line is a `python` or `python3` shebang: ruff
@@ -576,7 +577,7 @@ Each entry gives the switch that turns off an automatic behaviour of a tool the 
 
 - npm: `--no-update-notifier` on each command (*Installing a Locked npm Tool*), as `docker/upgrade` passes, stops npm asking the registry for a newer npm (npm's `lib/cli/update-notifier.js` and *config* reference, read 20 Nov 2026).
 - pip: `--disable-pip-version-check` on each call, as the patterns and `docker/upgrade` pass, stops pip asking its index for a newer pip (pip's `self_outdated_check.py`, read 20 Nov 2026).
-- Terraform: `CHECKPOINT_DISABLE=1`, which the `terraform/` scripts export (*Planning and Applying Terraform*), stops Terraform asking HashiCorp's Checkpoint service for a newer release (Terraform's *Basic CLI Features*, developer.hashicorp.com, read 20 Nov 2026).
+- Terraform: `CHECKPOINT_DISABLE=1`, which the `terraform/` scripts export (*Planning and Applying Terraform*), and `runner/lint` and `runner/format` set for `terraform fmt` where it is unset, so that setting it empty keeps the check, stops Terraform asking HashiCorp's Checkpoint service for a newer release (Terraform's *Basic CLI Features*, developer.hashicorp.com, read 20 Nov 2026).
 - ansible-lint: `--offline`, which `ansible/test` and `ansible/format` pass (*Checking Ansible*), from 24.9.0 also stops its check for a newer ansible-lint (ansible-lint's `config.py`, read 20 Nov 2026).
 - gh: `GH_TELEMETRY=false` and `GH_NO_UPDATE_NOTIFIER=1`, which `github/review-gate` exports (*Gating Merges on Reviews*), stop the telemetry gh sends from 2.91 and its check for a newer gh (gh's *environment* manual and `internal/update/update.go`, read 20 Nov 2026).
 - taplo: `[schema]` with `enabled = false` in `.taplo.toml` or the file `TAPLO_CONFIG` names stops taplo fetching the schema a file names, which `--no-schema` does not (taplo's *Configuration File* page and `crates/taplo-cli/src/lib.rs`, read 20 Nov 2026).
@@ -602,7 +603,7 @@ A value edited by hand, in the file or its lock, builds as committed until the n
 
 ## Checking a File's Form
 
-`lint/form-diff TOOL ARG...` reads NUL-separated paths on stdin and, for each file that differs from what `TOOL ARG... FILE` writes of it, prints a unified diff from the file to that form; it never writes, and fails where any file differs or the tool cannot read it. `runner/lint` runs it with `yq "${yq_args[@]}"` or `yq "${yq_unsorted_args[@]}"` for YAML, and `jq "${jq_args[@]}"` or `jq "${jq_ordered_args[@]}"` for JSON, so an override binds the check and the formatter alike. Sorting YAML keys needs mikefarah's yq, since the Python yq has no `sort_keys`.
+`lint/form-diff [--stdin] TOOL ARG...` reads NUL-separated paths on stdin and, for each file that differs from what `TOOL ARG... FILE` writes of it, or with `--stdin` what `TOOL ARG...` writes given the file on stdin, prints a unified diff from the file to that form; it never writes, and fails where any file differs or the tool cannot read it. `runner/lint` runs it with `yq "${yq_args[@]}"` or `yq "${yq_unsorted_args[@]}"` for YAML, and `jq "${jq_args[@]}"` or `jq "${jq_ordered_args[@]}"` for JSON, so an override binds the check and the formatter alike. Sorting YAML keys needs mikefarah's yq, since the Python yq has no `sort_keys`.
 
 ```sh
 git ls-files -z '*.yml' '*.yaml' | lib/shell-common/lint/form-diff yq -P 'sort_keys(..)'

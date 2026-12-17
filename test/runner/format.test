@@ -2,10 +2,10 @@
 #
 # Runs in scratch trees whose bin/settings defines the sets a case needs, with
 # every tool faked as test_runner_fakes does and the library's ansible/format
-# running for real; shfmt, yq and jq copy stdin to stdout, adding a line where
-# FAKE_REWRITE is set, but yq and jq answer lint/repeat-keys's query with a
-# repeat only in each file FAKE_REPEAT names, and yq lint/misread-keys's, which
-# alone holds -N, with a key only in each file FAKE_MISREAD names.
+# running for real; shfmt, terraform, yq and jq copy stdin to stdout, adding a
+# line where FAKE_REWRITE is set, but yq and jq answer lint/repeat-keys's query
+# with a repeat only in each file FAKE_REPEAT names, and yq lint/misread-keys's,
+# which alone holds -N, with a key only in each file FAKE_MISREAD names.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -26,6 +26,11 @@ ansible_defaults='--strict --exclude lib/ --exclude group_vars/\*/\*vault.yml'
 rewrite='cat
 [ -z "${FAKE_REWRITE-}" ] || echo rewritten'
 test_runner_fake shfmt "$rewrite"
+# terraform fails unless CHECKPOINT_DISABLE is 1, or what FAKE_CHECKPOINT names.
+# shellcheck disable=SC2016 # The fake expands it.
+test_runner_fake terraform \
+    '[ "${CHECKPOINT_DISABLE-unset}" = "${FAKE_CHECKPOINT-1}" ] || exit 2
+'"$rewrite"
 for tool in yq jq; do
     # The query starts -p for yq and -n for jq.
     # shellcheck disable=SC2016 # The fake expands it.
@@ -48,6 +53,7 @@ yaml_unsorted_files() { printf '%s\0' u.yml; }
 json_files() { printf '%s\0' a.json; }
 json_ordered_files() { printf '%s\0' o.json; }
 toml_files() { printf '%s\0' a.toml; }
+hcl_files() { printf '%s\0' a.tf .tflint.hcl; }
 md_files() { printf '%s\0' README.md; }
 dotenv_files() { printf '%s\0' .env.example; }
 python_files() { printf '%s\0' a.py; }
@@ -60,7 +66,7 @@ format_extra() {
     check extra extra
 }
 EOF
-for f in s.sh .envrc a.yml u.yml a.json o.json; do
+for f in s.sh .envrc a.yml u.yml a.json o.json a.tf .tflint.hcl; do
     echo "$f" >"$t/$f"
 done
 
@@ -83,6 +89,8 @@ format: formatting 1 ordered JSON file(s)
 
 format: formatting 1 TOML file(s)
 
+format: formatting 2 Terraform file(s)
+
 format: formatting 1 Markdown file(s)
 
 format: formatting 1 dotenv file(s)
@@ -98,8 +106,8 @@ format: formatting 1 HTML file(s)
 format: formatting Ansible'
 
 passes=(shfmt shfmt dockerfmt yq yq yq yq yq yq yq yq yq jq jq jq jq taplo
-    mdformat dotenv-linter ruff ruff semistandard prettier prettier ansible-lint
-    extra)
+    terraform terraform mdformat dotenv-linter ruff ruff semistandard prettier
+    prettier ansible-lint extra)
 
 test_check full 0 '' "$progress" env -C "$t" "$script"
 test_calls full order "${passes[@]}"
@@ -111,6 +119,7 @@ test_calls full yq "$repeat_yaml a.yml" "$misread_yaml a.yml" "$yq_sorted" \
     "$misread_yaml .github/workflows/build.yml" "$yq_sorted"
 test_calls full jq "$repeat_json a.json" '--sort-keys .' "$repeat_json o.json" .
 test_calls full taplo 'fmt a.toml'
+test_calls full terraform 'fmt -' 'fmt -'
 test_calls full mdformat '--wrap no README.md'
 test_calls full dotenv-linter 'fix --no-backup .env.example'
 test_calls full ruff 'check --fix-only a.py' 'format a.py'
@@ -130,8 +139,8 @@ test_check repeat 1 $'a.yml: ["a"]\no.json: ["a"]' \
     "$progress_repeat"$'\n\nformat: failed: repeat-keys' \
     env -C "$t" FAKE_REWRITE=1 FAKE_REPEAT='a.yml o.json' "$script"
 test_calls repeat order shfmt shfmt dockerfmt yq yq yq yq yq yq yq jq jq jq \
-    taplo mdformat dotenv-linter ruff ruff semistandard prettier prettier \
-    ansible-lint extra
+    taplo terraform terraform mdformat dotenv-linter ruff ruff semistandard \
+    prettier prettier ansible-lint extra
 test_calls repeat yq "$repeat_yaml a.yml" "$repeat_yaml u.yml" \
     "$misread_yaml u.yml" "$yq_unsorted" \
     "$repeat_yaml .github/workflows/build.yml" \
@@ -285,5 +294,34 @@ format: formatting 1 workflow(s)
 format: formatting 1 Markdown file(s)' env -C "$t" "$script"
 test_calls found order shfmt yq yq yq mdformat
 test_calls found mdformat '--wrap no README.md'
+
+# A Terraform file terraform cannot read is named, since terraform names its
+# input <stdin>, and left as it was; terraform sees a CHECKPOINT_DISABLE the
+# caller sets, even empty.
+: >"$test_tmp/terraform.calls"
+t=$(test_runner_tree hcl)
+cat >>"$t/bin/settings" <<'EOF'
+hcl_files() { printf '%s\0' a.tf; }
+EOF
+echo 'a = 1' >"$t/a.tf"
+hcl_progress='
+format: formatting 1 workflow(s)
+
+format: formatting 1 Terraform file(s)'
+test_check hcl-fails 1 '' "$hcl_progress
+format: a.tf: terraform fmt failed
+
+format: failed: terraform-fmt" \
+    env -C "$t" FAKE_FAIL=terraform FAKE_REWRITE=1 "$script"
+test_calls hcl-fails terraform 'fmt -'
+if [ "$(<"$t/a.tf")" != 'a = 1' ]; then
+    test_fail hcl-fails "a.tf holds: $(<"$t/a.tf")"
+fi
+test_check hcl-checkpoint 0 '' "$hcl_progress" \
+    env -C "$t" CHECKPOINT_DISABLE= FAKE_CHECKPOINT= FAKE_REWRITE=1 "$script"
+test_calls hcl-checkpoint terraform 'fmt -'
+if [ "$(<"$t/a.tf")" != $'a = 1\nrewritten' ]; then
+    test_fail hcl-checkpoint "a.tf holds: $(<"$t/a.tf")"
+fi
 
 test_finish

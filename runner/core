@@ -411,6 +411,13 @@ toml_found() {
     found -name '*.toml'
 }
 
+# The names terraform fmt formats, none on a dot path, such as .terraform/,
+# which holds the modules terraform init fetches; its -recursive skips them too.
+hcl_found() {
+    found \( -name '*.tf' -o -name '*.tfvars' -o -name '*.tftest.hcl' \
+        -o -name '*.tfmock.hcl' -o -name '*.tfquery.hcl' \) ! -path '*/.*'
+}
+
 md_found() {
     found -name '*.md'
 }
