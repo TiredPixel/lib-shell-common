@@ -8,6 +8,15 @@ shopt -s inherit_errexit failglob
 # shellcheck source=core
 source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/core"
 
+# Whether file $2, in format $1, repeats no key, recording the repeat-keys pass
+# as failed where it does and leaving the file unwritten, since sorting YAML's
+# keys and rewriting JSON each keep one value of a repeated key.
+unrepeated() {
+    "$lib/lint/repeat-keys" "$1" < <(printf '%s\0' "$2") && return
+    check repeat-keys false
+    return 1
+}
+
 main() {
     [ $# -eq 0 ] || usage
     # Filled by collect, through a nameref ShellCheck cannot follow.
@@ -37,34 +46,44 @@ main() {
     if defines yaml_files; then
         take yaml 'formatting %d YAML file(s)'
         for f in "${yaml[@]}"; do
-            check yq rewrite "$f" yq "${yq_args[@]}"
+            if unrepeated yaml "$f"; then
+                check yq rewrite "$f" yq "${yq_args[@]}"
+            fi
         done
     fi
 
     if defines yaml_unsorted_files; then
         take yaml_unsorted 'formatting %d unsorted YAML file(s)'
         for f in "${yaml_unsorted[@]}"; do
-            check yq rewrite "$f" yq "${yq_unsorted_args[@]}"
+            if unrepeated yaml "$f"; then
+                check yq rewrite "$f" yq "${yq_unsorted_args[@]}"
+            fi
         done
     fi
 
     collect workflow --may-be-empty workflow_files
     say 'formatting %d workflow(s)' "${#workflow[@]}"
     for f in "${workflow[@]}"; do
-        check yq rewrite "$f" yq "${yq_args[@]}"
+        if unrepeated yaml "$f"; then
+            check yq rewrite "$f" yq "${yq_args[@]}"
+        fi
     done
 
     if defines json_files; then
         take json 'formatting %d JSON file(s)'
         for f in "${json[@]}"; do
-            check jq rewrite "$f" jq "${jq_args[@]}"
+            if unrepeated json "$f"; then
+                check jq rewrite "$f" jq "${jq_args[@]}"
+            fi
         done
     fi
 
     if defines json_ordered_files; then
         take json_ordered 'formatting %d ordered JSON file(s)'
         for f in "${json_ordered[@]}"; do
-            check jq rewrite "$f" jq "${jq_ordered_args[@]}"
+            if unrepeated json "$f"; then
+                check jq rewrite "$f" jq "${jq_ordered_args[@]}"
+            fi
         done
     fi
 

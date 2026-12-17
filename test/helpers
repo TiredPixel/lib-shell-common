@@ -65,6 +65,24 @@ echo "ANSIBLE_CONFIG=${ANSIBLE_CONFIG-}" >>'"$calls"
     : >"$test_tmp/order.calls"
 }
 
+# For the runner tests: sets repeat_yaml and repeat_json to the arguments
+# lint/repeat-keys gives yq and jq before a path, as a fake logs them, faking
+# both, so a test runs it before faking them its own way.
+test_runner_repeat_args() {
+    local script
+
+    script=$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")
+    script+=/lint/repeat-keys
+    test_stub yq
+    test_stub jq
+    printf 'f\0' | "$script" yaml
+    printf 'f\0' | "$script" json
+    repeat_yaml=$(<"$test_tmp/yq.calls")
+    repeat_yaml=${repeat_yaml% f}
+    repeat_json=$(<"$test_tmp/jq.calls")
+    repeat_json=${repeat_json% f}
+}
+
 # For the runner tests: makes a tree at $test_tmp/$1 with one workflow and
 # bin/format and bin/lint linked to the runners, as a repository links them, and
 # prints its path; each case writes the tree's bin/settings.

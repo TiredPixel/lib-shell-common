@@ -10,7 +10,7 @@ The scripts also run these, which a repository needs wherever it runs them:
 
 - `docker/`: git, and the docker CLI with BuildKit and Compose v2; `docker/upgrade` also runs `curl` and `sha256sum`, and for a `# TRACK LOCK` line `jq` and a container of the image the lock resolves in, with network, and for a `debian:`, `ubuntu:`, or `fedora:` one `tar` and that image's amd64 and arm64 variants
 - `github/`: git; `gh` and `jq` for `github/review-gate`; `base64` and `tr` for `github/pins-reachable`; git-lfs for `github/lfs-pointers`, and `gh` for the step that runs it
-- `lint/`: `diff`, and the tool it is given, for `lint/form-diff`; kubeconform for `lint/kubernetes`
+- `lint/`: `diff`, and the tool it is given, for `lint/form-diff`; kubeconform for `lint/kubernetes`; mikefarah's yq and jq for `lint/repeat-keys`
 - `project/`: git and `make`; the docker CLI with Compose v2 for `project/start` and `project/stop`, with a Compose whose `up` takes `--pull`, `--wait`, and `--wait-timeout`, and whose `pull` takes `--ignore-buildable`, for `project/start`
 - `runner/`: for each pass a repository's settings define, its tools: ShellCheck and shfmt, hadolint and dockerfmt, Compose, checkmake, yq and yamllint, actionlint, kubeconform, jq, taplo, mdformat, dotenv-linter, ruff, semistandard, Prettier, and ansible-lint
 - `testing/` and `shell/`: Bash alone, 5.1 or newer for `testing/run`
@@ -69,6 +69,8 @@ Each pass reads a set, a function in `bin/settings` printing NUL-separated paths
 - `js_files`: semistandard
 - `css_files` and `html_files`: Prettier
 - `ansible_files`: `ansible/test` and `ansible/format`; this set may print nothing, which gives ansible-lint no path, so it reads the whole tree
+
+`bin/format` runs `lint/repeat-keys` on each file of `yaml_files`, `yaml_unsorted_files`, `workflow_files`, `json_files`, and `json_ordered_files` before rewriting it, and refuses, without writing it, one that repeats a key, failing the pass `repeat-keys`, since sorting YAML keys or rewriting JSON keeps one value of the key. `bin/lint` runs it on the same sets, since yamllint passes a repeated `<<` merge key, which sorting keys loses, and jq refuses none (*Checking a File's Form*). A repository whose file must repeat a key leaves it out of those sets, putting a YAML one in `yaml_lint_files`, which yamllint alone reads.
 
 `files_sorted ARG...` prints what `find ARG...` finds, sorted, and `files_shebang LANG [--recursive] DIR...` prints each file in each `DIR` whose first line is a `LANG` shebang, or for bash a `# shellcheck shell=bash` directive, failing where a `DIR` holds none.
 
@@ -259,6 +261,7 @@ The new copy reads the review app's private key from the secret `REVIEW_APP_PRIV
 These checks are new or stricter:
 
 - `bin/lint`'s Dockerfile pass runs `lint/dockerfile-pins` (*Linting and Formatting a Repository*): pin each `FROM` by digest under a `# TRACK FROM` line, take a `COPY --from=` or mount's image through a stage so pinned, since `docker/upgrade` re-pins only `FROM` lines, and drop any `# syntax=` line for BuildKit's built-in frontend
+- `bin/lint` and `bin/format` refuse a YAML or JSON file of their sets that repeats a key, which `bin/format` leaves unwritten (*Linting and Formatting a Repository*): drop the repeat, or leave the file out of those sets, a YAML one in `yaml_lint_files`
 - `docker/build --push` and `docker/build-tags --push` refuse a tree with changes or untracked files `.gitignore` does not exclude, a submodule's changes included whatever its `ignore` setting, a Dockerfile, `Dockerfile.dockerignore`, or context git does not track, and a branch named like a release, such as `v1` or `1.2`, or starting with `.`, `+`, or `-` (*Building and Pushing Images*)
 - `project/release BRANCH` given no `TAG` refuses a `HEAD` already released, or part-way, naming the tag that finishes it (*Releasing*)
 - `project/release` refuses, in the repository or any listed project, a `HEAD` that `BRANCH` on its own remote lacks, and a moved pointer, since it now commits and pushes no branch, only the tag: merge each commit a release would have committed or pushed, such as a sweep's, the moved pointers, or a release step's own, through a pull request first (*Releasing*)
@@ -582,6 +585,12 @@ A value edited by hand, in the file or its lock, builds as committed until the n
 ```sh
 git ls-files -z '*.yml' '*.yaml' | lib/shell-common/lint/form-diff yq -P 'sort_keys(..)'
 git ls-files -z '*.json' | lib/shell-common/lint/form-diff jq --sort-keys .
+```
+
+`lint/repeat-keys yaml|json` reads NUL-separated paths on stdin and prints, as `FILE: PATH`, each key a mapping in a file holds more than once, `PATH` the key's path as JSON, naming on stderr each file that repeats one; it never writes, and fails where any key repeats or the tool, mikefarah's yq for YAML or jq for JSON, cannot read a file; yq reads each file as YAML whatever its name. yq reaches only the last value of a repeated YAML key, so a repeat within an earlier one goes unnamed, the key itself being named. `yq -P 'sort_keys(..)'` writes the last value under every copy of a repeated key, and jq keeps one copy, so a rewrite loses the others without a word: `runner/format` runs it on each YAML and JSON file it formats, refusing one that repeats a key, and `runner/lint` on the same files, since yamllint passes a repeated `<<` merge key.
+
+```sh
+git ls-files -z '*.json' | lib/shell-common/lint/repeat-keys json
 ```
 
 ## Checking Kubernetes Manifests

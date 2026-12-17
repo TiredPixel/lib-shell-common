@@ -3,7 +3,8 @@
 # Runs in scratch trees whose bin/settings defines the sets a case needs, with
 # every tool faked as test_runner_fakes does and the library's own lint/ and
 # ansible/ scripts running for real; yq and jq print the file they are given, so
-# it reads as already in form.
+# it reads as already in form, but answer lint/repeat-keys's query, which starts
+# -p for yq and -n for jq, with a repeat only in each file FAKE_REPEAT names.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -15,6 +16,7 @@ source "$root/test/helpers"
 
 script=bin/lint
 
+test_runner_repeat_args
 test_runner_fakes shellcheck shfmt dockerfmt hadolint docker-compose checkmake \
     yamllint taplo mdformat dotenv-linter ruff semistandard prettier extra
 # actionlint also logs the directory it runs in, what that holds and where its
@@ -23,10 +25,14 @@ test_runner_fakes shellcheck shfmt dockerfmt hadolint docker-compose checkmake \
 test_runner_fake actionlint 'printf "%s\n" "$PWD" \
     "$(LC_ALL=C ls -A | paste -sd " ")" "$(readlink -f -- "${!#}")" \
     >'"$(printf %q "$test_tmp/actionlint.where")"
-# shellcheck disable=SC2016 # The fake expands it.
-test_runner_fake yq 'cat -- "${!#}"'
-# shellcheck disable=SC2016 # The fake expands it.
-test_runner_fake jq 'cat -- "${!#}"'
+for tool in yq jq; do
+    # shellcheck disable=SC2016 # The fake expands it.
+    test_runner_fake "$tool" 'if [[ $1 == -[pn] ]]; then
+    [[ " ${FAKE_REPEAT-} " != *" ${!#} "* ]] || echo "[\"a\"]"
+    exit
+fi
+cat -- "${!#}"'
+done
 test_runner_fake --stdin kubeconform
 # Passed to actionlint in every tree, as test_stub logs it.
 actionlint_ignore="-ignore $(printf %q '^unexpected key "queue" for "concurrency" section\.')"
@@ -110,9 +116,9 @@ lint: checking 1 HTML file(s)
 lint: checking Ansible'
 
 passes=(shellcheck shfmt shellcheck shfmt dockerfmt hadolint docker-compose
-    docker-compose checkmake yq yamllint yq yamllint yamllint yq yamllint
-    actionlint kubeconform jq jq taplo taplo mdformat dotenv-linter ruff ruff
-    semistandard prettier prettier ansible-lint extra)
+    docker-compose checkmake yq yq yamllint yq yq yamllint yamllint yq yq
+    yamllint actionlint kubeconform jq jq jq jq taplo taplo mdformat
+    dotenv-linter ruff ruff semistandard prettier prettier ansible-lint extra)
 
 test_check full 0 '' "$progress" env -C "$t" "$script"
 test_calls full order "${passes[@]}"
@@ -123,14 +129,17 @@ test_calls full hadolint Dockerfile
 test_calls full docker-compose "-f c1.yml --profile \\* config -q" \
     "-f c2.yml --profile \\* config -q"
 test_calls full checkmake Makefile
-test_calls full yq "-P sort_keys\\(..\\) a.yml" '-P . u.yml' \
+test_calls full yq "$repeat_yaml a.yml" "-P sort_keys\\(..\\) a.yml" \
+    "$repeat_yaml u.yml" '-P . u.yml' \
+    "$repeat_yaml .github/workflows/build.yml" \
     "-P sort_keys\\(..\\) .github/workflows/build.yml"
 test_calls full yamllint '--strict -- a.yml' '--strict -- u.yml' \
     '--strict -- l.yml' '--strict -- .github/workflows/build.yml'
 test_calls full actionlint "$actionlint_ignore .github/workflows/build.yml"
 test_calls full kubeconform \
     "-strict -schema-location /opt/kube-schemas/\\{\\{.ResourceKind\\}\\}-\\{\\{.Group\\}\\}-\\{\\{.ResourceAPIVersion\\}\\}.json -schema-location /opt/kube-schemas/\\{\\{.ResourceKind\\}\\}\\{\\{.KindSuffix\\}\\}.json -"
-test_calls full jq '--sort-keys . a.json' '. o.json'
+test_calls full jq "$repeat_json a.json" '--sort-keys . a.json' \
+    "$repeat_json o.json" '. o.json'
 test_calls full taplo 'fmt --check --diff a.toml' 'lint a.toml'
 test_calls full mdformat '--check README.md'
 test_calls full dotenv-linter 'check .env.example'
@@ -144,6 +153,23 @@ if [ "$(<"$test_tmp/kubeconform.stdin")" != 'kind: Pod' ]; then
     test_fail full "kubeconform read: $(<"$test_tmp/kubeconform.stdin")"
 fi
 
+# A YAML or JSON file repeating a key fails a pass of its own, and is still
+# checked for form.
+progress_repeat=${progress/'1 YAML file(s)'/'1 YAML file(s)
+lint/repeat-keys: a.yml: repeats a key'}
+progress_repeat=${progress_repeat/'1 JSON file(s)'/'1 JSON file(s)
+lint/repeat-keys: a.json: repeats a key'}
+test_check repeat 1 $'a.yml: ["a"]\na.json: ["a"]' \
+    "$progress_repeat"$'\n\nlint: failed: repeat-keys' \
+    env -C "$t" FAKE_REPEAT='a.yml a.json' "$script"
+test_calls repeat order "${passes[@]}"
+test_calls repeat yq "$repeat_yaml a.yml" "-P sort_keys\\(..\\) a.yml" \
+    "$repeat_yaml u.yml" '-P . u.yml' \
+    "$repeat_yaml .github/workflows/build.yml" \
+    "-P sort_keys\\(..\\) .github/workflows/build.yml"
+test_calls repeat jq "$repeat_json a.json" '--sort-keys . a.json' \
+    "$repeat_json o.json" '. o.json'
+
 # With every tool failing, each pass is named once, however many of its calls
 # failed, in the order it first failed, and every pass still runs.
 rc=0
@@ -152,7 +178,7 @@ env -C "$t" FAKE_FAIL="${passes[*]}" "$script" </dev/null >/dev/null \
 last=$(tail -n 1 -- "$test_tmp/err")
 if [ "$rc" != 1 ]; then
     test_fail fails "exit $rc, not 1: $(<"$test_tmp/err")"
-elif [ "$last" != 'lint: failed: shellcheck shfmt dockerfmt hadolint compose checkmake yaml-keys yamllint yaml-layout actionlint kubeconform json-keys json-layout taplo-fmt taplo-lint mdformat dotenv-linter ruff ruff-format semistandard prettier ansible-lint extra' ]; then
+elif [ "$last" != 'lint: failed: shellcheck shfmt dockerfmt hadolint compose checkmake repeat-keys yaml-keys yamllint yaml-layout actionlint kubeconform json-keys json-layout taplo-fmt taplo-lint mdformat dotenv-linter ruff ruff-format semistandard prettier ansible-lint extra' ]; then
     test_fail fails "stderr ends: $last"
 fi
 test_calls fails order "${passes[@]}"
@@ -185,7 +211,7 @@ lint: checking 1 workflow(s)
 
 lint: checking Ansible'
 test_check bare 0 '' "$bare" env -C "$t" "$script"
-test_calls bare order yq yamllint actionlint ansible-lint
+test_calls bare order yq yq yamllint actionlint ansible-lint
 test_calls bare actionlint "$actionlint_ignore .github/workflows/build.yml"
 test_calls bare ansible "$ansible_defaults --" ANSIBLE_CONFIG=
 : >"$t/.github/actionlint.yml"
@@ -258,9 +284,11 @@ lint: checking 1 JSON file(s)
 lint: checking 1 ordered JSON file(s)
 
 lint: checking Ansible' env -C "$t" "$script"
-test_calls overrides yq '-P -I4 . u.yml' \
+test_calls overrides yq "$repeat_yaml u.yml" '-P -I4 . u.yml' \
+    "$repeat_yaml .github/workflows/build.yml" \
     "-P -I4 sort_keys\\(..\\) .github/workflows/build.yml"
-test_calls overrides jq '--indent 4 --sort-keys . a.json' '--indent 4 . o.json'
+test_calls overrides jq "$repeat_json a.json" \
+    '--indent 4 --sort-keys . a.json' "$repeat_json o.json" '--indent 4 . o.json'
 test_calls overrides actionlint '-shellcheck= .github/workflows/build.yml'
 test_calls overrides ansible '--exclude lib/ --' ANSIBLE_CONFIG=
 
