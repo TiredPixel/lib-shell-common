@@ -1,0 +1,34 @@
+# shellcheck shell=bash
+#
+# Sourced by the project/ scripts that move or release a submodule, after
+# project/git-settings, so every git here takes its settings.
+
+# submodule_branch TOP PATH: prints the branch TOP's .gitmodules names as
+# submodule.<name>.branch for the submodule at PATH, from TOP, or nothing where
+# it names none or ".", and refuses a PATH it has no entry for, which git config
+# would read as naming none. Git reads "." as TOP's current branch, which in a
+# sweep is a feature branch whose pushes no review has passed, or none at all,
+# so it counts as none here.
+submodule_branch() (
+    shopt -s lastpipe
+    name=
+    # --get-regexp exits 1 for no match, a missing file included.
+    {
+        git config -f "$1/.gitmodules" -z --get-regexp '^submodule\..*\.path$' ||
+            [ $? -eq 1 ]
+    } | while IFS= read -r -d '' entry; do
+        if [ "${entry#*$'\n'}" = "$2" ]; then
+            name=${entry%%$'\n'*}
+            name=${name#submodule.}
+            name=${name%.path}
+        fi
+    done
+    if [ -z "$name" ]; then
+        # shellcheck disable=SC2154 # Set by the sourcing script.
+        echo "$prog: $2: no entry in $1/.gitmodules" >&2
+        exit 1
+    fi
+    branch=$(git config -f "$1/.gitmodules" --get --default '' \
+        "submodule.$name.branch")
+    [ "$branch" = . ] || printf '%s\n' "$branch"
+)

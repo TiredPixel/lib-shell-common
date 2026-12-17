@@ -237,6 +237,43 @@ run latest 1.2
 expect_refused unmerged-project \
     "project/release: $w/app/lib: latest on origin lacks"
 
+# A listed project is released from the branch .gitmodules names for it, here
+# holding a HEAD its origin's latest lacks, and refused where that lacks it.
+fixture
+git -C "$w/app" config -f .gitmodules submodule.lib.branch stable
+git -C "$w/app/lib" commit -q --allow-empty -m stable
+git -C "$w/app/lib" push -q origin HEAD:refs/heads/stable
+git -C "$w/app" commit -qm stable .gitmodules lib
+git -C "$w/app" push -q origin HEAD:latest
+init=$(git -C "$w/app" rev-parse HEAD)
+run latest 1.2
+expect_release branch origin
+expect branch "app's origin's latest" "$(git -C "$w/app.git" rev-parse latest)" \
+    "$init"
+
+fixture
+git -C "$w/app/lib" push -q origin HEAD:refs/heads/stable
+git -C "$w/app/lib" commit -q --allow-empty -m unmerged
+git -C "$w/app" config -f .gitmodules submodule.lib.branch stable
+git -C "$w/app/lib" push -q origin HEAD:latest
+git -C "$w/app" commit -qm stable .gitmodules lib
+git -C "$w/app" push -q origin HEAD:latest
+init=$(git -C "$w/app" rev-parse HEAD)
+run latest 1.2
+expect_refused branch-unmerged \
+    "project/release: $w/app/lib: stable on origin lacks"
+
+# A branch of ".", which git reads as app's current branch, here other, counts
+# as none, so the listed project is released from BRANCH.
+fixture
+git -C "$w/app" checkout -q -b other
+git -C "$w/app" config -f .gitmodules submodule.lib.branch .
+git -C "$w/app" commit -qm dot .gitmodules
+git -C "$w/app" push -q origin HEAD:latest
+init=$(git -C "$w/app" rev-parse HEAD)
+run latest 1.2
+expect_release branch-dot
+
 # A HEAD behind its origin's latest is released there, the branch left alone.
 fixture
 git -C "$w/app.up" pull -q

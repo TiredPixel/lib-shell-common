@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 #
 # Moves each PATH, a checked-out submodule, fast-forward only, to the head of
-# the current default branch of the remote clone.defaultRemoteName names there,
-# origin by default, then checks its own submodules out at the commits it
-# records, a level at a time, as project/submodule-update does. git submodule
-# update --remote is not used: under --rebase or --merge it acts on whatever
-# branch the submodule has checked out. Uses no GNU-only form of a utility, so
-# it runs on macOS too.
+# the branch .gitmodules names for it, else of the current default branch, of
+# the remote clone.defaultRemoteName names there, origin by default, then checks
+# its own submodules out at the commits it records, a level at a time, as
+# project/submodule-update does. git submodule update --remote is not used:
+# under --rebase or --merge it acts on whatever branch the submodule has checked
+# out. Uses no GNU-only form of a utility, so it runs on macOS too.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -22,6 +22,7 @@ fi
 dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 source "$dir/git-settings"
 source "$dir/submodule-checkout"
+source "$dir/submodule-branch"
 
 # Only a checked-out submodule of this repository is moved, never "." or a
 # submodule's own submodule. The fetch leaves nested submodules alone, whose
@@ -59,14 +60,17 @@ for path; do
         exit 1
     fi
     git -C "$path" fetch -q --no-recurse-submodules "$origin"
-    git -C "$path" remote set-head "$origin" --auto >&2
+    branch=$(submodule_branch "$top" "${sub#"$top/"}")
+    if [ -z "$branch" ]; then
+        git -C "$path" remote set-head "$origin" --auto >&2
+        branch=$(git -C "$path" symbolic-ref "refs/remotes/$origin/HEAD")
+        branch=${branch#"refs/remotes/$origin/"}
+    fi
     # switch takes only a branch, never a tag of its name, and the full ref
     # names the remote's branch whatever tag shadows its short name. A name git
     # refuses for a branch, such as --detach, would be read as an option.
-    default=$(git -C "$path" symbolic-ref "refs/remotes/$origin/HEAD")
-    branch=$(git -C "$path" check-ref-format --branch \
-        "${default#"refs/remotes/$origin/"}")
+    branch=$(git -C "$path" check-ref-format --branch "$branch")
     git -C "$path" switch -q --no-recurse-submodules "$branch"
-    git -C "$path" merge -q --ff-only "$default"
+    git -C "$path" merge -q --ff-only "refs/remotes/$origin/$branch"
     submodule_checkout "$path" >&2
 done

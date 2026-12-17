@@ -90,6 +90,35 @@ upgrades renamed lib other
 moved renamed lib trunk/next
 moved renamed other main
 
+# A branch .gitmodules names is followed in place of the default branch, and one
+# of ".", which git reads as app's current branch, counts as none.
+fixture
+git -C "$w/lib.up" switch -q -c stable/1
+git -C "$w/lib.up" commit -q --allow-empty -m stable
+git -C "$w/lib.up" push -q -u origin stable/1
+git -C "$w/other.up" commit -q --allow-empty -m on
+git -C "$w/other.up" push -q
+git -C "$w/app" config -f .gitmodules submodule.lib.branch stable/1
+git -C "$w/app" config -f .gitmodules submodule.other.branch .
+upgrades branch lib other
+if [ "$(git -C "$w/app/lib" rev-parse HEAD)" != \
+    "$(git -C "$w/lib.git" rev-parse stable/1)" ] ||
+    [ "$(git -C "$w/app/lib" symbolic-ref HEAD)" != refs/heads/stable/1 ]; then
+    test_fail branch "lib is not on stable/1 at its head"
+fi
+moved branch other main
+
+# A branch .gitmodules names that the remote lacks fails, leaving it where it
+# is.
+fixture
+before=$(git -C "$w/app/lib" rev-parse HEAD)
+git -C "$w/app" config -f .gitmodules submodule.lib.branch gone
+rc=0
+env -C "$w/app" "$upgrade" lib </dev/null >/dev/null 2>&1 || rc=$?
+[ "$rc" -ne 0 ] || test_fail branch-gone "exit 0"
+[ "$(git -C "$w/app/lib" rev-parse HEAD)" = "$before" ] ||
+    test_fail branch-gone "lib moved"
+
 # A tag named as the default branch, where there is no local branch of that
 # name, is never checked out in its place.
 fixture

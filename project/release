@@ -1,22 +1,23 @@
 #!/usr/bin/env bash
 #
 # Releases HEAD as TAG, by default project/tag-next's, here and in every project
-# .projects lists, once BRANCH on each one's own remote, the one
-# clone.defaultRemoteName names there, origin by default, holds it: signs TAG
-# where it is not on HEAD and pushes the tag alone. It commits and pushes no
-# branch, so what it releases reaches BRANCH first through whatever review the
-# branch requires. --check stops before signing, having only fetched. Each step
-# passes over what is done, so running a failed release again finishes it. Given
-# no TAG, it refuses a HEAD released, or part-way, naming the tag that finishes
-# it.
+# .projects lists, once BRANCH, or the branch .gitmodules names for a project,
+# on each one's own remote, the one clone.defaultRemoteName names there, origin
+# by default, holds it: signs TAG where it is not on HEAD and pushes the tag
+# alone. It commits and pushes no branch, so what it releases reaches each
+# branch first through whatever review the branch requires. --check stops before
+# signing, having only fetched. Each step passes over what is done, so running a
+# failed release again finishes it. Given no TAG, it refuses a HEAD released, or
+# part-way, naming the tag that finishes it.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
 prog=project/release
 dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 source "$dir/git-settings"
+source "$dir/submodule-branch"
 # Exported, so each project's fetches and pushes take the git settings too.
-export -f git
+export -f git submodule_branch
 
 check=
 if [ "${1:-}" = --check ]; then
@@ -97,14 +98,20 @@ else
 fi
 
 # Refuses a tag not on HEAD, as another release's, or failing git verify-tag, as
-# one pushed by someone else, and a HEAD that BRANCH on its own remote lacks,
-# naming the commits to merge into it. Fetch refuses a tag on its own remote
-# that differs from the one here, and a BRANCH the remote lacks. Fetches leave
-# submodules alone, as a release needs nothing from their remotes.
+# one pushed by someone else, and a HEAD that its branch on its own remote
+# lacks, naming the commits to merge into it: BRANCH, or for a project the
+# branch .gitmodules names, read as project/submodule-branch reads it. Fetch
+# refuses a tag on its own remote that differs from the one here, and a branch
+# the remote lacks. Fetches leave submodules alone, as a release needs nothing
+# from their remotes.
 # shellcheck disable=SC2016 # Expanded by the bash each runs.
 "$dir/each" bash -c '
     set -Eeuo pipefail
     shopt -s inherit_errexit failglob
+    prog=$0
+    branch=
+    [ "$PWD" = "$3" ] || branch=$(submodule_branch "$3" "${PWD#"$3/"}")
+    branch=${branch:-$2}
     o=$(git config --get --default origin clone.defaultRemoteName)
     git fetch -q --no-recurse-submodules --tags "$o"
     if t=$(git rev-parse -q --verify "refs/tags/$1^{commit}"); then
@@ -113,15 +120,15 @@ fi
             exit 1
         }
     fi
-    git fetch -q --no-recurse-submodules "$o" "refs/heads/$2"
+    git fetch -q --no-recurse-submodules "$o" "refs/heads/$branch"
     git merge-base --is-ancestor HEAD FETCH_HEAD || {
-        echo "$0: $PWD: $2 on $o lacks these commits, so merge them into it" \
+        echo "$0: $PWD: $branch on $o lacks these commits, so merge them into it" \
             "first:"
         git log --no-show-signature --format="%h %s" FETCH_HEAD..HEAD |
             sed "s|^|$0: |"
         exit 1
     } >&2' \
-    "$prog" "$tag" "$branch"
+    "$prog" "$tag" "$branch" "$toplevel"
 [ -z "$check" ] || exit 0
 
 # The repository first, so a release stopped part-way leaves TAG on its HEAD,

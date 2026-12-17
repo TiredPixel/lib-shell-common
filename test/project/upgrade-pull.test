@@ -156,18 +156,108 @@ expect branch-new "lib's upstream" \
     "$(git -C "$w/app/lib" config branch.topic.remote || echo none)" none
 expect branch-new "deep's branch" "$(branch_of "$w/app/lib/deep")" trunk
 
-# A listed project's branch of that name that already exists is taken as it
-# stands, holding a commit the default branch lacks.
+# Given --branch, a listed project takes a branch of that name, from the
+# repository's default branch too.
+for case in branch-option branch-option-topic; do
+    fixture
+    if [ "$case" = branch-option ]; then
+        printf 'lib\n' >"$w/app/.projects"
+    else
+        topic
+    fi
+    upcommit lib lib2
+    run --branch sweep/1
+    expect "$case" status "$rc" 0
+    expect "$case" "lib's branch" "$(branch_of "$w/app/lib")" sweep/1
+    expect "$case" "lib's commit" "$(head_of "$w/app/lib")" \
+        "$(git -C "$w/lib.git" rev-parse release/x)"
+done
+
+# Given --no-project-branch, on a feature branch, a listed project follows its
+# own default branch.
 fixture
 topic
-git -C "$w/app/lib" checkout -q -b topic
-git -C "$w/app/lib" commit -q --allow-empty -m upgrade
-before=$(head_of "$w/app/lib")
 upcommit lib lib2
-run
-expect branch-local status "$rc" 0
-expect branch-local "lib's branch" "$(branch_of "$w/app/lib")" topic
-expect branch-local "lib's commit" "$(head_of "$w/app/lib")" "$before"
+run --no-project-branch
+expect no-project-branch status "$rc" 0
+expect no-project-branch "lib's branch" "$(branch_of "$w/app/lib")" release/x
+expect no-project-branch "lib's commit" "$(head_of "$w/app/lib")" \
+    "$(git -C "$w/lib.git" rev-parse release/x)"
+
+# A --branch name git refuses for a branch stops the run before anything moves.
+fixture
+printf 'lib\n' >"$w/app/.projects"
+upcommit app app2
+before=$(head_of "$w/app")
+run --branch --detach
+expect branch-option-bad status "$rc" 128
+expect branch-option-bad "app's commit" "$(head_of "$w/app")" "$before"
+
+# A listed project's branch of that name, or of the one --branch names, that
+# already exists is taken as it stands, holding a commit the default branch
+# lacks.
+for case in branch-local branch-option-local; do
+    fixture
+    if [ "$case" = branch-local ]; then
+        topic
+        name=topic
+        args=()
+    else
+        printf 'lib\n' >"$w/app/.projects"
+        name=sweep/1
+        args=(--branch sweep/1)
+    fi
+    git -C "$w/app/lib" checkout -q -b "$name"
+    git -C "$w/app/lib" commit -q --allow-empty -m upgrade
+    git -C "$w/app/lib" checkout -q --detach
+    before=$(head_of "$w/app/lib")
+    upcommit lib lib2
+    run "${args[@]}"
+    expect "$case" status "$rc" 0
+    expect "$case" "lib's branch" "$(branch_of "$w/app/lib")" "$name"
+    expect "$case" "lib's commit" "$(head_of "$w/app/lib")" "$before"
+done
+
+# A submodule follows the branch the parent's .gitmodules names in place of its
+# default branch, and a listed project's new branch starts from it.
+for case in branch-named branch-named-new; do
+    fixture
+    want=next
+    if [ "$case" = branch-named-new ]; then
+        topic
+        want=topic
+    fi
+    git -C "$w/lib.up" switch -q -c next
+    git -C "$w/lib.up" commit -q --allow-empty -m next
+    git -C "$w/lib.up" push -q -u origin next
+    git -C "$w/app" config -f .gitmodules submodule.lib.branch next
+    git -C "$w/app" commit -q -am "follow next"
+    run
+    expect "$case" status "$rc" 0
+    expect "$case" "lib's commit" "$(head_of "$w/app/lib")" \
+        "$(git -C "$w/lib.git" rev-parse next)"
+    expect "$case" "lib's branch" "$(branch_of "$w/app/lib")" "$want"
+done
+
+# A branch of ".", which git reads as the parent's current branch, counts as
+# none, so the submodule follows its default branch, and a listed project's new
+# branch starts from that.
+for case in branch-dot branch-dot-new; do
+    fixture
+    want=release/x
+    if [ "$case" = branch-dot-new ]; then
+        topic
+        want=topic
+    fi
+    git -C "$w/app" config -f .gitmodules submodule.lib.branch .
+    git -C "$w/app" commit -q -am "follow ."
+    upcommit lib lib2
+    run
+    expect "$case" status "$rc" 0
+    expect "$case" "lib's commit" "$(head_of "$w/app/lib")" \
+        "$(git -C "$w/lib.git" rev-parse release/x)"
+    expect "$case" "lib's branch" "$(branch_of "$w/app/lib")" "$want"
+done
 
 # A branch of that name only on a listed project's origin is refused before any
 # submodule moves, since the upgrade would run its Makefile unreviewed: extra,
@@ -283,6 +373,23 @@ expect no-upstream "app's branch" "$(branch_of "$w/app")" local
 expect no-upstream "app's commit" "$(head_of "$w/app")" \
     "$(git -C "$w/app.git" rev-parse main)"
 expect no-upstream "lib's commit" "$(head_of "$w/app/lib")" \
+    "$(git -C "$w/lib.git" rev-parse release/x)"
+
+# Under --no-pull, a parent branch with commits of its own and no upstream,
+# which origin's default branch has left behind, stays where it is, nothing
+# fetched, and the submodules move.
+fixture
+git -C "$w/app" checkout -q -b local
+git -C "$w/app" commit -q --allow-empty -m own
+before=$(head_of "$w/app")
+upcommit app app2
+upcommit lib lib2
+run --no-pull
+expect no-pull status "$rc" 0
+expect no-pull "app's commit" "$(head_of "$w/app")" "$before"
+expect no-pull "app's origin/main" "$(git -C "$w/app" rev-parse origin/main)" \
+    "$(git -C "$w/app.git" rev-parse main~)"
+expect no-pull "lib's commit" "$(head_of "$w/app/lib")" \
     "$(git -C "$w/lib.git" rev-parse release/x)"
 
 # A tag named origin/HEAD never stands in for origin's default branch.
@@ -652,9 +759,15 @@ fi
 # shellcheck disable=SC2119 # No key beyond its defaults.
 test_git_sandbox
 
-# Anything but --hold PATH pairs is a usage error.
-usage="project/upgrade-pull [--hold PATH]..."
+# Anything but --hold PATH and --branch NAME pairs, --no-pull and
+# --no-project-branch is a usage error, as is --branch with --no-project-branch.
+usage="project/upgrade-pull [--hold PATH]... [--no-pull] [--branch NAME | \
+--no-project-branch]"
 test_usage argument "$usage" "$pull" x
+test_usage no-pull-value "$usage" "$pull" --no-pull x
+test_usage branch-alone "$usage" "$pull" --branch
+test_usage branch-empty "$usage" "$pull" --branch ''
+test_usage branch-both "$usage" "$pull" --branch x --no-project-branch
 test_usage hold-alone "$usage" "$pull" --hold
 test_usage hold-empty "$usage" "$pull" --hold ''
 

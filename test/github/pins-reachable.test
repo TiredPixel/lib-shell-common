@@ -19,7 +19,11 @@ fresh
 # A file: URL, unlike a path, names a promisor remote git accepts.
 test_git_sandbox "url.file://$w/.insteadOf=https://github.com/"
 
-test_usage option 'github/pins-reachable [FILE...]' "$script" -x
+usage='github/pins-reachable [--hold PATH]... [FILE...]'
+test_usage option "$usage" "$script" -x
+test_usage hold-alone "$usage" "$script" --hold
+test_usage hold-empty "$usage" "$script" --hold ''
+test_usage hold-late "$usage" "$script" wf.yml --hold s
 
 # o/a: v1 tags c1 on main, which goes on to c2; the branch side holds fork, and
 # a branch also named v1 holds c2.
@@ -106,10 +110,33 @@ pin s "file://$w/o/s.git" "$side"
 check submodule 1 \
     "s: $side is not on the default branch of file://$w/o/s.git" ''
 
+# A held submodule's pin is not checked, and a PATH naming no submodule HEAD
+# records, written exactly, is refused before anything is fetched.
+test_check hold 0 '' '' env -C "$w/app.up" "$script" --hold s wf.yml
+for p in s/ o; do
+    test_check "hold-$p" 1 '' \
+        "github/pins-reachable: $p: not a submodule HEAD records" \
+        env -C "$w/app.up" "$script" --hold "$p" --hold s
+done
+
 # A relative URL resolves against app's remote.
 pin s ../o/s.git "$side"
 check relative 1 \
     "s: $side is not on the default branch of file://$w/o/s.git" ''
+
+# A pin is checked against the branch .gitmodules names, other than ".".
+git -C "$w/app.up" config -f .gitmodules submodule.s.branch side
+pin s "file://$w/o/s.git" "$side"
+check branch-named 0 '' ''
+git -C "$w/app.up" config -f .gitmodules submodule.s.branch main
+pin s "file://$w/o/s.git" "$side"
+check branch-named-off 1 \
+    "s: $side is not on branch main of file://$w/o/s.git" ''
+git -C "$w/app.up" config -f .gitmodules submodule.s.branch .
+pin s "file://$w/o/s.git" "$side"
+check branch-dot 1 \
+    "s: $side is not on the default branch of file://$w/o/s.git" ''
+git -C "$w/app.up" config -f .gitmodules --unset submodule.s.branch
 
 # Nothing is fetched unencrypted, even where the user's configuration allows it.
 for p in http git ftp; do
