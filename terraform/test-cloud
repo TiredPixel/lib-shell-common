@@ -15,5 +15,5 @@ terraform fmt -recursive -check -diff
 module_init -lockfile=readonly
 # Unsaved, with no deploy-cloud to apply it. HCP Terraform saves a plan under
 # plan -out only from Terraform CLI v1.6.0 (HashiCorp's "CLI-driven run
-# workflow", developer.hashicorp.com, read 2026-11-20).
+# workflow", developer.hashicorp.com, read 20 Nov 2026).
 terraform plan

@@ -39,8 +39,8 @@
 # this order:
 #
 # - fails where any Codex comment was ever deleted, by anyone, since Codex's
-#   comments are the review's record; a deleted comment counts only where
-#   GitHub names Codex as its author;
+#   comments are the review's record; a deleted comment counts only where GitHub
+#   names Codex as its author;
 # - fails where any Codex comment, review or review comment has a version in its
 #   edit history by someone else, or deleted, since an edit can forge any of
 #   them and Codex's own later edit can carry the forgery on;
@@ -74,7 +74,7 @@
 # A submitted review cannot be deleted, and a deleted Codex comment fails the
 # checks for good, so a pass rests on Codex's whole record of the pull request
 # but its review comments: GitHub documents no event or field showing a deleted
-# one (GitHub's GraphQL and REST API docs, read 2026-12-11), so the gate cannot
+# one (GitHub's GraphQL and REST API docs, read 11 Dec 2026), so the gate cannot
 # see it, though the review that held it still fails the head it names.
 #
 # A run failing once it has read the head, as where its token cannot read the
@@ -110,7 +110,7 @@ codex=199175422
 export GH_TELEMETRY=false GH_NO_UPDATE_NOTIFIER=1
 
 # A base change is read from the nodes, since timelineItems' totalCount counts
-# every item whatever itemTypes names (GitHub's GraphQL API, seen 2026-12-11).
+# every item whatever itemTypes names (GitHub's GraphQL API, seen 11 Dec 2026).
 # shellcheck disable=SC2016 # GraphQL's own $variables, not the shell's
 comments_query='query($owner: String!, $name: String!, $number: Int!,
         $endCursor: String) {
@@ -263,9 +263,10 @@ verdict() {
           then "security"
           else null end;
     # Codex names a commit by its first 10 hex digits in a receipt and 7 in the
-    # rows of the summary, all it prints, so the gate matches those; a prefix
-    # another commit shares cannot pass that one, since a pass also needs the
-    # state on line 2 to give the full SHA.
+    # rows of the summary (the summary comments Codex posts on the pull requests
+    # of lib-shell-common, seen 17 Dec 2026), all it prints, so the gate matches
+    # those; a prefix another commit shares cannot pass that one, since a pass
+    # also needs the state on line 2 to give the full SHA.
     $commit[0:10] as $short
     | ($pages[0].data.repository.pullRequest.timelineItems.nodes | length)
         as $based

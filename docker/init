@@ -5,9 +5,9 @@
 # from the branch, and BASE, from a GitHub pull request's base branch, empty
 # elsewhere.
 
-# Prints $1 fitted to Docker's tag grammar, [A-Za-z0-9_][A-Za-z0-9_.-]{0,127}.
-# The letters are written out, since a bracket range can match others under some
-# locales.
+# Prints $1 fitted to Docker's tag grammar, [A-Za-z0-9_][A-Za-z0-9_.-]{0,127}
+# (distribution/reference's regexp.go, read 17 Dec 2026). The letters are
+# written out, since a bracket range can match others under some locales.
 init_tag() {
     local tag=${1//[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-]/-}
 

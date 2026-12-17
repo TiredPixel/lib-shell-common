@@ -31,8 +31,8 @@ runs:
                 "copy github/review.yml again, its key moving to the review" \
                 "environment, then delete the repository secret" \
                 "REVIEW_APP_PRIVATE_KEY and the REVIEW_GATE_CHECKS variable" \
-                "(lib-shell-common README, Replacing removed scripts and" \
-                "settings)" >&2
+                "(lib-shell-common README, Replacing Removed Scripts and" \
+                "Settings)" >&2
             exit 1
         fi
       shell: bash -Eeuo pipefail -O inherit_errexit -O failglob {0}
@@ -46,9 +46,9 @@ runs:
         REPO: ${{ github.repository }}
       name: Post review checks
       run: |
-        # The head the pull request closed on unmerged, in the run for its
-        # close alone, so a later event on it fails no pass an open one on that
-        # head has earned since, or the one a push moved it from.
+        # The head the pull request closed on unmerged, in the run for its close
+        # alone, so a later event on it fails no pass an open one on that head
+        # has earned since, or the one a push moved it from.
         left=
         if [ "$ACTION" = closed ] && [ "$MERGED" != true ]; then
             left=$HEAD

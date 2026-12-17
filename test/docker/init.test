@@ -88,8 +88,8 @@ check detached-commit-ci 0 "r/x e-f 1" FAKE_BRANCH=HEAD FAKE_COMMIT=1a2b3c4 \
 check_err detached 1 "" "$detached" FAKE_BRANCH=HEAD FAKE_COMMIT=1a2b3c4
 
 # Each character Docker's tag grammar refuses becomes a -, then any leading . or
-# - goes, then the tag is cut to 128 characters. A name with a leading . or -
-# is built without pushing, since a push refuses it.
+# - goes, then the tag is cut to 128 characters. A name with a leading . or - is
+# built without pushing, since a push refuses it.
 check plus-at 0 "r/x a-b-c_D.9 1" FAKE_BRANCH=a+b@c_D.9
 check leading-mixed 0 "r/x a 1" FAKE_BRANCH=.-/.a init_detached=commit
 check 128 0 "r/x $a128 1" FAKE_BRANCH="$a128"

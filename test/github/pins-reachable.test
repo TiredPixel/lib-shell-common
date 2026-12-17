@@ -69,8 +69,8 @@ check() {
 }
 
 # Pass: the repository in any case, an action in it, a trailing comment, a
-# submodule on its remote's default branch, other repositories' lines, a
-# comment naming it and an escape in a value not opened on that line.
+# submodule on its remote's default branch, other repositories' lines, a comment
+# naming it and an escape in a value not opened on that line.
 pin s "file://$w/o/s.git" "$s"
 check pass 0 '' '' '# TRACK USES o/a@v1' "- uses: o/a@$c1" \
     "  uses: O/A/sub@$init # v1" '- uses: o/b@main' "  # o/a@$fork" \

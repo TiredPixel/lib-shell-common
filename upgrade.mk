@@ -1,4 +1,4 @@
-# The upgrade targets, as the README's "Upgrading the library" sets out. A
+# The upgrade targets, as the README's "Upgrading the Library" sets out. A
 # repository's Makefile includes this file after the Makefile's own first
 # target, so that target stays the default goal. upgrade runs each step in a
 # separate make, and each make reads the make files afresh. Where upgrade-pre
@@ -59,9 +59,8 @@ upgrade:
 # its parent records. Both --ignore-submodules options there likewise override
 # any ignore setting. The tests refuse a held submodule's work in progress too,
 # and the directory a nested submodule leaves behind once its parent moves to a
-# commit that drops it, until it is deleted by hand.
-# tmp/upgrading, created once the checks pass, lets upgrade-post run only once
-# an upgrade has begun.
+# commit that drops it, until it is deleted by hand. tmp/upgrading, created once
+# the checks pass, lets upgrade-post run only once an upgrade has begun.
 upgrade-pre:
 	git diff --cached --quiet --ignore-submodules=none && test -z "$$(git status --porcelain --untracked-files=normal $(if $(wildcard .projects),--ignore-submodules=none,--ignore-submodules=all))" && UPGRADE_SUBMODULES='$(UPGRADE_SUBMODULES)' git submodule foreach -q --recursive 'i=dirty; for s in $$UPGRADE_SUBMODULES; do s=$${s#./}; case $$displaypath/ in "$${s%/}"/*) i=all ;; esac; done; git diff --cached --quiet --ignore-submodules=none && test -z "$$(git status --porcelain --untracked-files=normal --ignore-submodules=$$i)"'
 	$(if $(UPGRADE_SUBMODULES),$(SHELL_COMMON)/project/submodule-update $(UPGRADE_SUBMODULES))

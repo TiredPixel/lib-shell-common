@@ -116,9 +116,9 @@ opened() {
     blank
 }
 
-# Appends to pull request $pr a comment with body $2 by the Bot of id $1,
-# posted at $3 and, where given, edited, its versions' editors the actors in the
-# JSON array $4.
+# Appends to pull request $pr a comment with body $2 by the Bot of id $1, posted
+# at $3 and, where given, edited, its versions' editors the actors in the JSON
+# array $4.
 comment() {
     local n id
     n=$(jq '.data.repository.pullRequest.comments.nodes | length + 1' \

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
-# Re-pins FILE..., ./Dockerfile by default, as README's "Pinning versions" sets
-# out, putting each lock file in the index before writing it. Runs on macOS
-# too, so uses no GNU-only form.
+# Re-pins FILE..., ./Dockerfile by default, as README's "Pinning Versions" sets
+# out, putting each lock file in the index before writing it. Runs on macOS too,
+# so uses no GNU-only form.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 # So git ls-remote fails at once rather than ask, and fetches over https alone,
@@ -20,10 +20,10 @@ die() {
 # empty file, so git add -u stages a new FILE and git reset --hard removes it,
 # wherever the run stops. A FILE the index already holds keeps its entry, from
 # which git reset --hard restores it, since an empty entry would let git
-# restore, or a commit of other changes, empty it. Git runs in FILE's
-# directory, so the entry's path and object format are those of FILE's
-# repository. A path git ignores is refused first, since the entry would commit
-# a file the repository keeps out.
+# restore, or a commit of other changes, empty it. Git runs in FILE's directory,
+# so the entry's path and object format are those of FILE's repository. A path
+# git ignores is refused first, since the entry would commit a file the
+# repository keeps out.
 save() {
     local d b ignored indexed blob path
     d=$(dirname -- "$1") b=$(basename -- "$1")
@@ -89,8 +89,8 @@ uris() {
         printf ' https://%s/%s' "$1" "$r"
     done
 }
-# Ubuntu's suites and components are the image's, save backports, from which
-# apt installs only when asked; its key is in every Ubuntu image, whose 22.04
+# Ubuntu's suites and components are the image's, save backports, from which apt
+# installs only when asked; its key is in every Ubuntu image, whose 22.04
 # sources name none. Debian's Check-Valid-Until: no, since a run's Release files
 # expire a week after it; Ubuntu's carry no Valid-Until.
 sources() {
@@ -138,8 +138,8 @@ mkdir -p $d/parts $d/lists/partial $d/cache/archives/partial
 chown _apt $d/lists/partial $d/cache/archives/partial
 sources >$d/parts/snapshot.sources
 cat >$d/status
-# Every phased Ubuntu update, so a lock does not turn on the container's
-# machine ID.
+# Every phased Ubuntu update, so a lock does not turn on the container's machine
+# ID.
 o="-o APT::Architecture=$arch -o APT::Architectures= -o APT::Architectures::=$arch
     -o Dir::State::status=$d/status -o Dir::State::Lists=$d/lists
     -o Dir::Cache=$d/cache -o Dir::Etc::SourceList=/dev/null
@@ -202,8 +202,8 @@ EOF
 )
 
 # A lock's package in its registry's own syntax, held back by a version or range
-# there, with no space and never an option, a URL or a path, which its tool would
-# take in a package's place.
+# there, with no space and never an option, a URL or a path, which its tool
+# would take in a package's place.
 pypi_version='(~=|===|==|!=|<=|>=|<|>)[[:alnum:]!.+*_-]+'
 pypi="pypi:[[:alnum:]]([[:alnum:]._-]*[[:alnum:]])?(\\[[[:alnum:]._,-]+\\])?($pypi_version(,$pypi_version)*)?"
 npm='npm:(@[[:alnum:]][[:alnum:]._~-]*/)?[[:alnum:]][[:alnum:]._~-]*(@[[:alnum:].+_~^<>=*|-]+)?'
@@ -245,8 +245,8 @@ snapshot_run() {
     [ -n "$run" ] || die "snapshot.debian.org lists no run of $1 for # TRACK $t"
     echo "$run"
 }
-# Adds the snapshot RUN of ARCHIVE to dist's sources, once, where ARCHIVE is
-# its kind's.
+# Adds the snapshot RUN of ARCHIVE to dist's sources, once, where ARCHIVE is its
+# kind's.
 add_run() {
     case $1 in
     "$kind") [[ " $runs " == *" $2 "* ]] || runs+=" $2" ;;
@@ -295,9 +295,9 @@ dist() {
         fi
     else
         printf '%s\n' "$fedora_repo" | save "$dir/fedora.repo"
-        # A held version or pattern, which updates may no longer serve, from
-        # the archive too; a name such as java-21-openjdk reads as one, at no
-        # cost but time.
+        # A held version or pattern, which updates may no longer serve, from the
+        # archive too; a name such as java-21-openjdk reads as one, at no cost
+        # but time.
         [[ ! "$*" =~ -[0-9]|[*:~^] ]] || ids+=" updates-archive"
     fi
     for arch in amd64 arm64; do

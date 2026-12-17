@@ -60,8 +60,8 @@ topic() {
 }
 
 # On a feature branch, each submodule of the parent follows its own default
-# branch rather than one named for the parent's, and deep, inside lib, which
-# no commit of app's can record a move of, takes the commit lib records.
+# branch rather than one named for the parent's, and deep, inside lib, which no
+# commit of app's can record a move of, takes the commit lib records.
 fixture
 topic
 rm -- "$w/app/.projects"
@@ -257,8 +257,8 @@ expect added "extra's commit" "$(head_of "$w/app/extra")" \
     "$(git -C "$w/extra.git" rev-parse trunk)"
 
 # A submodule added inside a submodule upstream is initialised by its parent's
-# step of the sweep, before the sweep descends into it, at the commit its
-# parent records.
+# step of the sweep, before the sweep descends into it, at the commit its parent
+# records.
 fixture
 mkrepo more trunk
 upadd lib more
@@ -485,8 +485,8 @@ grep -qxF "project/upgrade-pull: lib: listed in .projects, whose release \
 moves it" "$w/err" ||
     test_fail hold-listed-spelt "stderr lacks the refusal: $(output)"
 
-# A listed project's own fetch, here rewritten to http://, is refused rather than
-# made unencrypted.
+# A listed project's own fetch, here rewritten to http://, is refused rather
+# than made unencrypted.
 fixture
 topic
 git -C "$w/app/lib" config url.http://127.0.0.1:9/lib.git.insteadOf \

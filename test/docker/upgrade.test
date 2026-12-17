@@ -16,9 +16,9 @@ git=$(command -v git)
 fixtures=$root/test/fixtures/docker/upgrade
 
 # Pulls give the digest sha256:dTAG; runs run the script in ../tmp/NAME, where
-# fakes of python3 and npm give pip's report and npm's lock for the one SPEC.
-# A distribution lock's container is c-ARCH, its database a tar of one file
-# naming it and the path; its resolver, given -i and its own script, echoes the
+# fakes of python3 and npm give pip's report and npm's lock for the one SPEC. A
+# distribution lock's container is c-ARCH, its database a tar of one file naming
+# it and the path; its resolver, given -i and its own script, echoes the
 # platform, its arguments and what it reads, a Debian or Ubuntu one then two of
 # its runs, and fails for the package fail.
 # shellcheck disable=SC2016 # Expanded by the fake.
@@ -334,9 +334,9 @@ rm Dockerfile
 mv real Dockerfile
 
 # Each architecture's database copied out of its variant and resolved in the
-# daemon's own, against the newest runs an hour old and, for a held version,
-# the runs the lock named before; the sources keep an older run only while a
-# file comes from it.
+# daemon's own, against the newest runs an hour old and, for a held version, the
+# runs the lock named before; the sources keep an older run only while a file
+# comes from it.
 printf '%s\n' "# TRACK FROM docker.io/library/debian:13" \
     "# TRACK LOCK tools debian:git debian:jq=1.0-1" \
     "FROM docker.io/library/debian:13" >Dockerfile
@@ -371,8 +371,8 @@ holds debian-unheld Dockerfile.lock/tools/arm64 <<<"linux/arm64 lock debian \
 20200102T000000Z / 20200102T000000Z arm64 git < db c-arm64:/var/lib/dpkg/status"
 
 # Ubuntu's newest run is the time an hour back, of snapshot.ubuntu.com's one
-# archive, a held version's runs following it, and the sources keep an older
-# run only while a file comes from it, as for Debian.
+# archive, a held version's runs following it, and the sources keep an older run
+# only while a file comes from it, as for Debian.
 printf '%s\n' "# TRACK FROM docker.io/library/ubuntu:24.04" \
     "# TRACK LOCK tools ubuntu:git ubuntu:jq=1.0-1" \
     "FROM docker.io/library/ubuntu:24.04" >Dockerfile
