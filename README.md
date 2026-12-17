@@ -289,6 +289,7 @@ An upgrade never edits these files, so a repository brings them into line by han
 - a workflow running `github/workflows-pending` as a step of its build job runs it in a job of its own instead, which the ruleset requiring the build job's check requires too (*Checking for Workflow Proposals in CI*)
 - each check a ruleset requires, such as `workflows` or `pins`, has a CI job reporting it (*Checking for Workflow Proposals in CI*, *Checking Pins Are Reachable*), since an upgrade adds no job, and until the repository adds one by hand its pull requests wait on a check that never arrives
 - the CI workflow is `.github/workflows/ci.yml`, its `build` job waits for its `cache` job, and jobs waiting on `build` test their own needs' results (*Building and Pushing Images*), unless the repository lays out its CI otherwise
+- each Dockerfile opens with `# check=error=true`, so BuildKit's build checks fail the build rather than warn, since BuildKit reads a parser directive only at the top; a repository may skip a check by name, as `# check=skip=CHECK;error=true`, or leave the line out
 
 ## Pinning Versions
 
