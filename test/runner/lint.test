@@ -36,6 +36,9 @@ done
 test_runner_fake --stdin kubeconform
 # Passed to actionlint in every tree, as test_stub logs it.
 actionlint_ignore="-ignore $(printf %q '^unexpected key "queue" for "concurrency" section\.')"
+# Passed to yamllint in every tree keeping no yamllint config of its own.
+yamllint_default="--strict -d $(printf %q \
+    '{extends: default, rules: {comments: {min-spaces-from-content: 1}}}')"
 # Passed to ansible-lint in every tree but one setting ansible_lint_args.
 ansible_defaults='--strict --exclude lib/ --exclude group_vars/\*/\*vault.yml'
 
@@ -133,8 +136,9 @@ test_calls full yq "$repeat_yaml a.yml" "-P sort_keys\\(..\\) a.yml" \
     "$repeat_yaml u.yml" '-P . u.yml' \
     "$repeat_yaml .github/workflows/build.yml" \
     "-P sort_keys\\(..\\) .github/workflows/build.yml"
-test_calls full yamllint '--strict -- a.yml' '--strict -- u.yml' \
-    '--strict -- l.yml' '--strict -- .github/workflows/build.yml'
+test_calls full yamllint "$yamllint_default -- a.yml" \
+    "$yamllint_default -- u.yml" "$yamllint_default -- l.yml" \
+    "$yamllint_default -- .github/workflows/build.yml"
 test_calls full actionlint "$actionlint_ignore .github/workflows/build.yml"
 test_calls full kubeconform \
     "-strict -schema-location /opt/kube-schemas/\\{\\{.ResourceKind\\}\\}-\\{\\{.Group\\}\\}-\\{\\{.ResourceAPIVersion\\}\\}.json -schema-location /opt/kube-schemas/\\{\\{.ResourceKind\\}\\}\\{\\{.KindSuffix\\}\\}.json -"
@@ -214,6 +218,18 @@ test_check bare 0 '' "$bare" env -C "$t" "$script"
 test_calls bare order yq yq yamllint actionlint ansible-lint
 test_calls bare actionlint "$actionlint_ignore .github/workflows/build.yml"
 test_calls bare ansible "$ansible_defaults --" ANSIBLE_CONFIG=
+test_calls bare yamllint "$yamllint_default -- .github/workflows/build.yml"
+# A yamllint config of the tree's own is left to yamllint, which -d would make
+# it ignore.
+for f in .yamllint .yamllint.yaml .yamllint.yml; do
+    : >"$t/$f"
+    test_check "yamllint-config $f" 0 '' "$bare" env -C "$t" "$script"
+    test_calls "yamllint-config $f" yamllint \
+        '--strict -- .github/workflows/build.yml'
+    test_calls "yamllint-config $f" actionlint \
+        "$actionlint_ignore .github/workflows/build.yml"
+    rm -- "$t/$f"
+done
 : >"$t/.github/actionlint.yml"
 test_check actionlint-yml 0 '' "$bare" env -C "$t" "$script"
 test_calls actionlint-yml actionlint \
@@ -253,8 +269,8 @@ fi
 rm -- "$t/.git"
 
 # The formatter's arguments reach the checks, so both enforce one layout, and
-# actionlint's and ansible-lint's are the repository's to change.
-for tool in yq ansible; do
+# yamllint's, actionlint's and ansible-lint's are the repository's to change.
+for tool in yq yamllint ansible; do
     : >"$test_tmp/$tool.calls"
 done
 t=$(test_runner_tree overrides)
@@ -267,6 +283,7 @@ jq_args=(--indent 4 --sort-keys .)
 jq_ordered_args=(--indent 4 .)
 yq_args=(-P -I4 'sort_keys(..)')
 yq_unsorted_args=(-P -I4 .)
+yamllint_args=(-c y.yaml)
 actionlint_args=(-shellcheck=)
 ansible_lint_args=(--exclude lib/)
 yaml_unsorted_files() { printf '%s\0' u.yml; }
@@ -289,6 +306,8 @@ test_calls overrides yq "$repeat_yaml u.yml" '-P -I4 . u.yml' \
     "-P -I4 sort_keys\\(..\\) .github/workflows/build.yml"
 test_calls overrides jq "$repeat_json a.json" \
     '--indent 4 --sort-keys . a.json' "$repeat_json o.json" '--indent 4 . o.json'
+test_calls overrides yamllint '-c y.yaml -- u.yml' \
+    '-c y.yaml -- .github/workflows/build.yml'
 test_calls overrides actionlint '-shellcheck= .github/workflows/build.yml'
 test_calls overrides ansible '--exclude lib/ --' ANSIBLE_CONFIG=
 

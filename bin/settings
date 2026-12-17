@@ -30,7 +30,7 @@ lint_extra() {
 }
 
 yaml_files() {
-    printf '%s\0' .yamllint.yaml docker-compose.yml github/review/action.yml
+    printf '%s\0' docker-compose.yml github/review/action.yml
 }
 
 # Also github/review.yml, the template repositories copy, checked as a workflow.

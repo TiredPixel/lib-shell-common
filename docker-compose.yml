@@ -17,7 +17,6 @@ services:
       - ./.env.example:/home/x/r/.env.example
       - ./.github:/home/x/r/.github
       - ./.mdformat.toml:/home/x/r/.mdformat.toml
-      - ./.yamllint.yaml:/home/x/r/.yamllint.yaml
       - ./Dockerfile:/home/x/r/Dockerfile
       - ./README.md:/home/x/r/README.md
       - ./ansible:/home/x/r/ansible
