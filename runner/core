@@ -60,6 +60,11 @@ mdformat_args=()
 if [ ! -f .mdformat.toml ]; then
     mdformat_args+=(--wrap no)
 fi
+# Performance rules, unused noqa directives, and long lines, added to what the
+# repository's ruff config selects. An option overrides that config, so an
+# ignore there cannot drop them; a repository sets the array instead.
+# shellcheck disable=SC2034 # Read by the scripts that source this file.
+ruff_args=(--extend-select 'PERF,RUF100,E501')
 # Standalone, since the Debian and Ubuntu images carry Compose without the
 # docker CLI.
 # shellcheck disable=SC2034 # Read by the scripts that source this file.

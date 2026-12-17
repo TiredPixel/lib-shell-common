@@ -147,7 +147,7 @@ fi
 
 take python 'checking %d Python file(s)'
 if [ ${#python[@]} -gt 0 ]; then
-    check ruff ruff check "${python[@]}"
+    check ruff ruff check "${ruff_args[@]}" "${python[@]}"
     check ruff-format ruff format --diff "${python[@]}"
 fi
 

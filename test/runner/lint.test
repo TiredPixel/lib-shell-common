@@ -158,7 +158,8 @@ test_calls full jq "$repeat_json a.json" '--sort-keys . a.json' \
 test_calls full taplo 'fmt --check --diff a.toml' 'lint a.toml'
 test_calls full mdformat '--wrap no --check README.md'
 test_calls full dotenv-linter 'check .env.example'
-test_calls full ruff 'check a.py' 'format --diff a.py'
+test_calls full ruff 'check --extend-select PERF\,RUF100\,E501 a.py' \
+    'format --diff a.py'
 test_calls full semistandard a.js
 test_calls full prettier '--check a.css' '--check a.html'
 test_calls full ansible "$ansible_defaults -- play p\\ q" \
@@ -278,9 +279,9 @@ fi
 rm -- "$t/.git"
 
 # The formatter's arguments reach the checks, so both enforce one layout, and
-# ShellCheck's, yamllint's, actionlint's and ansible-lint's are the repository's
-# to change.
-for tool in shellcheck yq yamllint ansible; do
+# ShellCheck's, yamllint's, actionlint's, ruff's and ansible-lint's are the
+# repository's to change.
+for tool in shellcheck yq yamllint ruff ansible; do
     : >"$test_tmp/$tool.calls"
 done
 t=$(test_runner_tree overrides)
@@ -296,12 +297,14 @@ yq_unsorted_args=(-P -I4 .)
 yamllint_args=(-c y.yaml)
 actionlint_args=(-shellcheck=)
 mdformat_args=(--wrap 80)
+ruff_args=()
 ansible_lint_args=(--exclude lib/)
 shell_files() { printf '%s\0' s; }
 yaml_unsorted_files() { printf '%s\0' u.yml; }
 json_files() { printf '%s\0' a.json; }
 json_ordered_files() { printf '%s\0' o.json; }
 md_files() { printf '%s\0' README.md; }
+python_files() { printf '%s\0' a.py; }
 ansible_files() { :; }
 EOF
 test_check overrides 0 '' '
@@ -317,6 +320,8 @@ lint: checking 1 ordered JSON file(s)
 
 lint: checking 1 Markdown file(s)
 
+lint: checking 1 Python file(s)
+
 lint: checking Ansible' env -C "$t" "$script"
 test_calls overrides shellcheck '-S error s'
 test_calls overrides yq "$repeat_yaml u.yml" '-P -I4 . u.yml' \
@@ -328,6 +333,7 @@ test_calls overrides yamllint '-c y.yaml -- u.yml' \
     '-c y.yaml -- .github/workflows/build.yml'
 test_calls overrides actionlint '-shellcheck= .github/workflows/build.yml'
 test_calls overrides mdformat '--wrap 80 --check README.md'
+test_calls overrides ruff 'check a.py' 'format --diff a.py'
 test_calls overrides ansible '--exclude lib/ --' ANSIBLE_CONFIG=
 
 # A .mdformat.toml at the tree's root is left to set the wrap, since an option
