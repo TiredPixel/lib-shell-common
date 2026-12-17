@@ -3,28 +3,30 @@
 # Sourced by the terraform/ scripts that initialise, which run terraform init
 # through module_init.
 
-# Runs terraform init with the arguments given, its git refusing http:// and
-# git:// module sources before any fetch, and its plain HTTP sent to a proxy
-# address that refuses connections, NO_PROXY holding only the hosts
+# Runs terraform init with the arguments given, its git refusing http://,
+# git://, and ftp:// module sources before any fetch, and its plain HTTP sent to
+# a proxy address that refuses connections, NO_PROXY holding only the hosts
 # TERRAFORM_INIT_NO_PROXY names, none by default, so no request Terraform makes
 # itself over plain HTTP, such as for a module's http:// source or download URL,
 # gets through but to those hosts, such as a cloud's metadata service; HTTPS,
 # which HTTPS_PROXY governs, is untouched. A variable of its own names them, so
 # that a NO_PROXY set for other ends lets nothing through. Go never proxies a
 # loopback address, so it then fails, naming each, where Terraform's record of
-# the sources still holds an http:// or git:// one.
+# the sources still holds an http://, git://, or ftp:// one.
 module_init() {
     local n=${GIT_CONFIG_COUNT:-0} sources
-    env "GIT_CONFIG_COUNT=$((n + 2))" \
+    env "GIT_CONFIG_COUNT=$((n + 3))" \
         "GIT_CONFIG_KEY_$n=protocol.http.allow" "GIT_CONFIG_VALUE_$n=never" \
         "GIT_CONFIG_KEY_$((n + 1))=protocol.git.allow" \
         "GIT_CONFIG_VALUE_$((n + 1))=never" \
+        "GIT_CONFIG_KEY_$((n + 2))=protocol.ftp.allow" \
+        "GIT_CONFIG_VALUE_$((n + 2))=never" \
         HTTP_PROXY=http://127.0.0.1:9 http_proxy=http://127.0.0.1:9 \
         "NO_PROXY=${TERRAFORM_INIT_NO_PROXY-}" \
         "no_proxy=${TERRAFORM_INIT_NO_PROXY-}" terraform init "$@"
     sources=${TF_DATA_DIR:-.terraform}/modules/modules.json
     if [ -e "$sources" ]; then
-        sources=$(grep -Eio '"Source": *"([^"]*::)?(http|git)://[^"]*"' \
+        sources=$(grep -Eio '"Source": *"([^"]*::)?(http|git|ftp)://[^"]*"' \
             "$sources") || [ $? -eq 1 ]
         if [ -n "$sources" ]; then
             echo "terraform/${0##*/}: refusing modules fetched unencrypted:" >&2
