@@ -284,8 +284,9 @@ dist() {
     local ids=${repo_ids:-fedora updates}
     local runs security newest newest_security
     shift
-    [ -n "${host:-}" ] || host=$(docker version -f '{{.Server.Arch}}')
-    local run=(docker run -i --rm --user 0 --platform "linux/$host"
+    [ -n "${UPGRADE_HOST:-}" ] ||
+        UPGRADE_HOST=$(docker version -f '{{.Server.Arch}}')
+    local run=(docker run -i --rm --user 0 --platform "linux/$UPGRADE_HOST"
         --entrypoint sh "$image" -c)
     if [ "$kind" != fedora ]; then
         db=/var/lib/dpkg/status script=$resolve_apt
@@ -293,15 +294,15 @@ dist() {
         # agree. snapshot.ubuntu.com serves the archive as it was at any time,
         # and as it is now for a time to come, so an hour back, as for Debian.
         if [ "$kind" = ubuntu ]; then
-            [ -n "${ubuntu_run:-}" ] ||
-                ubuntu_run=$(jq -nr 'now - 3600 | strftime("%Y%m%dT%H%M%SZ")')
-            newest=$ubuntu_run newest_security=""
+            [ -n "${UPGRADE_UBUNTU_RUN:-}" ] || UPGRADE_UBUNTU_RUN=$(jq -nr \
+                'now - 3600 | strftime("%Y%m%dT%H%M%SZ")')
+            newest=$UPGRADE_UBUNTU_RUN newest_security=""
         else
-            if [ -z "${debian_run:-}" ]; then
-                debian_run=$(snapshot_run debian)
-                security_run=$(snapshot_run debian-security)
+            if [ -z "${UPGRADE_DEBIAN_RUN:-}" ]; then
+                UPGRADE_DEBIAN_RUN=$(snapshot_run debian)
+                UPGRADE_SECURITY_RUN=$(snapshot_run debian-security)
             fi
-            newest=$debian_run newest_security=$security_run
+            newest=$UPGRADE_DEBIAN_RUN newest_security=$UPGRADE_SECURITY_RUN
         fi
         runs=$newest security=$newest_security
         # A held version, which the newest runs may no longer list, from the

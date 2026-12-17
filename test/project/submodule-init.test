@@ -233,7 +233,8 @@ run
 expect_failure remote-moved
 grep -qxF "project/submodule-init: $w/app/lib: remote origin is not at the URL \
 .gitmodules names; set it there with git remote set-url origin URL or, where \
-the remote has another name, git remote rename NAME origin" "$w/err" ||
+the remote has another name, git remote rename NAME origin or git config \
+clone.defaultRemoteName NAME" "$w/err" ||
     test_fail remote-moved "stderr lacks the refusal: $(output)"
 
 # A checked-out submodule with no remote of the name clone.defaultRemoteName
@@ -244,7 +245,8 @@ run
 expect_failure remote-unnamed
 grep -qxF "project/submodule-init: $w/app/lib: remote up is not at the URL \
 .gitmodules names; set it there with git remote set-url up URL or, where the \
-remote has another name, git remote rename NAME up" "$w/err" ||
+remote has another name, git remote rename NAME up or git config \
+clone.defaultRemoteName NAME" "$w/err" ||
     test_fail remote-unnamed "stderr lacks the refusal: $(output)"
 
 # A checked-out submodule whose remote has a second URL, the one .gitmodules
@@ -258,7 +260,8 @@ run
 expect_failure remote-added
 grep -qxF "project/submodule-init: $w/app/lib: remote up is not at the URL \
 .gitmodules names; set it there with git remote set-url up URL or, where the \
-remote has another name, git remote rename NAME up" "$w/err" ||
+remote has another name, git remote rename NAME up or git config \
+clone.defaultRemoteName NAME" "$w/err" ||
     test_fail remote-added "stderr lacks the refusal: $(output)"
 
 # A submodule not checked out whose git dir git keeps, after a deinit, and would
@@ -272,7 +275,8 @@ run
 expect_failure kept
 grep -qxF "project/submodule-init: $w/app/.git/modules/lib: remote origin is \
 not at the URL .gitmodules names; set it there with git remote set-url origin \
-URL or, where the remote has another name, git remote rename NAME origin" \
+URL or, where the remote has another name, git remote rename NAME origin or \
+git config clone.defaultRemoteName NAME" \
     "$w/err" || test_fail kept "stderr lacks the refusal: $(output)"
 git -C "$w/app/.git/modules/lib" remote set-url origin "$w/lib-moved.git"
 run

@@ -101,7 +101,8 @@ submodule_check() (
                 echo "$prog: $shown: remote $o is not at the URL" \
                     ".gitmodules names; set it there with git remote" \
                     "set-url $o URL or, where the remote has another name," \
-                    "git remote rename NAME $o" >&2
+                    "git remote rename NAME $o or git config" \
+                    "clone.defaultRemoteName NAME" >&2
                 exit 1
             fi
         done

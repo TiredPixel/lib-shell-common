@@ -202,7 +202,8 @@ expect_failure kept
 grep -qxF "project/pull: $w/app/.git/modules/lib/modules/deep: remote origin \
 is not at the URL .gitmodules names; set it there with git remote set-url \
 origin URL or, where the remote has another name, git remote rename NAME \
-origin" "$w/err" || test_fail kept "stderr lacks the refusal: $(output)"
+origin or git config clone.defaultRemoteName NAME" "$w/err" ||
+    test_fail kept "stderr lacks the refusal: $(output)"
 git -C "$w/app/.git/modules/lib/modules/deep" remote set-url origin \
     "$w/deep-moved.git"
 run

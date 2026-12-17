@@ -514,7 +514,8 @@ expect_failure kept
 grep -qxF "project/submodule-init: \
 $w/app/.git/modules/lib/modules/deep/modules/deeper: remote origin is not at \
 the URL .gitmodules names; set it there with git remote set-url origin URL or, \
-where the remote has another name, git remote rename NAME origin" "$w/err" ||
+where the remote has another name, git remote rename NAME origin or git config \
+clone.defaultRemoteName NAME" "$w/err" ||
     test_fail kept "stderr lacks the refusal: $(output)"
 
 # A parent branch whose upstream origin no longer holds, as once a merged pull
@@ -865,9 +866,10 @@ run
 if [ "$rc" -eq 0 ]; then
     expect url-dropped "lib's commit" "$(head_of "$w/app/lib")" \
         "$(git -C "$w/lib2.git" rev-parse release/x)"
-elif ! grep -qxF "project/submodule-init: $w/app/lib: remote up is not at \
-the URL .gitmodules names; set it there with git remote set-url up URL or, \
-where the remote has another name, git remote rename NAME up" \
+elif ! grep -qxF "project/submodule-init: $w/app/lib: remote up is not at the \
+URL .gitmodules names; set it there with git remote set-url up URL or, where \
+the remote has another name, git remote rename NAME up or git config \
+clone.defaultRemoteName NAME" \
     "$w/err"; then
     test_fail url-dropped "stderr lacks the refusal: $(output)"
 fi

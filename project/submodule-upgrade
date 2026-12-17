@@ -56,7 +56,7 @@ for path; do
         echo "$prog: $path: remote $origin is not at the URL .gitmodules" \
             "names; set it there with git remote set-url $origin URL or," \
             "where the remote has another name, git remote rename NAME" \
-            "$origin" >&2
+            "$origin or git config clone.defaultRemoteName NAME" >&2
         exit 1
     fi
     git -C "$path" fetch -q --no-recurse-submodules "$origin"

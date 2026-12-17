@@ -241,7 +241,8 @@ git -C "$w/lib.up" push -q "$w/elsewhere.git" HEAD:main
 git -C "$w/app/lib" remote set-url origin "$w/elsewhere.git"
 test_check remote-moved 1 '' "$prog: lib: remote origin is not at the URL \
 .gitmodules names; set it there with git remote set-url origin URL or, where \
-the remote has another name, git remote rename NAME origin" \
+the remote has another name, git remote rename NAME origin or git config \
+clone.defaultRemoteName NAME" \
     env -C "$w/app" "$upgrade" lib
 if git -C "$w/app/lib" cat-file -e \
     "$(git -C "$w/elsewhere.git" rev-parse main)^{commit}" 2>/dev/null; then
@@ -256,7 +257,8 @@ git -C "$w/app/lib" remote set-url origin "$w/elsewhere.git"
 git -C "$w/app/lib" remote set-url --add origin "$w/lib.git"
 test_check remote-added 1 '' "$prog: lib: remote origin is not at the URL \
 .gitmodules names; set it there with git remote set-url origin URL or, where \
-the remote has another name, git remote rename NAME origin" \
+the remote has another name, git remote rename NAME origin or git config \
+clone.defaultRemoteName NAME" \
     env -C "$w/app" "$upgrade" lib
 
 # A submodule with no remote of the name clone.defaultRemoteName gives, as in a
@@ -265,7 +267,8 @@ fixture
 git -C "$w/app/lib" config clone.defaultRemoteName up
 test_check remote-unnamed 1 '' "$prog: lib: remote up is not at the URL \
 .gitmodules names; set it there with git remote set-url up URL or, where the \
-remote has another name, git remote rename NAME up" \
+remote has another name, git remote rename NAME up or git config \
+clone.defaultRemoteName NAME" \
     env -C "$w/app" "$upgrade" lib
 
 # A submodule cloned under clone.defaultRemoteName moves from the remote of that
