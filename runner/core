@@ -100,7 +100,8 @@ if [ ! -f .mdformat.toml ]; then
     mdformat_args+=(--wrap no)
 fi
 # Performance rules, unused noqa directives, and long lines, added to what the
-# repository's ruff config selects. An option overrides that config, so an
+# repository's ruff config selects, in runner/lint's check and runner/format's
+# fixes alike, so that the two agree. An option overrides that config, so an
 # ignore there cannot drop them; a repository sets the array instead.
 # shellcheck disable=SC2034 # Read by the scripts that source this file.
 ruff_args=(--extend-select 'PERF,RUF100,E501')
@@ -156,7 +157,8 @@ take() {
 # Ends the run where the array $1, collected from set $2, names a symbolic link
 # or a path whose real path lies outside the root, naming each: a formatter
 # writes through a link, and in the image writes a path outside the root only to
-# the container's copy. A repository names such a file by its real path in the
+# the container's copy. The same check covers runner/test's test_files, so that
+# the runners agree. A repository names such a file by its real path in the
 # tree.
 in_tree() {
     local -n in_tree_paths=$1

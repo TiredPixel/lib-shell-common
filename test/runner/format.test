@@ -122,7 +122,8 @@ test_calls full taplo 'fmt a.toml'
 test_calls full terraform 'fmt -' 'fmt -'
 test_calls full mdformat '--wrap no README.md'
 test_calls full dotenv-linter 'fix --no-backup .env.example'
-test_calls full ruff 'check --fix-only a.py' 'format a.py'
+test_calls full ruff \
+    'check --fix-only --extend-select PERF\,RUF100\,E501 a.py' 'format a.py'
 test_calls full semistandard '--fix a.js'
 test_calls full prettier '--write a.css' '--write a.html'
 test_calls full ansible "--fix=all $ansible_defaults -- play p\\ q" \
@@ -204,10 +205,12 @@ yaml_misread=
 yq_unsorted_args=(-P -I4 .)
 jq_ordered_args=(--indent 4 .)
 mdformat_args=(--wrap 80)
+ruff_args=(--select E)
 ansible_lint_args=(--exclude lib/)
 yaml_unsorted_files() { printf '%s\0' u.yml; }
 json_ordered_files() { printf '%s\0' o.json; }
 md_files() { printf '%s\0' README.md; }
+python_files() { printf '%s\0' a.py; }
 ansible_files() { :; }
 EOF
 test_check overrides 0 '' '
@@ -219,12 +222,15 @@ format: formatting 1 ordered JSON file(s)
 
 format: formatting 1 Markdown file(s)
 
+format: formatting 1 Python file(s)
+
 format: formatting Ansible' env -C "$t" "$script"
-test_calls overrides order yq yq yq yq jq jq mdformat ansible-lint
+test_calls overrides order yq yq yq yq jq jq mdformat ruff ruff ansible-lint
 test_calls overrides yq "$repeat_yaml u.yml" '-P -I4 .' \
     "$repeat_yaml .github/workflows/build.yml" "$yq_sorted"
 test_calls overrides jq "$repeat_json o.json" '--indent 4 .'
 test_calls overrides mdformat '--wrap 80 README.md'
+test_calls overrides ruff 'check --fix-only --select E a.py' 'format a.py'
 test_calls overrides ansible '--fix=all --exclude lib/ --' ANSIBLE_CONFIG=
 
 # A .mdformat.toml at the tree's root is left to set the wrap, since an option

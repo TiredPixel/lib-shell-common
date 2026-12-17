@@ -139,7 +139,7 @@ main() {
     take python 'formatting %d Python file(s)'
     if [ ${#python[@]} -gt 0 ]; then
         # Fixes first, since a fix can leave code the formatter lays out again.
-        check ruff ruff check --fix-only "${python[@]}"
+        check ruff ruff check --fix-only "${ruff_args[@]}" "${python[@]}"
         check ruff-format ruff format "${python[@]}"
     fi
 
