@@ -12,8 +12,8 @@ source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/core"
 
 # Filled by collect, through a nameref ShellCheck cannot follow.
 declare -a shell envrc docker compose make yaml yaml_unsorted yaml_lint \
-    workflow kube json json_ordered toml md dotenv python js css html ansible \
-    vault jinja
+    workflow kube json json_ordered toml md dotenv python js css html xml \
+    ansible vault jinja
 
 take shell 'checking %d shell file(s)'
 if [ ${#shell[@]} -gt 0 ]; then
@@ -164,6 +164,12 @@ fi
 take html 'checking %d HTML file(s)'
 if [ ${#html[@]} -gt 0 ]; then
     check prettier prettier --check "${html[@]}"
+fi
+
+# Checked, never formatted, since XML's whitespace can be content.
+take xml 'checking %d XML file(s)'
+if [ ${#xml[@]} -gt 0 ]; then
+    check xmlwf xmlwf "${xmlwf_args[@]}" -- "${xml[@]}"
 fi
 
 # Empty where the whole tree is the Ansible project: ansible-lint gets no path.

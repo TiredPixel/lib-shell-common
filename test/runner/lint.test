@@ -5,7 +5,8 @@
 # ansible/ scripts running for real; yq and jq print the file they are given, so
 # it reads as already in form, but answer lint/repeat-keys's query, which starts
 # -p for yq and -n for jq, with a repeat only in each file FAKE_REPEAT names;
-# python3 runs the real one, so lint/jinja-parse parses each template.
+# python3 runs the real one, so lint/jinja-parse parses each template, and xmlwf
+# the real one, so its arguments are seen to fail what they should.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -35,7 +36,9 @@ fi
 cat -- "${!#}"'
 done
 test_runner_fake --stdin kubeconform
-test_runner_fake python3 "exec $(printf %q "$(command -v python3)") \"\$@\""
+for tool in python3 xmlwf; do
+    test_runner_fake "$tool" "exec $(printf %q "$(command -v "$tool")") \"\$@\""
+done
 # Passed to actionlint in every tree, as test_stub logs it.
 actionlint_ignore="-ignore $(printf %q '^unexpected key "queue" for "concurrency" section\.')"
 # Passed to yamllint in every tree keeping no yamllint config of its own.
@@ -64,6 +67,7 @@ python_files() { printf '%s\0' a.py; }
 js_files() { printf '%s\0' a.js; }
 css_files() { printf '%s\0' a.css; }
 html_files() { printf '%s\0' a.html; }
+xml_files() { printf '%s\0' a.xml; }
 ansible_files() { printf '%s\0' play 'p q'; }
 ansible_env=(ANSIBLE_CONFIG=play/ansible.cfg)
 jinja_files() { printf '%s\0' t.j2; }
@@ -77,6 +81,7 @@ for f in a.yml u.yml a.json o.json; do
     echo '{}' >"$t/$f"
 done
 echo 'kind: Pod' >"$t/k.yaml"
+echo '<a/>' >"$t/a.xml"
 echo '# Read me' >"$t/README.md"
 mkdir -p -- "$t/group_vars/all"
 printf '%s\n' "\$ANSIBLE_VAULT;1.1;AES256" 6162 >"$t/group_vars/all/vault.yml"
@@ -121,6 +126,8 @@ lint: checking 1 CSS file(s)
 
 lint: checking 1 HTML file(s)
 
+lint: checking 1 XML file(s)
+
 lint: checking Ansible
 
 lint: checking 1 vault file(s)
@@ -130,8 +137,8 @@ lint: checking 1 Jinja template(s)'
 passes=(shellcheck shfmt shellcheck shfmt dockerfmt hadolint docker-compose
     docker-compose checkmake yq yq yamllint yq yq yamllint yamllint yq yq
     yamllint actionlint kubeconform jq jq jq jq taplo taplo mdformat
-    dotenv-linter ruff ruff semistandard prettier prettier ansible-lint python3
-    extra)
+    dotenv-linter ruff ruff semistandard prettier prettier xmlwf ansible-lint
+    python3 extra)
 
 test_check full 0 '' "$progress" env -C "$t" "$script"
 test_calls full order "${passes[@]}"
@@ -162,6 +169,7 @@ test_calls full ruff 'check --extend-select PERF\,RUF100\,E501 a.py' \
     'format --diff a.py'
 test_calls full semistandard a.js
 test_calls full prettier '--check a.css' '--check a.html'
+test_calls full xmlwf '-n -k -- a.xml'
 test_calls full ansible "$ansible_defaults -- play p\\ q" \
     ANSIBLE_CONFIG=play/ansible.cfg
 test_calls full extra ''
@@ -194,7 +202,7 @@ env -C "$t" FAKE_FAIL="${passes[*]}" "$script" </dev/null >/dev/null \
 last=$(tail -n 1 -- "$test_tmp/err")
 if [ "$rc" != 1 ]; then
     test_fail fails "exit $rc, not 1: $(<"$test_tmp/err")"
-elif [ "$last" != 'lint: failed: shellcheck shfmt dockerfmt hadolint compose checkmake repeat-keys yaml-keys yamllint yaml-layout actionlint kubeconform json-keys json-layout taplo-fmt taplo-lint mdformat dotenv-linter ruff ruff-format semistandard prettier ansible-lint jinja-parse extra' ]; then
+elif [ "$last" != 'lint: failed: shellcheck shfmt dockerfmt hadolint compose checkmake repeat-keys yaml-keys yamllint yaml-layout actionlint kubeconform json-keys json-layout taplo-fmt taplo-lint mdformat dotenv-linter ruff ruff-format semistandard prettier xmlwf ansible-lint jinja-parse extra' ]; then
     test_fail fails "stderr ends: $last"
 fi
 test_calls fails order "${passes[@]}"
@@ -405,6 +413,27 @@ lint: failed: vault-encrypted' env -C "$t" "$script"
 echo 'vault_files() { :; }' >>"$t/bin/settings"
 test_check vault-off 0 '' '
 lint: checking 1 workflow(s)' env -C "$t" "$script"
+
+# xmlwf names, on stdout, each file not well-formed, a namespace prefix left
+# unbound included, and xmlwf_args is the repository's to change.
+t=$(test_runner_tree xml)
+cat >>"$t/bin/settings" <<'EOF'
+xml_files() { printf '%s\0' a.xml b.xml c.xml; }
+EOF
+echo '<a/>' >"$t/a.xml"
+echo '<a><b></a>' >"$t/b.xml"
+echo '<a:b/>' >"$t/c.xml"
+xml_progress='
+lint: checking 1 workflow(s)
+
+lint: checking 3 XML file(s)'
+test_check xml 1 $'b.xml:1:8: mismatched tag\nc.xml:1:0: unbound prefix' \
+    "$xml_progress"$'\n\nlint: failed: xmlwf' env -C "$t" "$script"
+test_calls xml xmlwf '-n -k -- a.xml b.xml c.xml'
+echo 'xmlwf_args=(-k)' >>"$t/bin/settings"
+test_check xml-args 1 'b.xml:1:8: mismatched tag' \
+    "$xml_progress"$'\n\nlint: failed: xmlwf' env -C "$t" "$script"
+test_calls xml-args xmlwf '-k -- a.xml b.xml c.xml'
 
 # The Dockerfile pass also names each image taken by tag alone, on stdout.
 t=$(test_runner_tree tagged)

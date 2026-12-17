@@ -78,6 +78,11 @@ kubeconform_args=()
 # encrypted, as bin/lint checks of each file vault_files names.
 # shellcheck disable=SC2034 # Read by the scripts that source this file.
 ansible_lint_args=(--strict --exclude lib/ --exclude 'group_vars/*/*vault.yml')
+# An unbound namespace prefix fails, and every file not well-formed is reported,
+# not only the first. xmlwf, since Debian's xmllint --noout exits 0 on a
+# namespace error.
+# shellcheck disable=SC2034 # Read by the scripts that source this file.
+xmlwf_args=(-n -k)
 
 usage() {
     echo "Usage: $prog" >&2
