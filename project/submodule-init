@@ -2,9 +2,10 @@
 #
 # Checks each submodule's URL and remote and syncs the URL with .gitmodules, as
 # submodule_check in project/submodule-checkout does, then checks out, at the
-# recorded commit, each one not yet checked out. One already checked out stays
-# where it is, since it may hold work ahead of that commit. Uses no GNU-only
-# form of a utility, so it runs on macOS too.
+# recorded commit, each one not yet checked out that submodule_left there does
+# not leave. One already checked out stays where it is, since it may hold work
+# ahead of that commit. Uses no GNU-only form of a utility, so it runs on macOS
+# too.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -28,19 +29,16 @@ cd "$toplevel"
 
 submodule_check
 
+paths=()
+submodule_paths
 missing=()
-git ls-files -s -z |
-    while IFS= read -r -d '' entry; do
-        [ "${entry%% *}" = 160000 ] || continue
-        path=${entry#*$'\t'}
-        [ -e "$path/.git" ] || missing+=(":(literal)$path")
-    done
+for path in "${paths[@]}"; do
+    [ -e "$path/.git" ] || missing+=(":(literal)$path")
+done
 
-# git submodule initialises a submodule given by path even where inactive, which
-# the check above passed over, so each is checked again as given, its sync's
-# lines, which repeat the first's, dropped. --checkout overrides a
-# submodule.<name>.update of rebase, merge or none.
+# Without --init, as in submodule_checkout: each is initialised, so the check
+# above covered it. --checkout overrides a submodule.<name>.update of rebase or
+# merge.
 if [ ${#missing[@]} -gt 0 ]; then
-    submodule_check "${missing[@]}" >/dev/null
-    git submodule update --init --checkout -- "${missing[@]}"
+    git submodule update --checkout -- "${missing[@]}"
 fi

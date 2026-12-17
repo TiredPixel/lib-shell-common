@@ -69,6 +69,14 @@ set it there with git remote set-url up URL or, where the remote has another \
 name, git remote rename NAME up" "$w/err" ||
     test_fail remote-sub "stderr lacks the refusal: $(output)"
 
+# A PATH is checked out whatever its update says, here none.
+fixture
+git -C "$w/app" config -f .gitmodules submodule.other.update none
+run other
+expect update-none status "$rc" 0
+expect update-none "other's commit" "$(head_of "$w/app/other")" \
+    "$(recorded "$w/app" other)"
+
 # An http:// URL in a .gitmodules two levels down is refused before it reaches
 # the configuration.
 fixture

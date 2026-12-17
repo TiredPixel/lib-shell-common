@@ -17,7 +17,7 @@ dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 source "$dir/git-settings"
 source "$dir/submodule-branch"
 # Exported, so each project's fetches and pushes take the git settings too.
-export -f git submodule_branch
+export -f git submodule_name submodule_branch
 
 check=
 if [ "${1:-}" = --check ]; then
@@ -35,9 +35,11 @@ toplevel=$(git rev-parse --show-toplevel)
 cd "$toplevel"
 
 # Refuses uncommitted work, printing it, a moved submodule pointer included,
-# since the tag goes on the commit HEAD records; and a merge, cherry-pick,
-# revert, rebase, am or bisect in progress, which the release would cut short.
-# The command line's --ignore-submodules overrides submodule.<name>.ignore.
+# whatever submodule.<name>.ignore says, since the tag goes on the commit HEAD
+# records; then work inside a submodule, at any depth, where git status shows
+# it, so as submodule.<name>.ignore lets it, since a release records each
+# submodule's commit and nothing in it; and a merge, cherry-pick, revert,
+# rebase, am or bisect in progress, which the release would cut short.
 # shellcheck disable=SC2016 # Expanded by the bash each runs.
 "$dir/each" bash -c '
     set -Eeuo pipefail
@@ -45,6 +47,13 @@ cd "$toplevel"
     s=$(git status --porcelain -unormal --ignore-submodules=dirty)
     [ -z "$s" ] || {
         echo "$0: $PWD: uncommitted work, so commit or discard it first:"
+        printf "%s\n" "$s" | sed "s|^|$0: |"
+        exit 1
+    } >&2
+    s=$(git status --porcelain -unormal)
+    [ -z "$s" ] || {
+        echo "$0: $PWD: submodules hold uncommitted work, so commit or" \
+            "discard it first:"
         printf "%s\n" "$s" | sed "s|^|$0: |"
         exit 1
     } >&2
@@ -56,17 +65,6 @@ cd "$toplevel"
     done' \
     "$prog"
 
-# A release records each submodule's commit and nothing in it.
-# shellcheck disable=SC2016 # Expanded by the sh foreach runs.
-s=$(git submodule foreach -q --recursive 's=$(git status --porcelain \
-    -unormal --ignore-submodules=dirty) &&
-    if [ -n "$s" ]; then printf "%s:\n%s\n" "$displaypath" "$s"; fi')
-if [ -n "$s" ]; then
-    echo "$prog: submodules hold uncommitted work, so commit or discard it" \
-        "first:" >&2
-    printf '%s\n' "$prog: ${s//$'\n'/$'\n'$prog: }" >&2
-    exit 1
-fi
 listed=.projects
 [ -f "$listed" ] || listed=/dev/null
 s=$(git ls-files -s | awk -F '\t' '/^160000 / { print $2 }' |

@@ -3,13 +3,10 @@
 # Sourced by the project/ scripts that move or release a submodule, after
 # project/git-settings, so every git here takes its settings.
 
-# submodule_branch TOP PATH: prints the branch TOP's .gitmodules names as
-# submodule.<name>.branch for the submodule at PATH, from TOP, or nothing where
-# it names none or ".", and refuses a PATH it has no entry for, which git config
-# would read as naming none. Git reads "." as TOP's current branch, which in a
-# sweep is a feature branch whose pushes no review has passed, or none at all,
-# so it counts as none here.
-submodule_branch() (
+# submodule_name TOP PATH: prints the name TOP's .gitmodules gives the submodule
+# at PATH, from TOP, and refuses a PATH it has no entry for, whose settings git
+# config would read as unset.
+submodule_name() (
     shopt -s lastpipe
     name=
     # --get-regexp exits 1 for no match, a missing file included.
@@ -28,6 +25,16 @@ submodule_branch() (
         echo "$prog: $2: no entry in $1/.gitmodules" >&2
         exit 1
     fi
+    printf '%s\n' "$name"
+)
+
+# submodule_branch TOP PATH: prints the branch TOP's .gitmodules names as
+# submodule.<name>.branch for the submodule at PATH, from TOP, or nothing where
+# it names none or ".", refusing a PATH as submodule_name does. Git reads "." as
+# TOP's current branch, which in a sweep is a feature branch whose pushes no
+# review has passed, or none at all, so it counts as none here.
+submodule_branch() (
+    name=$(submodule_name "$1" "$2")
     branch=$(git config -f "$1/.gitmodules" --get --default '' \
         "submodule.$name.branch")
     [ "$branch" = . ] || printf '%s\n' "$branch"

@@ -4,12 +4,12 @@
 # of it and of each project .projects lists to the head of the branch its
 # parent's .gitmodules names for it, else of its own remote's current default
 # branch, and checks each deeper one out at the commit its parent records, save
-# each --hold PATH and every submodule inside it; a repository's own remote is
-# the one clone.defaultRemoteName names there, origin by default. Each listed
-# project takes instead the branch --branch names, else, from a branch other
-# than the default and save under --no-project-branch, one of the same name.
-# From such a branch, the repository refuses commits its upstream holds that it
-# lacks.
+# each --hold PATH, each one inactive or whose update is none, and every
+# submodule inside either; a repository's own remote is the one
+# clone.defaultRemoteName names there, origin by default. Each listed project
+# takes instead the branch --branch names, else, from a branch other than the
+# default and save under --no-project-branch, one of the same name. From such a
+# branch, the repository refuses commits its upstream holds that it lacks.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -58,8 +58,34 @@ done
 dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 source "$dir/git-settings"
 source "$dir/submodule-branch"
+# For submodule_inactive alone.
+source "$dir/submodule-checkout"
+
+# submodule_stays TOP PATH: prints 1 where the submodule at PATH, from TOP,
+# stays where it is: one inactive, as submodule_inactive reads it, or one whose
+# update, set in TOP's configuration, else in TOP's .gitmodules, as git
+# submodule update reads it, is none. Refuses a PATH as submodule_name does.
+submodule_stays() (
+    name=$(submodule_name "$1" "$2")
+    inactive=$(submodule_inactive "$1" "$name" "$2")
+    update=$(git -C "$1" config --get --default '' "submodule.$name.update")
+    [ -n "$update" ] || update=$(git config -f "$1/.gitmodules" --get \
+        --default '' "submodule.$name.update")
+    if [ -n "$inactive" ] || [ "$update" = none ]; then
+        echo 1
+    fi
+)
+
 # Exported, so each project's own fetch below takes the git settings too.
-export -f git submodule_branch
+export -f git submodule_name submodule_branch submodule_inactive \
+    submodule_stays
+# The sh git submodule foreach runs need not pass functions on, so the one below
+# takes submodule_inactive as a script, read before anything moves.
+export PROJECT_INACTIVE_TEST
+# shellcheck disable=SC2016,SC2089 # Run whole by bash -c, which expands it.
+printf -v PROJECT_INACTIVE_TEST '%s\n' 'set -Eeuo pipefail' \
+    'shopt -s inherit_errexit failglob' "$(declare -f submodule_inactive)" \
+    'submodule_inactive "$@"'
 
 top=$(git rev-parse --show-toplevel)
 
@@ -164,7 +190,8 @@ done
 # under --no-project-branch. One only on its own remote is refused before any
 # submodule moves, since the upgrade would run its Makefile and anyone able to
 # push could have put it there. A new one starts from the branch the project
-# follows and has no upstream, so a push names its own.
+# follows and has no upstream, so a push names its own. One submodule_stays
+# names takes none, staying where it is.
 export PROJECT_BRANCH=
 if [ -f "$top/.projects" ] && [ -z "$no_project_branch" ]; then
     if [ -n "$project_branch" ]; then
@@ -178,6 +205,10 @@ if [ -n "$PROJECT_BRANCH" ]; then
     "$dir/each-without-project" bash -c '
         set -Eeuo pipefail
         shopt -s inherit_errexit failglob
+        prog=$0
+        top=$(git rev-parse --show-superproject-working-tree)
+        stays=$(submodule_stays "$top" "${PWD#"$top/"}")
+        [ -z "$stays" ] || exit 0
         origin=$(git config --get --default origin clone.defaultRemoteName)
         git fetch -q --no-recurse-submodules "$origin"
         git remote set-head "$origin" --auto >&2
@@ -195,6 +226,8 @@ if [ -n "$PROJECT_BRANCH" ]; then
         prog=$0
         origin=$(git config --get --default origin clone.defaultRemoteName)
         top=$(git rev-parse --show-superproject-working-tree)
+        stays=$(submodule_stays "$top" "${PWD#"$top/"}")
+        [ -z "$stays" ] || exit 0
         start=$(submodule_branch "$top" "${PWD#"$top/"}")
         git show-ref -q --verify "refs/heads/$PROJECT_BRANCH" ||
             git branch --no-track "$PROJECT_BRANCH" \
@@ -208,15 +241,47 @@ fi
 # move that repository's upgrade commits; each deeper one to the commit its
 # parent records, since no commit of theirs can record a move of it, so the
 # upgrade builds and tests what CI checks out. One on the sweep's branch, or
-# held or inside one held, stays where it is. A level at a time, so each one's
-# URL is synced from its parent's new .gitmodules before it is fetched.
+# held, or whose update is none, read as submodule_stays reads it, or inside one
+# held or so set, stays where it is. One inactive, as submodule_stays reads it,
+# and every one inside it, is left as project/pull leaves it, nothing in it
+# synced or initialised, since submodule-init checks no remote of an inactive
+# one, against which a relative URL inside it resolves. foreach enters a parent
+# before its submodules, so PROJECT_LEFT and PROJECT_INACTIVE name each such
+# parent by then. A level at a time, so each one's URL is synced from its
+# parent's new .gitmodules before it is fetched.
 export PROJECT_DIR=$dir
+PROJECT_LEFT=$(mktemp)
+trap 'rm -f -- "$PROJECT_LEFT"' EXIT
+PROJECT_INACTIVE=$(mktemp)
+trap 'rm -f -- "$PROJECT_LEFT" "$PROJECT_INACTIVE"' EXIT
+export PROJECT_LEFT PROJECT_INACTIVE
 # shellcheck disable=SC2016 # Expanded by the sh foreach runs.
 git submodule foreach --recursive '
     set -e
-    held=$(printf %s "$PROJECT_HOLD" | while IFS= read -r h; do
-        case $toplevel/$sm_path/ in "$h"/*) echo held ;; esac
-    done)
+    inactive=$(while IFS= read -r h; do
+            case $toplevel/$sm_path/ in "$h"/*) echo inactive ;; esac
+        done <"$PROJECT_INACTIVE")
+    [ -z "$inactive" ] || exit 0
+    inactive=$(bash -c "$PROJECT_INACTIVE_TEST" bash "$toplevel" "$name" \
+        "$sm_path")
+    if [ -n "$inactive" ]; then
+        printf "%s\n" "$toplevel/$sm_path" >>"$PROJECT_INACTIVE"
+        exit 0
+    fi
+    held=$({ printf %s "$PROJECT_HOLD"; cat -- "$PROJECT_LEFT"; } |
+        while IFS= read -r h; do
+            case $toplevel/$sm_path/ in "$h"/*) echo held ;; esac
+        done)
+    if [ -z "$held" ]; then
+        update=$(git -C "$toplevel" config --get --default "" \
+            "submodule.$name.update")
+        [ -n "$update" ] || update=$(git config -f "$toplevel/.gitmodules" \
+            --get --default "" "submodule.$name.update")
+        if [ "$update" = none ]; then
+            printf "%s\n" "$toplevel/$sm_path" >>"$PROJECT_LEFT"
+            held=none
+        fi
+    fi
     if [ -z "$held" ] && { [ -z "$PROJECT_BRANCH" ] ||
         [ "$(git symbolic-ref -q --short HEAD)" != "$PROJECT_BRANCH" ]; }; then
         if ! printf %s "$PROJECT_PARENTS" | grep -qxF -- "$toplevel"; then

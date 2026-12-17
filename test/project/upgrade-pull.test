@@ -49,6 +49,31 @@ run() {
     (cd "$w/app" && "$pull" "$@") >"$w/out" 2>"$w/err" || rc=$?
 }
 
+# Makes the checked-out submodule $2 of $w/$1 inactive, as git counts it, by
+# form $3: override, by submodule.<name>.active where submodule.active takes it,
+# with no URL, as git submodule init, given no path, leaves one it passes over;
+# active, by submodule.<name>.active alone, which git submodule init, given no
+# path where submodule.active is unset, would make true; pathspec, by
+# submodule.active alone. One lacking only a URL is no form, since the scripts
+# initialise it, as git submodule init does.
+inactive() {
+    case $3 in
+    override)
+        git -C "$w/$1" config --unset "submodule.$2.url"
+        git -C "$w/$1" config "submodule.$2.active" false
+        git -C "$w/$1" config submodule.active .
+        ;;
+    active)
+        git -C "$w/$1" config --unset-all submodule.active || [ $? -eq 5 ]
+        git -C "$w/$1" config "submodule.$2.active" false
+        ;;
+    pathspec)
+        git -C "$w/$1" config --unset "submodule.$2.active" || [ $? -eq 5 ]
+        git -C "$w/$1" config --add submodule.active ":(exclude)$2"
+        ;;
+    esac
+}
+
 # Puts app on branch topic, pushed with its upstream, and lists lib in its
 # .projects.
 topic() {
@@ -289,6 +314,22 @@ expect branch-remote "deep's commit" "$(head_of "$w/app/lib/deep")" \
 if ! grep -qxF "project/upgrade-pull: $w/app/lib: origin/topic exists with \
 no local topic; check it out once reviewed" "$w/err"; then
     test_fail branch-remote "stderr lacks the refusal: $(output)"
+fi
+
+# A listed project with no entry in its parent's .gitmodules, here gone from the
+# work tree, is refused before anything is fetched for it.
+fixture
+topic
+rm -- "$w/app/.gitmodules"
+upcommit lib lib2
+before=$(git -C "$w/app/lib" rev-parse origin/release/x)
+run
+expect no-entry status "$rc" 1
+expect no-entry "lib's fetched head" \
+    "$(git -C "$w/app/lib" rev-parse origin/release/x)" "$before"
+if ! grep -qxF "project/upgrade-pull: lib: no entry in $w/app/.gitmodules" \
+    "$w/err"; then
+    test_fail no-entry "stderr lacks the refusal: $(output)"
 fi
 
 # A listed project's existing branch whose .gitmodules adds a submodule its
@@ -631,6 +672,84 @@ expect hold-nested "lib's commit" "$(head_of "$w/app/lib")" \
     "$(git -C "$w/lib.git" rev-parse release/x)"
 expect hold-nested "deep's commit" "$(head_of "$w/app/lib/deep")" \
     "$before_deep"
+
+# A submodule whose update is none, set in the configuration or .gitmodules, or
+# one checked out that git counts inactive, in each form inactive takes, stays
+# where it is, with each submodule inside it: lib, and deep, which holds a
+# commit of its own.
+for case in update-none-config update-none-gitmodules inactive-override \
+    inactive-active inactive-pathspec; do
+    fixture
+    if [ "$case" = update-none-config ]; then
+        git -C "$w/app" config submodule.lib.update none
+    elif [ "$case" = update-none-gitmodules ]; then
+        git -C "$w/app" config -f .gitmodules submodule.lib.update none
+        git -C "$w/app" commit -q -am "leave lib"
+    else
+        inactive app lib "${case#inactive-}"
+    fi
+    git -C "$w/app/lib/deep" commit -q --allow-empty -m local
+    upcommit lib lib2
+    before_lib=$(head_of "$w/app/lib")
+    before_deep=$(head_of "$w/app/lib/deep")
+    run
+    expect "$case" status "$rc" 0
+    expect "$case" "lib's commit" "$(head_of "$w/app/lib")" "$before_lib"
+    expect "$case" "deep's commit" "$(head_of "$w/app/lib/deep")" \
+        "$before_deep"
+done
+
+# So does a listed project, taking no branch, and a listed project's own
+# submodule, its parent moving.
+for case in update-none inactive-override inactive-active inactive-pathspec; do
+    fixture
+    topic
+    if [ "$case" = update-none ]; then
+        git -C "$w/app" config submodule.lib.update none
+    else
+        inactive app lib "${case#inactive-}"
+    fi
+    upcommit lib lib2
+    before_lib=$(head_of "$w/app/lib")
+    before_branch=$(branch_of "$w/app/lib")
+    run
+    expect "$case-listed" status "$rc" 0
+    expect "$case-listed" "lib's commit" "$(head_of "$w/app/lib")" \
+        "$before_lib"
+    expect "$case-listed" "lib's branch" "$(branch_of "$w/app/lib")" \
+        "$before_branch"
+    fixture
+    printf 'lib\n' >"$w/app/.projects"
+    if [ "$case" = update-none ]; then
+        git -C "$w/app/lib" config submodule.deep.update none
+    else
+        inactive app/lib deep "${case#inactive-}"
+    fi
+    upcommit lib lib2
+    upcommit deep deep2
+    before_deep=$(head_of "$w/app/lib/deep")
+    run
+    expect "$case-nested" status "$rc" 0
+    expect "$case-nested" "lib's commit" "$(head_of "$w/app/lib")" \
+        "$(git -C "$w/lib.git" rev-parse release/x)"
+    expect "$case-nested" "deep's commit" "$(head_of "$w/app/lib/deep")" \
+        "$before_deep"
+done
+
+# Nothing inside one inactive, in each form, is synced or initialised, as
+# project/pull leaves it: deep, deinitialised in lib, stays so.
+for form in override active pathspec; do
+    fixture
+    inactive app lib "$form"
+    git -C "$w/app/lib" submodule deinit -q -f deep
+    run
+    expect "inactive-$form-inside" status "$rc" 0
+    expect "inactive-$form-inside" "deep's commit" \
+        "$(head_of "$w/app/lib/deep")" "no repository"
+    expect "inactive-$form-inside" "deep's URL" \
+        "$(git -C "$w/app/lib" config --get --default none submodule.deep.url)" \
+        none
+done
 
 # A PATH that is not a checked-out submodule's root, written exactly, that
 # .projects lists, or inside a submodule it does not list, stops the run before

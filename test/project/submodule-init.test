@@ -56,8 +56,7 @@ expect missing "deep's commit" "$(head_of "$w/app/lib/deep")" "no repository"
 expect missing "what it initialises" \
     "$(grep -c "^Submodule 'lib' .* registered " "$w/err")" 1
 
-# It says what it syncs once, though it checks a submodule not checked out
-# twice.
+# It says what it syncs once.
 fixture
 git -C "$w/app" submodule init -q
 run
@@ -85,14 +84,48 @@ expect moved "app's lib URL" "$(git -C "$w/app" config submodule.lib.url)" \
 expect moved "lib's remote" "$(git -C "$w/app/lib" remote get-url origin)" \
     "$w/lib-moved.git"
 
-# An update of none, set in .gitmodules, is overridden: honoured, it would leave
-# the submodule empty.
+# A submodule whose update is none, set in .gitmodules or the configuration, is
+# left empty, as is one git submodule init leaves inactive, here by
+# submodule.active.
 fixture
 git -C "$w/app" config -f .gitmodules submodule.lib.update none
 run
 expect update-none status "$rc" 0
-expect update-none "lib's commit" "$(head_of "$w/app/lib")" \
-    "$(recorded "$w/app" lib)"
+expect update-none "lib's commit" "$(head_of "$w/app/lib")" "no repository"
+fixture
+git -C "$w/app" submodule init -q
+git -C "$w/app" config submodule.lib.update none
+run
+expect update-none-config status "$rc" 0
+expect update-none-config "lib's commit" "$(head_of "$w/app/lib")" \
+    "no repository"
+fixture
+git -C "$w/app" config submodule.active ':(exclude)lib'
+run
+expect inactive status "$rc" 0
+expect inactive "lib's commit" "$(head_of "$w/app/lib")" "no repository"
+
+# So is one with a URL that git counts inactive: by submodule.<name>.active,
+# which stays false though git submodule init, given no path where
+# submodule.active is unset, would make it true, or by submodule.active.
+for case in active pathspec; do
+    fixture
+    git -C "$w/app" config submodule.lib.url "$w/lib.git"
+    if [ "$case" = active ]; then
+        git -C "$w/app" config submodule.lib.active false
+        active=false
+    else
+        git -C "$w/app" config submodule.active ':(exclude)lib'
+        active=none
+    fi
+    run
+    expect "inactive-$case" status "$rc" 0
+    expect "inactive-$case" "lib's commit" "$(head_of "$w/app/lib")" \
+        "no repository"
+    expect "inactive-$case" "lib's active" \
+        "$(git -C "$w/app" config --get --default none submodule.lib.active)" \
+        "$active"
+done
 
 # Fails case $1 unless the run failed and left lib's remote where it was.
 expect_kept() {
@@ -246,18 +279,16 @@ run
 expect kept status "$rc" 0
 expect kept "lib's commit" "$(head_of "$w/app/lib")" "$(recorded "$w/app" lib)"
 
-# So is one inactive, which submodule-init initialises all the same.
+# One inactive, here by submodule.<name>.active, is left as it stands, its git
+# dir unchecked, since nothing is fetched for it.
 fixture recursive
 git -C "$w/app" submodule deinit -q lib
 git -C "$w/app" config submodule.lib.active false
 mv -- "$w/lib.git" "$w/lib-moved.git"
 git -C "$w/app" config -f .gitmodules submodule.lib.url "$w/lib-moved.git"
 run
-expect_failure kept-inactive
-grep -qxF "project/submodule-init: $w/app/.git/modules/lib: remote origin is \
-not at the URL .gitmodules names; set it there with git remote set-url origin \
-URL or, where the remote has another name, git remote rename NAME origin" \
-    "$w/err" || test_fail kept-inactive "stderr lacks the refusal: $(output)"
+expect kept-inactive status "$rc" 0
+expect kept-inactive "lib's commit" "$(head_of "$w/app/lib")" "no repository"
 
 test_usage argument project/submodule-init "$init" x
 
