@@ -52,6 +52,14 @@ for f in .github/actionlint.yaml .github/actionlint.yml; do
         break
     fi
 done
+# One paragraph per line, which renderers reflow; given only where the
+# repository keeps no config of its own at its root, since an option overrides
+# what the config sets.
+# shellcheck disable=SC2034 # Read by the scripts that source this file.
+mdformat_args=()
+if [ ! -f .mdformat.toml ]; then
+    mdformat_args+=(--wrap no)
+fi
 # Standalone, since the Debian and Ubuntu images carry Compose without the
 # docker CLI.
 # shellcheck disable=SC2034 # Read by the scripts that source this file.

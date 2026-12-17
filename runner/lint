@@ -136,7 +136,7 @@ fi
 
 if defines md_files; then
     take md 'checking %d Markdown file(s)'
-    check mdformat mdformat --check "${md[@]}"
+    check mdformat mdformat "${mdformat_args[@]}" --check "${md[@]}"
 fi
 
 if defines dotenv_files; then

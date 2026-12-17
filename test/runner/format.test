@@ -107,7 +107,7 @@ test_calls full yq "$repeat_yaml a.yml" "-P sort_keys\\(..\\)" \
     "-P sort_keys\\(..\\)"
 test_calls full jq "$repeat_json a.json" '--sort-keys .' "$repeat_json o.json" .
 test_calls full taplo 'fmt a.toml'
-test_calls full mdformat README.md
+test_calls full mdformat '--wrap no README.md'
 test_calls full dotenv-linter 'fix --no-backup .env.example'
 test_calls full ruff 'check --fix-only a.py' 'format a.py'
 test_calls full semistandard '--fix a.js'
@@ -164,9 +164,11 @@ cat >"$t/bin/settings" <<'EOF'
 # shellcheck shell=bash
 yq_unsorted_args=(-P -I4 .)
 jq_ordered_args=(--indent 4 .)
+mdformat_args=(--wrap 80)
 ansible_lint_args=(--exclude lib/)
 yaml_unsorted_files() { printf '%s\0' u.yml; }
 json_ordered_files() { printf '%s\0' o.json; }
+md_files() { printf '%s\0' README.md; }
 ansible_files() { :; }
 EOF
 test_check overrides 0 '' '
@@ -176,12 +178,30 @@ format: formatting 1 workflow(s)
 
 format: formatting 1 ordered JSON file(s)
 
+format: formatting 1 Markdown file(s)
+
 format: formatting Ansible' env -C "$t" "$script"
-test_calls overrides order yq yq yq yq jq jq ansible-lint
+test_calls overrides order yq yq yq yq jq jq mdformat ansible-lint
 test_calls overrides yq "$repeat_yaml u.yml" '-P -I4 .' \
     "$repeat_yaml .github/workflows/build.yml" "-P sort_keys\\(..\\)"
 test_calls overrides jq "$repeat_json o.json" '--indent 4 .'
+test_calls overrides mdformat '--wrap 80 README.md'
 test_calls overrides ansible '--fix=all --exclude lib/ --' ANSIBLE_CONFIG=
+
+# A .mdformat.toml at the tree's root is left to set the wrap, since an option
+# would override it.
+t=$(test_runner_tree md-config)
+cat >"$t/bin/settings" <<'EOF'
+# shellcheck shell=bash
+md_files() { printf '%s\0' README.md; }
+EOF
+: >"$t/.mdformat.toml"
+test_check md-config 0 '' '
+format: formatting 1 workflow(s)
+
+format: formatting 1 Markdown file(s)' env -C "$t" "$script"
+test_calls md-config order yq yq mdformat
+test_calls md-config mdformat README.md
 
 # With only an Ansible set, printing nothing, ansible-lint gets no path, and the
 # workflows are still formatted.

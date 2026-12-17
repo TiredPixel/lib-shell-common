@@ -9,5 +9,4 @@
 
 !/.env.example
 !/.github
-!/.mdformat.toml
 /.github/**/.*

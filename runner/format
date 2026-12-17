@@ -94,7 +94,7 @@ main() {
 
     if defines md_files; then
         take md 'formatting %d Markdown file(s)'
-        check mdformat mdformat "${md[@]}"
+        check mdformat mdformat "${mdformat_args[@]}" "${md[@]}"
     fi
 
     if defines dotenv_files; then
