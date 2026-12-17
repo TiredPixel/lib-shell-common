@@ -3,12 +3,11 @@
 # Runs in scratch trees whose bin/settings defines the sets a case needs, with
 # every tool faked as test_runner_fakes does and the library's own lint/ and
 # ansible/ scripts running for real; yq and jq print the file they are given, so
-# it reads as already in form, but answer lint/repeat-keys's query, which starts
-# -p for yq and -n for jq, with a repeat only in each file FAKE_REPEAT names,
-# and yq lint/misread-keys's, which alone holds -N, with a key only in each file
-# FAKE_MISREAD names; python3 runs the real one, so lint/jinja-parse parses each
-# template, and xmlwf the real one, so its arguments are seen to fail what they
-# should.
+# it reads as already in form, but answer lint/repeat-keys's query with a repeat
+# only in each file FAKE_REPEAT names, and yq lint/misread-keys's with a key
+# only in each file FAKE_MISREAD names; python3 runs the real one, so
+# lint/jinja-parse parses each template, and xmlwf the real one, so its
+# arguments are seen to fail what they should.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -20,6 +19,8 @@ source "$root/test/helpers"
 
 script=bin/lint
 
+# The real yq, for the last case, found before test_runner_args fakes it.
+yq=$(command -v yq)
 test_runner_args
 test_runner_fakes shellcheck shfmt dockerfmt hadolint docker-compose checkmake \
     yamllint taplo mdformat dotenv-linter ruff semistandard prettier extra
@@ -29,16 +30,21 @@ test_runner_fakes shellcheck shfmt dockerfmt hadolint docker-compose checkmake \
 test_runner_fake actionlint 'printf "%s\n" "$PWD" \
     "$(LC_ALL=C ls -A | paste -sd " ")" "$(readlink -f -- "${!#}")" \
     >'"$(printf %q "$test_tmp/actionlint.where")"
+# The fakes tell the queries by their arguments before the path, as logged,
+# since the form checks also start -p.
+export repeat_yaml repeat_json misread_yaml
 for tool in yq jq; do
     # shellcheck disable=SC2016 # The fake expands it.
-    test_runner_fake "$tool" 'if [[ $1 == -[pn] ]]; then
-    named=${FAKE_REPEAT-}
-    [[ " $* " != *" -N "* ]] || named=${FAKE_MISREAD-}
-    [[ " $named " != *" ${!#} "* ]] || echo "[\"a\"]"
-    exit
-fi
-cat -- "${!#}"'
+    test_runner_fake "$tool" 'printf -v query " %q" "${@:1:$#-1}"
+case ${query# } in
+"$repeat_yaml" | "$repeat_json") named=${FAKE_REPEAT-} ;;
+"$misread_yaml") named=${FAKE_MISREAD-} ;;
+*) exec cat -- "${!#}" ;;
+esac
+[[ " $named " != *" ${!#} "* ]] || echo "[\"a\"]"'
 done
+# What runner/lint gives yq before each set of yq arguments, as a fake logs it.
+yq_yaml='-p yaml -o yaml'
 test_runner_fake --stdin kubeconform
 # terraform fails unless CHECKPOINT_DISABLE is 1, or what FAKE_CHECKPOINT names,
 # and prints its stdin with each run of spaces squeezed.
@@ -167,10 +173,10 @@ test_calls full docker-compose "-f c1.yml --profile \\* config -q" \
     "-f c2.yml --profile \\* config -q"
 test_calls full checkmake Makefile
 test_calls full yq "$repeat_yaml a.yml" "$misread_yaml a.yml" \
-    "$yq_sorted a.yml" "$repeat_yaml u.yml" "$misread_yaml u.yml" \
-    "$yq_unsorted u.yml" "$repeat_yaml .github/workflows/build.yml" \
+    "$yq_yaml $yq_sorted a.yml" "$repeat_yaml u.yml" "$misread_yaml u.yml" \
+    "$yq_yaml $yq_unsorted u.yml" "$repeat_yaml .github/workflows/build.yml" \
     "$misread_yaml .github/workflows/build.yml" \
-    "$yq_sorted .github/workflows/build.yml"
+    "$yq_yaml $yq_sorted .github/workflows/build.yml"
 test_calls full yamllint "$yamllint_default -- a.yml" \
     "$yamllint_default -- u.yml" "$yamllint_default -- l.yml" \
     "$yamllint_default -- .github/workflows/build.yml"
@@ -206,10 +212,10 @@ test_check repeat 1 $'a.yml: ["a"]\na.json: ["a"]' \
     env -C "$t" FAKE_REPEAT='a.yml a.json' "$script"
 test_calls repeat order "${passes[@]}"
 test_calls repeat yq "$repeat_yaml a.yml" "$misread_yaml a.yml" \
-    "$yq_sorted a.yml" "$repeat_yaml u.yml" "$misread_yaml u.yml" \
-    "$yq_unsorted u.yml" "$repeat_yaml .github/workflows/build.yml" \
+    "$yq_yaml $yq_sorted a.yml" "$repeat_yaml u.yml" "$misread_yaml u.yml" \
+    "$yq_yaml $yq_unsorted u.yml" "$repeat_yaml .github/workflows/build.yml" \
     "$misread_yaml .github/workflows/build.yml" \
-    "$yq_sorted .github/workflows/build.yml"
+    "$yq_yaml $yq_sorted .github/workflows/build.yml"
 test_calls repeat jq "$repeat_json a.json" '--sort-keys . a.json' \
     "$repeat_json o.json" '. o.json'
 
@@ -222,10 +228,10 @@ test_check misread 1 'u.yml: ["a"]' \
     env -C "$t" FAKE_MISREAD=u.yml "$script"
 test_calls misread order "${passes[@]}"
 test_calls misread yq "$repeat_yaml a.yml" "$misread_yaml a.yml" \
-    "$yq_sorted a.yml" "$repeat_yaml u.yml" "$misread_yaml u.yml" \
-    "$yq_unsorted u.yml" "$repeat_yaml .github/workflows/build.yml" \
+    "$yq_yaml $yq_sorted a.yml" "$repeat_yaml u.yml" "$misread_yaml u.yml" \
+    "$yq_yaml $yq_unsorted u.yml" "$repeat_yaml .github/workflows/build.yml" \
     "$misread_yaml .github/workflows/build.yml" \
-    "$yq_sorted .github/workflows/build.yml"
+    "$yq_yaml $yq_sorted .github/workflows/build.yml"
 
 # With every tool failing, each pass is named once, however many of its calls
 # failed, in the order it first failed, and every pass still runs.
@@ -401,9 +407,9 @@ lint: checking 1 Python file(s)
 
 lint: checking Ansible' env -C "$t" "$script"
 test_calls overrides shellcheck '-S error s'
-test_calls overrides yq "$repeat_yaml u.yml" '-P -I4 . u.yml' \
+test_calls overrides yq "$repeat_yaml u.yml" "$yq_yaml -P -I4 . u.yml" \
     "$repeat_yaml .github/workflows/build.yml" \
-    "-P -I4 sort_keys\\(..\\) .github/workflows/build.yml"
+    "$yq_yaml -P -I4 sort_keys\\(..\\) .github/workflows/build.yml"
 test_calls overrides jq "$repeat_json a.json" \
     '--indent 4 --sort-keys . a.json' "$repeat_json o.json" '--indent 4 . o.json'
 test_calls overrides yamllint '-c y.yaml -- u.yml' \
@@ -622,6 +628,20 @@ test_calls skip order dockerfmt yq yq yamllint yq yq yq yamllint actionlint
 test_calls skip yq "$repeat_yaml a.yml" "$misread_yaml a.yml" \
     "$repeat_yaml .github/workflows/build.yml" \
     "$misread_yaml .github/workflows/build.yml" \
-    '-P . .github/workflows/build.yml'
+    "$yq_yaml -P . .github/workflows/build.yml"
+
+# A YAML file is read as YAML whatever its name, as bin/format reads it, so one
+# named .json is in form, here with the real yq.
+test_runner_fake yq "exec $(printf %q "$yq") \"\$@\""
+t=$(test_runner_tree yaml-named-json)
+cat >>"$t/bin/settings" <<'EOF'
+yaml_files() { printf '%s\0' a.json; }
+workflow_files() { :; }
+EOF
+printf 'a: 1\nb: 2\n' >"$t/a.json"
+test_check yaml-named-json 0 '' '
+lint: checking 1 YAML file(s)
+
+lint: checking 0 workflow(s)' env -C "$t" "$script"
 
 test_finish

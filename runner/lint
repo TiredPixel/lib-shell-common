@@ -57,6 +57,13 @@ misread_keys() {
     fi
 }
 
+# The form checks have yq read each YAML file as YAML whatever its name, as
+# bin/format does by giving it the file on stdin: -p yaml, since yq otherwise
+# picks a file's format from its extension, and -o yaml, since yq warns of -p
+# without an output format. Both come before the repository's yq arguments, so
+# an option there overrides them.
+yq_yaml=(yq -p yaml -o yaml)
+
 # Each YAML and JSON file bin/format rewrites is checked for repeated keys, as
 # it is there: yamllint passes a repeated << merge key, which sorting keys
 # loses, and jq keeps one copy of a repeated key. Each YAML one is also checked
@@ -66,7 +73,7 @@ if [ ${#yaml[@]} -gt 0 ]; then
     check repeat-keys "$lib/lint/repeat-keys" yaml \
         < <(printf '%s\0' "${yaml[@]}")
     misread_keys "${yaml[@]}"
-    check yaml-keys "$lib/lint/form-diff" yq "${yq_args[@]}" \
+    check yaml-keys "$lib/lint/form-diff" "${yq_yaml[@]}" "${yq_args[@]}" \
         < <(printf '%s\0' "${yaml[@]}")
     check yamllint yamllint "${yamllint_args[@]}" -- "${yaml[@]}"
 fi
@@ -76,8 +83,8 @@ if [ ${#yaml_unsorted[@]} -gt 0 ]; then
     check repeat-keys "$lib/lint/repeat-keys" yaml \
         < <(printf '%s\0' "${yaml_unsorted[@]}")
     misread_keys "${yaml_unsorted[@]}"
-    check yaml-layout "$lib/lint/form-diff" yq "${yq_unsorted_args[@]}" \
-        < <(printf '%s\0' "${yaml_unsorted[@]}")
+    check yaml-layout "$lib/lint/form-diff" "${yq_yaml[@]}" \
+        "${yq_unsorted_args[@]}" < <(printf '%s\0' "${yaml_unsorted[@]}")
     check yamllint yamllint "${yamllint_args[@]}" -- "${yaml_unsorted[@]}"
 fi
 
@@ -99,8 +106,8 @@ if [ ${#workflow[@]} -gt 0 ]; then
     check repeat-keys "$lib/lint/repeat-keys" yaml \
         < <(printf '%s\0' "${workflow[@]}")
     misread_keys "${workflow[@]}"
-    check workflow-keys "$lib/lint/form-diff" yq "${workflow_yq_args[@]}" \
-        < <(printf '%s\0' "${workflow[@]}")
+    check workflow-keys "$lib/lint/form-diff" "${yq_yaml[@]}" \
+        "${workflow_yq_args[@]}" < <(printf '%s\0' "${workflow[@]}")
     check yamllint yamllint "${yamllint_args[@]}" -- "${workflow[@]}"
     # actionlint checks local actions and reusable workflows only in a project,
     # a directory holding .git beside .github/workflows, which the image's copy
