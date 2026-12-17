@@ -139,17 +139,24 @@ if [ -n "$registry_cache" ]; then
 fi
 TAG=${TAG:0:127-${#stage}}
 
-# A branch's image of a stage can be a Git tag's image where the branch's fitted
-# name is not, as branch api's api.dev is a tag api.dev's.
-if [ -n "$push" ] && [ -n "$init_branch" ]; then
-    while IFS= read -r git_tag; do
-        if [ -n "$git_tag" ] &&
-            [ "$(init_tag "$git_tag")" = "$TAG.$stage" ]; then
-            echo "$prog: $init_name: a branch whose image name $TAG.$stage is" \
-                "Git tag $git_tag's pushes no image" >&2
-            exit 1
-        fi
-    done <<<"$init_git_tags"
+# A branch's image of a stage can be a Git tag's image or its stage image though
+# the branch's fitted name is neither, as branch api's api.dev is tag api.dev's,
+# and a long branch's, once cut, is the stage image of any tag that cuts to the
+# same name.
+if [ -n "$push" ] && [ -n "$init_branch" ] &&
+    git_tag=$(init_git_tag_for "$TAG.$stage"); then
+    echo "$prog: $init_name: a branch whose image name $TAG.$stage is Git tag" \
+        "$git_tag's or its stage image's pushes no image" >&2
+    exit 1
+fi
+
+# Likewise a long branch's image of a stage, once cut, can be named like a
+# release's stage image though the branch's own name is not.
+if [ -n "$push" ] && [ -n "$init_branch" ] &&
+    init_release_like "$TAG.$stage"; then
+    echo "$prog: $init_name: a branch whose image name $TAG.$stage is named" \
+        "like a release's stage image pushes no image" >&2
+    exit 1
 fi
 
 docker build --target "$stage" "${cache[@]}" "${cache_from[@]}" \

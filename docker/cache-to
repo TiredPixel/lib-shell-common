@@ -51,13 +51,13 @@ for cache_to_spec in "${cache_to[@]#--cache-to=}"; do
         if init_release_like "$cache_to_tag"; then
             echo "${prog:-${0##*/}}: refusing --cache-to $cache_to_spec," \
                 "since a branch's cache tag $cache_to_tag is named like a" \
-                "release, or starts with . + or -" >&2
+                "release or its stage image, or starts with . + or -" >&2
             exit 1
         fi
         if cache_to_git_tag=$(init_git_tag_for "$cache_to_tag"); then
             echo "${prog:-${0##*/}}: refusing --cache-to $cache_to_spec," \
                 "since a branch's cache tag $cache_to_tag is Git tag" \
-                "$cache_to_git_tag's image name" >&2
+                "$cache_to_git_tag's image name or its stage image's" >&2
             exit 1
         fi
     done

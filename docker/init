@@ -18,19 +18,39 @@ init_tag() {
     echo "${tag:0:128}"
 }
 
-# Succeeds where name $1 is like a release's, or starts with . + or -, which
-# init_tag drops or rewrites into another branch's name.
+# Succeeds where name $1 is like a release's, or like the name docker/build
+# gives a release's image of a stage on a tag push, such as v1.2.dev, a stage's
+# name starting with a letter, or starts with . + or -, which init_tag drops or
+# rewrites into another branch's name.
 init_release_like() {
-    [[ $1 =~ ^(v?[0123456789]+(\.[0123456789]+)*|[.+-].*)$ ]]
+    [[ $1 =~ ^(v?[0123456789]+(\.[0123456789]+)*(\.[[:alpha:]].*)?|[.+-].*)$ ]]
 }
 
-# Prints the Git tag in init_git_tags whose name, once fitted, is name $1's,
-# failing where none is.
+# Succeeds where fitted name $1 is fitted Git tag $2, or the name docker/build
+# gives its image of a stage on a tag push, $2 cut to leave room for the .STAGE
+# suffix, a stage's name starting with a letter.
+init_image_of() {
+    local prefix='' stage=$1
+    [ "$1" != "$2" ] || return 0
+    while [[ $stage == *.* ]]; do
+        prefix+=${stage%%.*}
+        stage=${stage#*.}
+        if [[ $stage == [[:alpha:]]* ]] &&
+            [ "$prefix" = "${2:0:127-${#stage}}" ]; then
+            return 0
+        fi
+        prefix+=.
+    done
+    return 1
+}
+
+# Prints the Git tag in init_git_tags whose image name, or that of its image of
+# a stage, is name $1's once fitted, failing where none is.
 init_git_tag_for() {
     local name tag
     name=$(init_tag "$1")
     while IFS= read -r tag; do
-        if [ -n "$tag" ] && [ "$(init_tag "$tag")" = "$name" ]; then
+        if [ -n "$tag" ] && init_image_of "$name" "$(init_tag "$tag")"; then
             echo "$tag"
             return
         fi
@@ -73,25 +93,25 @@ if [ -z "${init_tag_name:-}" ] && [ "$TAG" = HEAD ]; then
     fi
 fi
 
-# A branch pushing under a release's name, or one the fitting below turns into
-# another branch's, would overwrite that image.
+# A branch pushing under a release's name or its stage image's, or one the
+# fitting below turns into another branch's, would overwrite that image.
 if [ -n "$init_branch" ] && [ "${init_detached:-}" != commit ] &&
     init_release_like "$TAG"; then
-    echo "${prog:-${0##*/}}: $TAG: a branch named like a release, or starting" \
-        "with . + or -, pushes no image" >&2
+    echo "${prog:-${0##*/}}: $TAG: a branch named like a release or its stage" \
+        "image, or starting with . + or -, pushes no image" >&2
     exit 1
 fi
 
 init_name=$TAG
 TAG=$(init_tag "$TAG")
 
-# A branch pushing under a Git tag's name, once both are fitted, would overwrite
-# the image built from that tag, whatever the tag's form.
+# A branch pushing under a Git tag's name or its stage image's, once both are
+# fitted, would overwrite an image built from that tag, whatever the tag's form.
 if [ -n "$init_branch" ] && [ "${init_detached:-}" != commit ]; then
     init_git_tags=$(git tag -l)
     if init_git_tag=$(init_git_tag_for "$TAG"); then
         echo "${prog:-${0##*/}}: $init_name: a branch whose image name is" \
-            "Git tag $init_git_tag's pushes no image" >&2
+            "Git tag $init_git_tag's or its stage image's pushes no image" >&2
         exit 1
     fi
 fi

@@ -56,34 +56,44 @@ check pull-request 0 "r/x e-f 1" FAKE_BRANCH=HEAD GITHUB_HEAD_REF=e/f \
     GITHUB_REF_NAME=g
 check push 0 "r/x 1.2 1" FAKE_BRANCH=HEAD GITHUB_REF_NAME=1.2 \
     GITHUB_REF_TYPE=tag
-# A branch named like a release, or that fitting would rename, pushes nothing;
-# without pushing, or from a tag, it is named as usual.
-for name in v1 1.2 -latest; do
+# A branch named like a release or its stage image, or that fitting would
+# rename, pushes nothing; without pushing, or from a tag, it is named as usual.
+for name in v1 1.2 v1.2.dev -latest; do
     check_err "release-like-$name" 1 '' \
-        "sourcing: $name: a branch named like a release, or starting with . + or -, pushes no image" \
+        "sourcing: $name: a branch named like a release or its stage image, or starting with . + or -, pushes no image" \
         FAKE_BRANCH="$name"
 done
 check_err release-like-ci 1 '' \
-    "sourcing: 1.2: a branch named like a release, or starting with . + or -, pushes no image" \
+    "sourcing: 1.2: a branch named like a release or its stage image, or starting with . + or -, pushes no image" \
     FAKE_BRANCH=HEAD GITHUB_REF_NAME=1.2 GITHUB_REF_TYPE=branch
 check release-like-nopush 0 "r/x v1 1" FAKE_BRANCH=v1 init_detached=commit
 check release-1.2 0 "r/x release-1.2 1" FAKE_BRANCH=release-1.2
+check release-dash-stage 0 "r/x v1.2-dev 1" FAKE_BRANCH=v1.2-dev
 # The caller's init_tag_name names the image in place of the branch or CI
 # variable, a detached HEAD included, fitted, and refused where named like a
 # release, even on a tag push.
 check tag-name 0 "r/x m-n 1" FAKE_BRANCH=a/b init_tag_name=m/n
 check tag-name-detached 0 "r/x m-n 1" FAKE_BRANCH=HEAD init_tag_name=m/n
 check_err tag-name-release-like 1 '' \
-    "sourcing: v2: a branch named like a release, or starting with . + or -, pushes no image" \
+    "sourcing: v2: a branch named like a release or its stage image, or starting with . + or -, pushes no image" \
     FAKE_BRANCH=HEAD CIRCLE_TAG=v2 init_tag_name=v2
-# Nor does a branch whose fitted name is a Git tag's, whatever its form; without
+# Nor does a branch whose fitted name is a Git tag's or its stage image's,
+# whatever the tag's form, the tag cut to leave room for the stage; without
 # pushing, or from that tag, it is named as usual.
 check_err git-tag 1 '' \
-    "sourcing: release-1.2: a branch whose image name is Git tag release-1.2's pushes no image" \
+    "sourcing: release-1.2: a branch whose image name is Git tag release-1.2's or its stage image's pushes no image" \
     FAKE_BRANCH=release-1.2 FAKE_TAGS=$'1.0\nrelease-1.2'
 check_err git-tag-fitted 1 '' \
-    "sourcing: api-v1.2: a branch whose image name is Git tag api/v1.2's pushes no image" \
+    "sourcing: api-v1.2: a branch whose image name is Git tag api/v1.2's or its stage image's pushes no image" \
     FAKE_BRANCH=HEAD GITHUB_HEAD_REF=api-v1.2 FAKE_TAGS=api/v1.2
+check_err git-tag-stage 1 '' \
+    "sourcing: api-v1.2.dev: a branch whose image name is Git tag api/v1.2's or its stage image's pushes no image" \
+    FAKE_BRANCH=api-v1.2.dev FAKE_TAGS=$'1.0\napi/v1.2'
+check_err git-tag-stage-cut 1 '' \
+    "sourcing: ${a128:0:124}.dev: a branch whose image name is Git tag $a128's or its stage image's pushes no image" \
+    FAKE_BRANCH="${a128:0:124}.dev" FAKE_TAGS="$a128"
+check git-tag-not-stage 0 "r/x release-1.2.1 1" FAKE_BRANCH=release-1.2.1 \
+    FAKE_TAGS=release-1.2
 check git-tag-nopush 0 "r/x release-1.2 1" FAKE_BRANCH=release-1.2 \
     FAKE_TAGS=release-1.2 init_detached=commit
 check git-tag-push 0 "r/x release-1.2 1" FAKE_BRANCH=HEAD \

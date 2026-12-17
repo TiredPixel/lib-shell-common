@@ -150,7 +150,7 @@ FAKE_BRANCH=HEAD check detached-push 1 "" "" \
 FAKE_BRANCH=HEAD init_detached=commit check detached-push-env 1 "" "" \
     "docker/build: HEAD is detached outside CI; check out a branch" dev --push
 FAKE_BRANCH=v1 init_detached=commit check release-push-env 1 "" "" \
-    "docker/build: v1: a branch named like a release, or starting with . + or -, pushes no image" \
+    "docker/build: v1: a branch named like a release or its stage image, or starting with . + or -, pushes no image" \
     dev --push
 
 # A tree with changes is refused a push before docker is called.
@@ -241,14 +241,25 @@ FAKE_BRANCH=HEAD check tag-detached-push 0 \
 init_tag_name=m/n check tag-env 0 "$dev" "fake docker: built" \
     "fake docker: building" dev
 check tag-release-like 1 "" "" \
-    "docker/build: v2: a branch named like a release, or starting with . + or -, pushes no image" \
+    "docker/build: v2: a branch named like a release or its stage image, or starting with . + or -, pushes no image" \
     --tag v2 dev --push
 
 # A branch push is refused where its image of a stage, once cut, is a Git tag's
-# image name though its fitted name is not, as branch api's api.dev is tag
-# api.dev's.
+# image name or its stage image's though its fitted name is neither, as branch
+# api's api.dev is tag api.dev's, and a long branch's is the stage image of any
+# tag that cuts to the same name.
 FAKE_BRANCH=api FAKE_TAGS=api.dev check git-tag-stage 1 "" "" \
-    "docker/build: api: a branch whose image name api.dev is Git tag api.dev's pushes no image" \
+    "docker/build: api: a branch whose image name api.dev is Git tag api.dev's or its stage image's pushes no image" \
+    dev --push
+FAKE_BRANCH=$long FAKE_TAGS=${long:0:124}b check git-tag-cut 1 "" "" \
+    "docker/build: $long: a branch whose image name ${long:0:124}.dev is Git tag ${long:0:124}b's or its stage image's pushes no image" \
+    dev --push
+
+# And where it is named like a release's stage image, once cut, though the
+# branch's own name is not.
+digits=$(printf '1%.0s' {1..124})
+FAKE_BRANCH=${digits}abc check release-cut 1 "" "" \
+    "docker/build: ${digits}abc: a branch whose image name $digits.dev is named like a release's stage image pushes no image" \
     dev --push
 
 # --no-registry-cache takes no cache from the image repository, and each
@@ -324,7 +335,8 @@ done
 
 # With --push, any type is taken, and a branch's registry ref, bare or in any
 # field naming a ref, is refused where its tag, latest where it names none, is
-# named like a release or is a Git tag's image name; from a tag, it is not.
+# named like a release or its stage image, or is a Git tag's image name or its
+# stage image's; from a tag, it is not.
 cache_to="--cache-to=type=gha --cache-to=type=registry\,ref=r/x:c"
 cache_to+=" --cache-to=r/x\,r/y:c@sha256:0"
 check cache-to-push 0 "$(build dev a-b.dev a-b.dev)"$'\n'"push r/x:a-b.dev" \
@@ -338,17 +350,21 @@ FAKE_BRANCH=HEAD GITHUB_REF_NAME=v1 GITHUB_REF_TYPE=tag FAKE_TAGS=v1 \
     "fake docker: built"$'\n'"fake docker: pushed r/x:v1.dev" \
     "fake docker: building" --cache-to type=registry,ref=r/x-cache:v1 dev --push
 cache_to=
-for spec in type=registry,ref=r/x:v1 r/x:c,localhost:5000 'REF = r/x:.c'; do
+for spec in type=registry,ref=r/x:v1 r/x:c,localhost:5000 'REF = r/x:.c' \
+    r/x:v1.2.dev; do
     tag=${spec##*:}
     check "cache-to-release-like $spec" 1 "" "" \
-        "docker/build: refusing --cache-to $spec, since a branch's cache tag $tag is named like a release, or starts with . + or -" \
+        "docker/build: refusing --cache-to $spec, since a branch's cache tag $tag is named like a release or its stage image, or starts with . + or -" \
         --cache-to type=gha --cache-to "$spec" dev --push
 done
 FAKE_TAGS=$'1.0\napi/v1.2' check cache-to-git-tag 1 "" "" \
-    "docker/build: refusing --cache-to type=registry,ref=r/x:api-v1.2, since a branch's cache tag api-v1.2 is Git tag api/v1.2's image name" \
+    "docker/build: refusing --cache-to type=registry,ref=r/x:api-v1.2, since a branch's cache tag api-v1.2 is Git tag api/v1.2's image name or its stage image's" \
     --cache-to type=registry,ref=r/x:api-v1.2 dev --push
+FAKE_TAGS=$'1.0\napi/v1.2' check cache-to-git-tag-stage 1 "" "" \
+    "docker/build: refusing --cache-to r/x:api-v1.2.dev, since a branch's cache tag api-v1.2.dev is Git tag api/v1.2's image name or its stage image's" \
+    --cache-to r/x:api-v1.2.dev dev --push
 FAKE_TAGS=latest check cache-to-git-tag-latest 1 "" "" \
-    "docker/build: refusing --cache-to r/x, since a branch's cache tag latest is Git tag latest's image name" \
+    "docker/build: refusing --cache-to r/x, since a branch's cache tag latest is Git tag latest's image name or its stage image's" \
     --cache-to r/x dev --push
 
 # A quote or line break, \r included, which docker's CSV parsing reads

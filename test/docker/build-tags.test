@@ -241,7 +241,7 @@ expect 1.2 m-n 1.2 1
 opts=(--tag m/n)
 check tag 0 a/b 1.2 1.2 "$calls"
 want_out=""
-want_err="docker/build-tags: v2: a branch named like a release, or starting with . + or -, pushes no image"
+want_err="docker/build-tags: v2: a branch named like a release or its stage image, or starting with . + or -, pushes no image"
 opts=(--tag v2)
 check tag-release-like 1 a/b 1.2 1.2 ""
 opts=()
@@ -313,8 +313,8 @@ opts=()
 
 # Each --cache-to adds an export beside the inline cache, of any type with
 # --push, save a branch's registry ref, bare or in any field naming a ref, whose
-# tag, latest where it names none, is named like a release or is a Git tag's
-# image name; from a tag, it is taken.
+# tag, latest where it names none, is named like a release or its stage image,
+# or is a Git tag's image name or its stage image's; from a tag, it is taken.
 opts=(--cache-to type=gha --cache-to 'type=registry,ref=r/x:c'
     --cache-to 'r/x,r/y:c@sha256:0')
 cache_to="--cache-to=type=gha --cache-to=type=registry\,ref=r/x:c"
@@ -328,16 +328,20 @@ check cache-to-tag 0 HEAD 1.2 1.2 "$calls" GITHUB_REF_NAME=1.2 \
     GITHUB_REF_TYPE=tag FAKE_TAGS=1.2
 cache_to=""
 want_out=""
-for spec in type=registry,ref=r/x:v1 r/x:c,localhost:5000 'REF = r/x:.c'; do
+for spec in type=registry,ref=r/x:v1 r/x:c,localhost:5000 'REF = r/x:.c' \
+    r/x:v1.2.dev; do
     opts=(--cache-to type=gha --cache-to "$spec")
-    want_err="docker/build-tags: refusing --cache-to $spec, since a branch's cache tag ${spec##*:} is named like a release, or starts with . + or -"
+    want_err="docker/build-tags: refusing --cache-to $spec, since a branch's cache tag ${spec##*:} is named like a release or its stage image, or starts with . + or -"
     check "cache-to-release-like $spec" 1 a/b 1.2 1.2 ""
 done
 opts=(--cache-to 'type=registry,ref=r/x:api-v1.2')
-want_err="docker/build-tags: refusing --cache-to type=registry,ref=r/x:api-v1.2, since a branch's cache tag api-v1.2 is Git tag api/v1.2's image name"
+want_err="docker/build-tags: refusing --cache-to type=registry,ref=r/x:api-v1.2, since a branch's cache tag api-v1.2 is Git tag api/v1.2's image name or its stage image's"
 check cache-to-git-tag 1 a/b 1.2 1.2 "" FAKE_TAGS=$'1.0\napi/v1.2'
+opts=(--cache-to 'type=registry,ref=r/x:api-v1.2.dev')
+want_err="docker/build-tags: refusing --cache-to type=registry,ref=r/x:api-v1.2.dev, since a branch's cache tag api-v1.2.dev is Git tag api/v1.2's image name or its stage image's"
+check cache-to-git-tag-stage 1 a/b 1.2 1.2 "" FAKE_TAGS=$'1.0\napi/v1.2'
 opts=(--cache-to r/x)
-want_err="docker/build-tags: refusing --cache-to r/x, since a branch's cache tag latest is Git tag latest's image name"
+want_err="docker/build-tags: refusing --cache-to r/x, since a branch's cache tag latest is Git tag latest's image name or its stage image's"
 check cache-to-git-tag-latest 1 a/b 1.2 1.2 "" FAKE_TAGS=latest
 opts=()
 
