@@ -73,6 +73,7 @@ main() {
     fi
 
     collect workflow --may-be-empty workflow_files
+    in_tree workflow workflow_files
     say 'formatting %d workflow(s)' "${#workflow[@]}"
     for f in "${workflow[@]}"; do
         if unrepeated yaml "$f" && unmisread "$f"; then
@@ -138,6 +139,7 @@ main() {
     # Empty where the tree is the Ansible project: no path for ansible-lint.
     if defines ansible_files; then
         collect ansible --may-be-empty ansible_files
+        in_tree ansible ansible_files
         say 'formatting Ansible'
         check ansible-lint env "${ansible_env[@]}" "$lib/ansible/format" \
             "${ansible_lint_args[@]}" -- "${ansible[@]}"

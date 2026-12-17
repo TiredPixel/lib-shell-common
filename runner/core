@@ -141,12 +141,41 @@ take() {
     take_into=()
     if defines "$1_files"; then
         collect "$1" "$1_files"
+        in_tree "$1" "$1_files"
     elif defines "$1_found"; then
         collect "$1" --may-be-empty "$1_found"
+        in_tree "$1" "$1_found"
     fi
     if [ ${#take_into[@]} -gt 0 ]; then
         say "$2" "${#take_into[@]}"
     fi
+}
+
+# Ends the run where the array $1, collected from set $2, names a symbolic link
+# or a path whose real path lies outside the root, naming each: a formatter
+# writes through a link, and in the image writes a path outside the root only to
+# the container's copy. A repository names such a file by its real path in the
+# tree.
+in_tree() {
+    local -n in_tree_paths=$1
+    local root i path bad=
+    local -a real
+
+    [ ${#in_tree_paths[@]} -gt 0 ] || return 0
+    root=$(pwd -P)
+    collect real realpath -z -m -- "${in_tree_paths[@]}"
+    for i in "${!in_tree_paths[@]}"; do
+        path=${in_tree_paths[i]}
+        if [ -L "${path%/}" ]; then
+            echo "$prog: $2: $path is a symbolic link" >&2
+            bad=1
+        elif [ "${real[i]}" != "$root" ] &&
+            [[ ${real[i]} != "${root%/}"/* ]]; then
+            echo "$prog: $2: $path lies outside the repository" >&2
+            bad=1
+        fi
+    done
+    [ -z "$bad" ] || exit 1
 }
 
 # Prints a heading through the printf format $1 and the arguments after it,

@@ -241,6 +241,41 @@ lint: bin/settings: docker_files names nothing' \
     env -C "$t" "$script"
 test_calls empty order shellcheck shfmt
 
+# A set naming a symbolic link, with or without a trailing slash, or a path
+# whose real path lies outside the root stops the run before any tool runs,
+# naming each, since a formatter writes through it; a path through a link that
+# leads into the tree passes.
+t=$(test_runner_tree outside)
+mkdir -p -- "$t/d" "$test_tmp/elsewhere"
+touch -- "$t/d/a.sh" "$test_tmp/elsewhere/b.sh"
+ln -s -- d "$t/in"
+ln -s -- d/a.sh "$t/l.sh"
+ln -s -- "$test_tmp/elsewhere" "$t/out"
+cat >>"$t/bin/settings" <<'EOF'
+shell_files() {
+    printf '%s\0' d/a.sh in/a.sh l.sh in/ out/b.sh ../elsewhere/b.sh \
+        "$PWD/../elsewhere/b.sh" .
+}
+EOF
+test_check outside 1 '' "lint: shell_files: l.sh is a symbolic link
+lint: shell_files: in/ is a symbolic link
+lint: shell_files: out/b.sh lies outside the repository
+lint: shell_files: ../elsewhere/b.sh lies outside the repository
+lint: shell_files: $t/../elsewhere/b.sh lies outside the repository" \
+    env -C "$t" "$script"
+test_calls outside order
+
+# So does a search of the repository's own.
+t=$(test_runner_tree outside-found)
+touch -- "$t/a.sh"
+ln -s -- a.sh "$t/l.sh"
+cat >>"$t/bin/settings" <<'EOF'
+shell_found() { printf '%s\0' a.sh l.sh; }
+EOF
+test_check outside-found 1 '' 'lint: shell_found: l.sh is a symbolic link' \
+    env -C "$t" "$script"
+test_calls outside-found order
+
 # With only an Ansible set, printing nothing, ansible-lint gets no path, and the
 # workflows still go through each YAML check and actionlint, which reads a
 # config only where one is named, .yaml before .yml.
@@ -417,6 +452,24 @@ lint: checking 2 vault file(s)
 lint/vault-encrypted: group_vars/all/vault.yml: not encrypted
 
 lint: failed: vault-encrypted' env -C "$t" "$script"
+
+# The search follows a linked group directory, as the glob does, but one leading
+# out of the tree stops the run.
+t2=$(test_runner_tree vault-linked)
+mkdir -p -- "$t2/group_vars" "$t2/groups/prd" "$test_tmp/vault-elsewhere"
+ln -s -- ../groups/prd "$t2/group_vars/prd"
+ln -s -- "$test_tmp/vault-elsewhere" "$t2/group_vars/shared"
+cp -- "$t/group_vars/prd/vault.yml" "$t2/groups/prd/vault.yml"
+cp -- "$t/group_vars/prd/vault.yml" "$test_tmp/vault-elsewhere/vault.yml"
+test_check vault-linked 1 '' '
+lint: checking 1 workflow(s)
+lint: vault_files: group_vars/shared/vault.yml lies outside the repository' \
+    env -C "$t2" "$script"
+rm -- "$t2/group_vars/shared"
+test_check vault-linked-in 0 '' '
+lint: checking 1 workflow(s)
+
+lint: checking 1 vault file(s)' env -C "$t2" "$script"
 
 # A vault_files of the repository's own picks the files, and one printing
 # nothing turns the pass off.

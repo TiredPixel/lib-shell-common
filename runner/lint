@@ -93,6 +93,7 @@ actionlint_in() (
 
 # A tool given no path fails or reads something else, so an empty list skips it.
 collect workflow --may-be-empty workflow_files
+in_tree workflow workflow_files
 say 'checking %d workflow(s)' "${#workflow[@]}"
 if [ ${#workflow[@]} -gt 0 ]; then
     check repeat-keys "$lib/lint/repeat-keys" yaml \
@@ -187,6 +188,7 @@ fi
 # Empty where the whole tree is the Ansible project: ansible-lint gets no path.
 if defines ansible_files; then
     collect ansible --may-be-empty ansible_files
+    in_tree ansible ansible_files
     say 'checking Ansible'
     check ansible-lint env "${ansible_env[@]}" "$lib/ansible/test" \
         "${ansible_lint_args[@]}" -- "${ansible[@]}"
@@ -196,6 +198,7 @@ fi
 # tracked change, so one left decrypted is caught here. The set may name none,
 # which skips the pass.
 collect vault --may-be-empty vault_files
+in_tree vault vault_files
 if [ ${#vault[@]} -gt 0 ]; then
     say 'checking %d vault file(s)' "${#vault[@]}"
     check vault-encrypted "$lib/lint/vault-encrypted" \

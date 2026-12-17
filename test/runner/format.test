@@ -251,6 +251,27 @@ rm -r -- "$t/.github"
 test_check no-workflow 0 '' $'\nformat: formatting 0 workflow(s)' \
     env -C "$t" "$script"
 
+# A set naming a symbolic link, or a path whose real path lies outside the root,
+# stops the run before any tool runs, naming each, so nothing is written through
+# it.
+t=$(test_runner_tree outside)
+mkdir -p -- "$test_tmp/elsewhere"
+echo a >"$t/a.yml"
+echo b >"$test_tmp/elsewhere/b.yml"
+ln -s -- a.yml "$t/l.yml"
+cat >>"$t/bin/settings" <<'EOF'
+yaml_files() { printf '%s\0' a.yml l.yml ../elsewhere/b.yml; }
+EOF
+test_check outside 1 '' 'format: yaml_files: l.yml is a symbolic link
+format: yaml_files: ../elsewhere/b.yml lies outside the repository' \
+    env -C "$t" FAKE_REWRITE=1 "$script"
+test_calls outside order
+for f in "$t/a.yml" "$test_tmp/elsewhere/b.yml"; do
+    if [ "$(<"$f")" != "$(basename "$f" .yml)" ]; then
+        test_fail outside "$f holds: $(<"$f")"
+    fi
+done
+
 # A set left undefined is searched for, so the files it finds are formatted.
 : >"$test_tmp/order.calls"
 t=$(test_runner_tree found)
