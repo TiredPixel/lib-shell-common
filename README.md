@@ -287,6 +287,8 @@ An upgrade never edits these files, so a repository brings them into line by han
 - `.github/workflows/review.yml` runs on `closed` too, as `github/review.yml` does: copy the template again (*Setting a Repository Up*)
 - `.github/workflows/review.yml` runs on a comment only by Codex or by an owner, member, or collaborator, as `github/review.yml` does: copy the template again
 - a workflow running `github/workflows-pending` as a step of its build job runs it in a job of its own instead, which the ruleset requiring the build job's check requires too (*Checking for Workflow Proposals in CI*)
+- each check a ruleset requires, such as `workflows` or `pins`, has a CI job reporting it (*Checking for Workflow Proposals in CI*, *Checking Pins Are Reachable*), since an upgrade adds no job, and until the repository adds one by hand its pull requests wait on a check that never arrives
+- the CI workflow is `.github/workflows/ci.yml`, its `build` job waits for its `cache` job, and jobs waiting on `build` test their own needs' results (*Building and Pushing Images*), unless the repository lays out its CI otherwise
 
 ## Pinning Versions
 
@@ -700,20 +702,26 @@ It fetches each tracked ref's commits alone, so it needs network, and refuses to
 
 A pin deliberately on a fork's commit, such as a fix awaiting upstream, fails until that commit reaches the tracked ref, as does a pin whose tracked tag has moved to a commit not descending from it, until an upgrade re-pins it. A `uses:` with no `# TRACK USES` line is not checked.
 
-A pull request moving the library's pin also moves this script, so a workflow first checks that pin with git alone, then runs the script, after a checkout that takes submodules; a ruleset requiring the job's check blocks a merge on such a pin. The checkout leaves the submodule shallow, holding `latest`'s head without its history, so the pin check fetches `latest` at git's greatest depth, 2147483647, which, unlike `--unshallow`, also serves a submodule checked out whole:
+A pull request moving the library's pin also moves this script, so a job of its own first checks that pin with git alone, then runs the script, after a checkout that takes submodules; a ruleset requiring the job's check blocks a merge on such a pin. The checkout leaves the submodule shallow, holding `latest`'s head without its history, so the pin check fetches `latest` at git's greatest depth, 2147483647, which, unlike `--unshallow`, also serves a submodule checked out whole:
 
 ```yaml
-- name: Check out
-  uses: actions/checkout@SHA
-  with:
-    persist-credentials: false
-    submodules: recursive
-- name: Check the library's pin
-  run: |
-    git -C lib/shell-common fetch -q --depth=2147483647 https://github.com/TiredPixel/lib-shell-common.git latest
-    git -C lib/shell-common merge-base --is-ancestor HEAD FETCH_HEAD
-- name: Check pins are reachable
-  run: lib/shell-common/github/pins-reachable .github/workflows/*.yml
+pins:
+  permissions:
+    contents: read
+  runs-on: ubuntu-latest
+  steps:
+    - name: Check out
+      uses: actions/checkout@SHA
+      with:
+        persist-credentials: false
+        submodules: recursive
+    - name: Check the library's pin
+      run: |
+        git -C lib/shell-common fetch -q --depth=2147483647 https://github.com/TiredPixel/lib-shell-common.git latest
+        git -C lib/shell-common merge-base --is-ancestor HEAD FETCH_HEAD
+    - name: Check pins are reachable
+      run: lib/shell-common/github/pins-reachable .github/workflows/*.yml
+  timeout-minutes: 5
 ```
 
 ## Gating Merges on Reviews
@@ -896,6 +904,30 @@ lib/shell-common/docker/build --file docker/worker.Dockerfile --repo ghcr.io/OWN
 ```
 
 Both take layers from the registry's images as build cache, so anyone able to push a tag under the image repository controls what a cached step produces in a later build. Push with the workflow's own token, granting `packages: write` only in jobs that run on a push to the default branch or of a release tag, so no branch pushes images of its own, and a pull request's build takes its cache from its base branch's. That leaves a gap: anyone with write access can push a branch whose own workflow grants itself `packages: write` and pushes images. In an organisation's private or internal repositories on the Team or Enterprise Cloud plan, a push ruleset restricting the path `.github/workflows/**` to those who may bypass it closes the gap; GitHub offers push rulesets nowhere else, so not on public repositories or a personal account's (GitHub's *About rulesets*, read 13 Dec 2026). `docker/build-tags` takes any annotated tag for a release, so a tag ruleset lets only the releaser create, move, or delete release tags.
+
+A repository's CI workflow takes this layout, unless its own requirements need another: a `build` job, granting `packages: read`, builds and tests; a `cache` job, granting `packages: write`, pushes the default branch's `dev` image with `docker/build dev --push` on a person's push, the workflow taking no other branch's pushes, and not on an app's, which would run the app's tree with that grant; and `build` waits for `cache`, so it takes the layers just pushed, running where `cache` is skipped and skipped where it fails:
+
+```yaml
+build:
+  if: |-
+    !cancelled() &&
+    (needs.cache.result == 'success' || needs.cache.result == 'skipped')
+  needs: cache
+cache:
+  if: |-
+    github.event_name == 'push' && github.ref_type == 'branch' &&
+    github.event.sender.type == 'User'
+```
+
+A job waiting on `build`, such as a publish job on tags, tests its own needs' results, since a condition with no status check function gets the default `success()`, which holds only where every job it needs, directly or through others, succeeded, and `cache` is skipped on tags, pull requests, and apps' pushes:
+
+```yaml
+publish:
+  if: |-
+    !cancelled() && needs.build.result == 'success' &&
+    github.ref_type == 'tag'
+  needs: build
+```
 
 ## Working across Projects
 
