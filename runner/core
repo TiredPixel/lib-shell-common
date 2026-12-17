@@ -15,6 +15,9 @@ source "$lib/shell/collect"
 # shellcheck source=../shell/rewrite
 source "$lib/shell/rewrite"
 
+# Follows each sourced file, found from the sourcing script's own directory.
+# shellcheck disable=SC2034 # Read by the scripts that source this file.
+shellcheck_args=(-x -P SCRIPTDIR)
 # shellcheck disable=SC2034 # Read by the scripts that source this file.
 shfmt_args=(-i 4)
 # shellcheck disable=SC2034 # Read by the scripts that source this file.

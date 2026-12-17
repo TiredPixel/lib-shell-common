@@ -10,5 +10,4 @@
 !/.env.example
 !/.github
 !/.mdformat.toml
-!/.shellcheckrc
 /.github/**/.*

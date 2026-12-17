@@ -125,7 +125,8 @@ passes=(shellcheck shfmt shellcheck shfmt dockerfmt hadolint docker-compose
 
 test_check full 0 '' "$progress" env -C "$t" "$script"
 test_calls full order "${passes[@]}"
-test_calls full shellcheck "s/a\\ b s/c" '-s bash .envrc'
+test_calls full shellcheck "-x -P SCRIPTDIR s/a\\ b s/c" \
+    '-x -P SCRIPTDIR -s bash .envrc'
 test_calls full shfmt "-i 4 -d s/a\\ b s/c" '-i 4 -ln bash -d .envrc'
 test_calls full dockerfmt '--newline --check Dockerfile'
 test_calls full hadolint Dockerfile
@@ -269,8 +270,9 @@ fi
 rm -- "$t/.git"
 
 # The formatter's arguments reach the checks, so both enforce one layout, and
-# yamllint's, actionlint's and ansible-lint's are the repository's to change.
-for tool in yq yamllint ansible; do
+# ShellCheck's, yamllint's, actionlint's and ansible-lint's are the repository's
+# to change.
+for tool in shellcheck yq yamllint ansible; do
     : >"$test_tmp/$tool.calls"
 done
 t=$(test_runner_tree overrides)
@@ -279,6 +281,7 @@ for f in u.yml a.json o.json; do
 done
 cat >"$t/bin/settings" <<'EOF'
 # shellcheck shell=bash
+shellcheck_args=(-S error)
 jq_args=(--indent 4 --sort-keys .)
 jq_ordered_args=(--indent 4 .)
 yq_args=(-P -I4 'sort_keys(..)')
@@ -286,12 +289,15 @@ yq_unsorted_args=(-P -I4 .)
 yamllint_args=(-c y.yaml)
 actionlint_args=(-shellcheck=)
 ansible_lint_args=(--exclude lib/)
+shell_files() { printf '%s\0' s; }
 yaml_unsorted_files() { printf '%s\0' u.yml; }
 json_files() { printf '%s\0' a.json; }
 json_ordered_files() { printf '%s\0' o.json; }
 ansible_files() { :; }
 EOF
 test_check overrides 0 '' '
+lint: checking 1 shell file(s)
+
 lint: checking 1 unsorted YAML file(s)
 
 lint: checking 1 workflow(s)
@@ -301,6 +307,7 @@ lint: checking 1 JSON file(s)
 lint: checking 1 ordered JSON file(s)
 
 lint: checking Ansible' env -C "$t" "$script"
+test_calls overrides shellcheck '-S error s'
 test_calls overrides yq "$repeat_yaml u.yml" '-P -I4 . u.yml' \
     "$repeat_yaml .github/workflows/build.yml" \
     "-P -I4 sort_keys\\(..\\) .github/workflows/build.yml"

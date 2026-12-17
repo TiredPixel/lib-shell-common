@@ -16,14 +16,14 @@ declare -a shell envrc docker compose make yaml yaml_unsorted yaml_lint \
 
 if defines shell_files; then
     take shell 'checking %d shell file(s)'
-    check shellcheck shellcheck "${shell[@]}"
+    check shellcheck shellcheck "${shellcheck_args[@]}" "${shell[@]}"
     check shfmt shfmt "${shfmt_args[@]}" -d "${shell[@]}"
 fi
 
 # direnv files carry no shebang, and direnv runs them with bash.
 if defines envrc_files; then
     take envrc 'checking %d direnv file(s)'
-    check shellcheck shellcheck -s bash "${envrc[@]}"
+    check shellcheck shellcheck "${shellcheck_args[@]}" -s bash "${envrc[@]}"
     check shfmt shfmt "${shfmt_args[@]}" -ln bash -d "${envrc[@]}"
 fi
 
