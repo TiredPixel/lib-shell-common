@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+#
+# Parses scratch templates with the image's python3 and jinja2.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+root=$(readlink -f "$(dirname "$0")/../..")
+# shellcheck source=testing/harness
+source "$root/testing/harness"
+
+script=$root/lint/jinja-parse
+
+mkdir -- "$test_tmp/t"
+cd -- "$test_tmp/t"
+printf '%s\n' '{% for x in y %}' '{{ x }}' '{% endfor %}' >plain
+printf '%s\n' '{{ x }}' >'with space'
+printf '%s\n' a '{% for x in y %}' '{{ x }}' >unclosed
+printf '%s\n' '{% endfor %}' >stray
+printf '%s\n' '{{ "a\q" }}' >escape
+printf 'a\xff\n' >latin
+printf '%s\n' "#jinja2: variable_start_string: '[%', variable_end_string: '%]'" \
+    '[% x %] {{ y' '{% endfor %}' >header
+printf '#jinja2: trim_blocks: False\r\n\r\n{%% endfor %%}\r\n' >crlf
+printf '%s\n' '#jinja2: x: 1' >bad-key
+printf '%s\n' "#jinja2: trim_blocks: 'yes'" >bad-type
+printf '%s\n' '#jinja2: trim_blocks: yes' >bad-literal
+printf '%s\n' '#jinja2: trim_blocks' >no-colon
+printf '%s\n' '#jinja2: trim_blocks: False,' >empty-pair
+printf '%s\n' "#jinja2: comment_start_string: '{%'" >same-start
+printf '%s\n' "#jinja2: newline_sequence: ' '" >bad-newline
+printf '%s' '#jinja2: trim_blocks: False' >one-line
+printf '#jinja2: trim_blocks: False\r{{ x }}\r' >cr
+mkdir dir
+# Shadows jinja2 for a Python that puts the directory it runs from on its path.
+echo 'raise SystemExit(9)' >jinja2.py
+
+unclosed="unclosed:3: Unexpected end of template. Jinja was looking for the following tags: 'endfor' or 'else'. The innermost block that needs to be closed is 'for'."
+stray="stray:1: Encountered unknown tag 'endfor'."
+
+# Gives lint/jinja-parse its arguments NUL-separated on stdin.
+# shellcheck disable=SC2317 # Called through test_check.
+paths() {
+    printf '%s\0' "$@" | "$script"
+}
+
+test_check plain 0 '' '' paths plain 'with space'
+
+# Every file is parsed, and each syntax error named by its line.
+test_check syntax 1 "$unclosed"$'\n'"$stray" '' \
+    paths unclosed plain stray
+
+# A warning, here Python's for an invalid escape, fails the file it arises in.
+test_check warning 1 "escape:1: invalid escape sequence '\\q'" '' \
+    paths escape plain
+
+# A #jinja2: header sets the template's options, here making {{ plain text, and
+# parses as a blank line, so the error's line number stays true, with \r\n line
+# ends too.
+test_check header 1 "header:3: Encountered unknown tag 'endfor'.
+crlf:3: Encountered unknown tag 'endfor'." '' paths header crlf
+
+# A header Ansible refuses fails the file on its first line, a line ended by \r
+# alone having no newline, as Ansible reads it.
+test_check header-refused 1 "bad-key:1: Invalid '#jinja2:' override key 'x'.
+bad-type:1: Invalid '#jinja2:' override value \"'yes'\" for 'trim_blocks'.
+bad-literal:1: Invalid '#jinja2:' override value 'yes' for 'trim_blocks'.
+no-colon:1: Missing key-value separator \`:\` in '#jinja2:' override pair ' trim_blocks'.
+empty-pair:1: Empty '#jinja2:' override pair not allowed.
+same-start:1: Block, variable and comment start strings must be different.
+bad-newline:1: newline_sequence must be one of ('\\n', '\\r\\n', '\\r') instead of ' '.
+one-line:1: Missing newline after '#jinja2:' override.
+cr:1: Missing newline after '#jinja2:' override." '' \
+    paths bad-key bad-type bad-literal no-colon empty-pair same-start \
+    bad-newline one-line cr
+
+# A file that cannot be read, or is not UTF-8, is named, and the rest still
+# parsed.
+test_check unreadable 1 "$stray" \
+    'lint/jinja-parse: missing: No such file or directory
+lint/jinja-parse: latin: '\''utf-8'\'' codec can'\''t decode byte 0xff in position 1: invalid start byte
+lint/jinja-parse: dir: Is a directory' paths missing latin dir stray
+
+# A last path with no NUL after it is parsed, not dropped.
+test_check no-trailing-nul 1 "$stray" '' bash -c \
+    "printf 'plain\0stray' | $(printf %q "$script")"
+
+test_check none 0 '' '' "$script"
+
+test_usage argument 'lint/jinja-parse < PATHS' "$script" plain
+
+test_finish

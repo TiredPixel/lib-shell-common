@@ -12,7 +12,8 @@ source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/core"
 
 # Filled by collect, through a nameref ShellCheck cannot follow.
 declare -a shell envrc docker compose make yaml yaml_unsorted yaml_lint \
-    workflow kube json json_ordered toml md dotenv python js css html ansible
+    workflow kube json json_ordered toml md dotenv python js css html ansible \
+    jinja
 
 if defines shell_files; then
     take shell 'checking %d shell file(s)'
@@ -171,6 +172,12 @@ if defines ansible_files; then
     say 'checking Ansible'
     check ansible-lint env "${ansible_env[@]}" "$lib/ansible/test" \
         "${ansible_lint_args[@]}" -- "${ansible[@]}"
+fi
+
+# ansible-lint reads Jinja only inside YAML, so templates are parsed apart.
+if defines jinja_files; then
+    take jinja 'checking %d Jinja template(s)'
+    check jinja-parse "$lib/lint/jinja-parse" < <(printf '%s\0' "${jinja[@]}")
 fi
 
 if defines lint_extra; then

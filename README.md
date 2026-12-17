@@ -10,9 +10,9 @@ The scripts also run these, which a repository needs wherever it runs them:
 
 - `docker/`: git, and the docker CLI with BuildKit and Compose v2; `docker/upgrade` also runs `curl` and `sha256sum`, and for a `# TRACK LOCK` line `jq` and a container of the image the lock resolves in, with network, and for a `debian:`, `ubuntu:`, or `fedora:` one `tar` and that image's amd64 and arm64 variants
 - `github/`: git; `gh` and `jq` for `github/review-gate`; `base64` and `tr` for `github/pins-reachable`; git-lfs for `github/lfs-pointers`, and `gh` for the step that runs it
-- `lint/`: `diff`, and the tool it is given, for `lint/form-diff`; kubeconform for `lint/kubernetes`; mikefarah's yq and jq for `lint/repeat-keys`
+- `lint/`: `diff`, and the tool it is given, for `lint/form-diff`; kubeconform for `lint/kubernetes`; mikefarah's yq and jq for `lint/repeat-keys`; `python3`, 3.11 or newer, and jinja2 for `lint/jinja-parse`
 - `project/`: git and `make`; the docker CLI with Compose v2 for `project/start` and `project/stop`, with a Compose whose `up` takes `--pull`, `--wait`, and `--wait-timeout`, and whose `pull` takes `--ignore-buildable`, for `project/start`
-- `runner/`: for each pass a repository's settings define, its tools: ShellCheck and shfmt, hadolint and dockerfmt, Compose, checkmake, yq and yamllint, actionlint, kubeconform, jq, taplo, mdformat, dotenv-linter, ruff, semistandard, Prettier, and ansible-lint
+- `runner/`: for each pass a repository's settings define, its tools: ShellCheck and shfmt, hadolint and dockerfmt, Compose, checkmake, yq and yamllint, actionlint, kubeconform, jq, taplo, mdformat, dotenv-linter, ruff, semistandard, Prettier, ansible-lint, and `python3` with jinja2
 - `testing/` and `shell/`: Bash alone, 5.1 or newer for `testing/run`
 - `ansible/`: ansible-lint, and `jq` for `ansible/inventory-ssh-known-hosts`
 - `helm/`: Helm 4 and kubectl
@@ -69,6 +69,7 @@ Each pass reads a set, a function in `bin/settings` printing NUL-separated paths
 - `js_files`: semistandard
 - `css_files` and `html_files`: Prettier
 - `ansible_files`: `ansible/test` and `ansible/format`; this set may print nothing, which gives ansible-lint no path, so it reads the whole tree
+- `jinja_files`: `lint/jinja-parse`, in `bin/lint` only (*Checking Ansible*)
 
 `bin/format` runs `lint/repeat-keys` on each file of `yaml_files`, `yaml_unsorted_files`, `workflow_files`, `json_files`, and `json_ordered_files` before rewriting it, and refuses, without writing it, one that repeats a key, failing the pass `repeat-keys`, since sorting YAML keys or rewriting JSON keeps one value of the key. `bin/lint` runs it on the same sets, since yamllint passes a repeated `<<` merge key, which sorting keys loses, and jq refuses none (*Checking a File's Form*). A repository whose file must repeat a key leaves it out of those sets, putting a YAML one in `yaml_lint_files`, which yamllint alone reads.
 
@@ -992,6 +993,16 @@ lib/shell-common/project/tag-next
 ```sh
 lib/shell-common/ansible/test --strict --exclude lib/ --
 ```
+
+`lint/jinja-parse` reads NUL-separated paths on stdin and parses each file as a Jinja template without rendering it, with the options Ansible's template module defaults to, `trim_blocks` on and no extension. A first line starting `#jinja2:` sets the template's options as Ansible reads that line, comma-separated `key: value` pairs, each value a Python literal, as `#jinja2: variable_start_string: '[%', variable_end_string: '%]'`; a header Ansible refuses, such as one naming an option it does not take, fails the file, and the line parses as blank, so line numbers stay true. ansible-lint reads Jinja only inside YAML, so a role template's syntax error otherwise shows only once Ansible renders it on a host. It names each syntax error on stdout as `FILE:LINE: message`, and on stderr each file it cannot read as UTF-8; it never writes, tries every file, and fails where any fails. It runs `python3 -P -W error`, so no module in the directory it runs from shadows jinja2, and any warning is an error, such as Python's for an invalid escape in a string. `bin/lint` runs it on `jinja_files`, which a repository defines to list its templates, such as each file in its roles' `templates/`:
+
+```sh
+jinja_files() {
+    files_sorted roles/*/templates -type f
+}
+```
+
+A repository leaves out of the set a template Ansible renders otherwise, such as one whose task sets Jinja options, as `variable_start_string`, or one using the extensions its `ansible.cfg` turns on with `jinja2_extensions`, and parses it, where it wants, in a `lint_extra` of its own.
 
 `ansible/inventory-ssh-known-hosts` is a dynamic inventory listing every host in a `known_hosts` file whose first name ends in `.DOMAIN`. Ansible passes an inventory only `--list` or `--host`, so a wrapper script of the repository's own gives the file and domain before them. Each host is listed once, and one ssh records on another port, as `[host.example.com]:2222`, gets that port as `ansible_port`; a host on two ports, a bare name counting as port 22, fails the run, as does `--list` with no host matched. A wildcard or negated name, a hashed name, and a `@cert-authority` or `@revoked` line name no single host, so none is listed:
 
