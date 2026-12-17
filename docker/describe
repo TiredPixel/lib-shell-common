@@ -2,7 +2,9 @@
 #
 # Sourced by the docker/ build scripts and project/version to set describe to
 # what git describe prints, or git describe --exact-match where the caller sets
-# describe_exact_match=1 first, or to nothing where no tag answers.
+# describe_exact_match=1 first, or to nothing where no tag answers. Where the
+# caller's describe_match array holds patterns, only a tag matching one answers,
+# as git describe --match takes them.
 #
 # A tree with changes ends describe in -dirty, or with --exact-match empties it.
 # git status, not git describe --dirty, finds them, since it sees untracked
@@ -14,6 +16,10 @@ describe_args=()
 if [ "${describe_exact_match:-}" = 1 ]; then
     describe_args=(--exact-match)
 fi
+# shellcheck disable=SC2154 # Set by the scripts that source this file.
+for describe_pattern in "${describe_match[@]}"; do
+    describe_args+=(--match "$describe_pattern")
+done
 
 # Where no tag answers, git describe --always still succeeds, so only another
 # fault, such as no repository, fails it, stopping the caller with or without
@@ -36,7 +42,7 @@ if [ -n "$describe" ]; then
         git --no-optional-locks submodule --quiet foreach --recursive \
             "${describe_status[*]}") || exit
     if [ -n "$describe_changes" ]; then
-        if [ ${#describe_args[@]} -gt 0 ]; then
+        if [ "${describe_exact_match:-}" = 1 ]; then
             echo "${prog:-${0##*/}}: the tree has changes, so no tag matches" \
                 "HEAD exactly" >&2
             describe=""

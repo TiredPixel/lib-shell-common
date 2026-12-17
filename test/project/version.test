@@ -13,7 +13,10 @@ script=$root/project/version
 # shellcheck disable=SC2119 # No key beyond its defaults.
 test_git_sandbox
 
-test_usage argument 'project/version [--exact-match]' "$script" x
+usage='project/version [--exact-match] [--describe-match PATTERN]...'
+test_usage argument "$usage" "$script" x
+test_usage describe-match-no-value "$usage" "$script" --describe-match
+test_usage describe-match-dash "$usage" "$script" --describe-match -x
 test_check no-repository 128 '' \
     "fatal: not a git repository: '$test_tmp/none'" \
     env GIT_DIR="$test_tmp/none" "$script"
@@ -59,6 +62,16 @@ test_check past-dirty 0 "1.2.1-g$(git rev-parse --short HEAD)-dirty" '' \
 rm sub/nested/untracked
 test_check past 0 "1.2.1-g$(git rev-parse --short HEAD)" '' "$script"
 test_check past-exact 0 '' '' "$script" --exact-match
+
+# Only tags matching a --describe-match pattern answer.
+git tag -a -m deploy/3 deploy/3
+test_check deploy 0 deploy/3 '' "$script"
+test_check describe-match 0 "1.2.1-g$(git rev-parse --short HEAD)" '' \
+    "$script" --describe-match 'x*' --describe-match '1.*'
+test_check describe-match-none 0 '' '' "$script" --describe-match 'x*'
+test_check describe-match-exact 0 '' '' "$script" --exact-match \
+    --describe-match '1.*'
+git tag -d deploy/3 >/dev/null
 
 # A tag holding shell syntax is refused, since a Makefile would run it.
 # shellcheck disable=SC2016 # A tag's name, never expanded.

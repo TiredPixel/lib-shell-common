@@ -1,0 +1,64 @@
+# shellcheck shell=bash
+#
+# Sourced by docker/build and docker/build-tags after docker/init and
+# docker/cache-from to refuse each cache export in the caller's cache_to, as
+# --cache-to=SPEC, that would get round the push checks or, as cache_split
+# refuses, reach a registry or cache service over plain HTTP. Without the
+# caller's push, only type local is taken, since others, such as gha, or
+# registry, which a bare reference takes, upload the build, an untracked file in
+# its context included. With it, on a branch, a ref whose tag, latest where it
+# names none, docker/init would refuse as a branch's image name is refused,
+# since a cache there could overwrite a release's image. Any field naming a type
+# or ref counts, its key in any case or spacing.
+
+# shellcheck disable=SC2154 # Set by the scripts that source this file.
+for cache_to_spec in "${cache_to[@]#--cache-to=}"; do
+    cache_split --cache-to "$cache_to_spec"
+    cache_to_local=
+    cache_to_refs=()
+    # Docker takes a field without a value for a registry's ref.
+    for cache_to_field in "${cache_fields[@]}"; do
+        cache_to_key=${cache_to_field%%=*}
+        cache_to_key=${cache_to_key//[[:space:]]/}
+        if [[ $cache_to_field != *=* ]]; then
+            cache_to_refs+=("$cache_to_field")
+        elif [ "${cache_to_key,,}" = ref ]; then
+            cache_to_refs+=("${cache_to_field#*=}")
+        elif [ "${cache_to_key,,}" = type ]; then
+            if [ "${cache_to_field#*=}" != local ]; then
+                cache_to_local=no
+            elif [ -z "$cache_to_local" ]; then
+                cache_to_local=yes
+            fi
+        fi
+    done
+    if [ -z "$push" ] && [ "$cache_to_local" != yes ]; then
+        echo "${prog:-${0##*/}}: refusing --cache-to $cache_to_spec without" \
+            "--push, since a type other than local can export the build past" \
+            "the push checks" >&2
+        exit 2
+    fi
+    if [ -z "$push" ] || [ -z "$init_branch" ]; then
+        continue
+    fi
+    for cache_to_ref in "${cache_to_refs[@]}"; do
+        cache_to_name=${cache_to_ref%%@*}
+        cache_to_name=${cache_to_name##*/}
+        cache_to_tag=latest
+        if [[ $cache_to_name == *:* ]]; then
+            cache_to_tag=${cache_to_name##*:}
+        fi
+        if init_release_like "$cache_to_tag"; then
+            echo "${prog:-${0##*/}}: refusing --cache-to $cache_to_spec," \
+                "since a branch's cache tag $cache_to_tag is named like a" \
+                "release, or starts with . + or -" >&2
+            exit 1
+        fi
+        if cache_to_git_tag=$(init_git_tag_for "$cache_to_tag"); then
+            echo "${prog:-${0##*/}}: refusing --cache-to $cache_to_spec," \
+                "since a branch's cache tag $cache_to_tag is Git tag" \
+                "$cache_to_git_tag's image name" >&2
+            exit 1
+        fi
+    done
+done

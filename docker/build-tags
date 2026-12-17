@@ -6,8 +6,12 @@ prog=docker/build-tags
 
 usage() {
     echo "Usage: $prog [--file FILE] [--context DIR] [--repo REPO]" \
-        "[--cache-stage STAGE]... [--build-arg NAME=VALUE]..." \
-        "[--image-source URL] --push | --no-push" >&2
+        "[--tag NAME] [--target STAGE] [--cache-stage STAGE]..." \
+        "[--build-arg NAME=VALUE]... [--image-source URL]" \
+        "[--describe-match PATTERN]... [--no-registry-cache]" \
+        "[--cache-from SPEC]... [--cache-to SPEC]... [--secret SPEC]..." \
+        "[--ssh SPEC]... [--pull] [--no-cache] [--platform PLATFORMS]" \
+        "[--no-prefix-tags] --push | --no-push" >&2
     exit 2
 }
 
@@ -20,16 +24,45 @@ refuse_build_arg() {
 file=
 context=.
 repo=
+tag_name=
+target=
 cache_stages=()
-build_args=()
+build_opts=()
 image_source=
-# A value is neither empty nor -, which docker reads as stdin, getting round the
-# push checks.
-while [[ $# -gt 1 && $1 == --* && -n $2 && $2 != -* ]]; do
+describe_match=()
+registry_cache=1
+cache_from=()
+cache_to=()
+prefix_tags=1
+while [[ $# -gt 1 && $1 == --* ]]; do
+    case $1 in
+    --no-registry-cache)
+        registry_cache=
+        shift
+        continue
+        ;;
+    --pull | --no-cache)
+        build_opts+=("$1")
+        shift
+        continue
+        ;;
+    --no-prefix-tags)
+        prefix_tags=
+        shift
+        continue
+        ;;
+    esac
+    # A value is neither empty nor -, which docker reads as stdin, getting round
+    # the push checks.
+    if [[ -z $2 || $2 == -* ]]; then
+        usage
+    fi
     case $1 in
     --file) file=$2 ;;
     --context) context=$2 ;;
     --repo) repo=$2 ;;
+    --tag) tag_name=$2 ;;
+    --target) target=$2 ;;
     --cache-stage) cache_stages+=("$2") ;;
     --build-arg)
         case ${2%%=*} in
@@ -39,16 +72,22 @@ while [[ $# -gt 1 && $1 == --* && -n $2 && $2 != -* ]]; do
         IMAGE_SOURCE)
             refuse_build_arg IMAGE_SOURCE "the source comes from --image-source"
             ;;
-        # BUILDKIT_SYNTAX would take a frontend image by tag past
-        # lint/dockerfile-pins, and BUILDKIT_INLINE_CACHE would leave out the
-        # cache later builds read.
-        BUILDKIT_*)
-            refuse_build_arg "${2%%=*}" "BuildKit reads it"
+        BUILDKIT_SYNTAX)
+            refuse_build_arg BUILDKIT_SYNTAX \
+                "it takes a frontend image by tag past lint/dockerfile-pins"
+            ;;
+        BUILDKIT_INLINE_CACHE)
+            refuse_build_arg BUILDKIT_INLINE_CACHE \
+                "the build writes the inline cache later builds read"
             ;;
         esac
-        build_args+=(--build-arg "$2")
+        build_opts+=(--build-arg "$2")
         ;;
     --image-source) image_source=$2 ;;
+    --describe-match) describe_match+=("$2") ;;
+    --cache-from) cache_from+=(--cache-from="$2") ;;
+    --cache-to) cache_to+=(--cache-to="$2") ;;
+    --secret | --ssh | --platform) build_opts+=("$1" "$2") ;;
     *) usage ;;
     esac
     shift 2
@@ -78,10 +117,14 @@ if [ -n "$push" ]; then
         exit 1
     fi
     source "$dir/tracked"
-    init_repo=$repo init_detached='' source "$dir/init"
+    init_repo=$repo init_tag_name=$tag_name init_detached='' \
+        source "$dir/init"
 else
-    init_repo=$repo init_detached=commit source "$dir/init"
+    init_repo=$repo init_tag_name=$tag_name init_detached=commit \
+        source "$dir/init"
 fi
+source "$dir/cache-from"
+source "$dir/cache-to"
 if [ -z "$image_source" ]; then
     source "$dir/image-source"
 fi
@@ -95,16 +138,17 @@ add_tag() {
     fi
 }
 
-# Pushed images carry a release, so a push fails here, before anything is built,
-# where no annotated tag is reachable, as describe then is empty. Only a clean
-# HEAD on the release adds it, and only a plain version its shorter prefixes, so
-# a prerelease such as v1.4.2-rc.1 adds no v1.4 or v1.
-if [ -n "$push" ] || [ -n "$describe" ]; then
-    release=$(git describe --abbrev=0)
+# Only a clean HEAD on the release adds it, and, without --no-prefix-tags, only
+# a plain version its shorter prefixes, so a prerelease such as v1.4.2-rc.1 adds
+# no v1.4 or v1. Where no annotated tag is reachable, describe is empty, and the
+# branch's tag is the only one.
+if [ -n "$describe" ]; then
+    release=$(git describe --abbrev=0 "${describe_args[@]}")
     if [ "$describe" = "$release" ]; then
         prefix=$release
         add_tag "$prefix"
-        if [[ $release =~ ^v?[[:digit:]]+(\.[[:digit:]]+)*$ ]]; then
+        if [ -n "$prefix_tags" ] &&
+            [[ $release =~ ^v?[[:digit:]]+(\.[[:digit:]]+)*$ ]]; then
             while [ "${prefix%.*}" != "$prefix" ]; do
                 prefix=${prefix%.*}
                 add_tag "$prefix"
@@ -114,25 +158,31 @@ if [ -n "$push" ] || [ -n "$describe" ]; then
 fi
 
 # Cache comes from the branch's own image of each cache stage, named as
-# docker/build names them, and, in a pull request, from its base's such images
-# and the base's plain image.
+# docker/build names them, in a pull request from its base's such images and the
+# base's plain image, and from the image's own tags, unless --no-registry-cache,
+# then from each --cache-from.
 args=()
-for branch in "$TAG" ${BASE:+"$BASE"}; do
-    for s in "${cache_stages[@]}"; do
-        args+=(--cache-from="$REPO:${branch:0:127-${#s}}.$s")
+if [ -n "$registry_cache" ]; then
+    for branch in "$TAG" ${BASE:+"$BASE"}; do
+        for s in "${cache_stages[@]}"; do
+            args+=(--cache-from="$REPO:${branch:0:127-${#s}}.$s")
+        done
     done
-done
-if [ -n "$BASE" ]; then
-    args+=(--cache-from="$REPO:$BASE")
+    if [ -n "$BASE" ]; then
+        args+=(--cache-from="$REPO:$BASE")
+    fi
 fi
 for tag in "${tags[@]}"; do
-    args+=(--cache-from="$REPO:$tag" -t "$REPO:$tag")
+    if [ -n "$registry_cache" ]; then
+        args+=(--cache-from="$REPO:$tag")
+    fi
+    args+=(-t "$REPO:$tag")
 done
 
-docker build "${args[@]}" \
-    --build-arg BUILDKIT_INLINE_CACHE=1 \
+docker build ${target:+--target "$target"} "${args[@]}" "${cache_from[@]}" \
+    --build-arg BUILDKIT_INLINE_CACHE=1 "${cache_to[@]}" \
     --build-arg GIT_DESCRIBE="$describe" \
-    --build-arg IMAGE_SOURCE="$image_source" "${build_args[@]}" \
+    --build-arg IMAGE_SOURCE="$image_source" "${build_opts[@]}" \
     ${file:+-f "$file"} "$context" >&2
 
 if [ -n "$push" ]; then
