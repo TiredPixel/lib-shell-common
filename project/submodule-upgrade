@@ -28,7 +28,6 @@ source "$dir/submodule-branch"
 # submodule's own submodule. The fetch leaves nested submodules alone, whose
 # URLs the sync has yet to update.
 top=$(git rev-parse --show-toplevel)
-shopt -s lastpipe
 for path; do
     if [ "$(git -C "$path" rev-parse --show-superproject-working-tree)" != \
         "$top" ] || [ -n "$(git -C "$path" rev-parse --show-prefix)" ]; then
@@ -42,15 +41,7 @@ for path; do
     origin=$(git -C "$path" config --get --default origin \
         clone.defaultRemoteName)
     sub=$(git -C "$path" rev-parse --show-toplevel)
-    name=
-    git config -f "$top/.gitmodules" -z --get-regexp '^submodule\..*\.path$' |
-        while IFS= read -r -d '' entry; do
-            if [ "${entry#*$'\n'}" = "${sub#"$top/"}" ]; then
-                name=${entry%%$'\n'*}
-                name=${name#submodule.}
-                name=${name%.path}
-            fi
-        done
+    name=$(submodule_name "$top" "${sub#"$top/"}")
     if [ "$(git -C "$path" config --get-all "remote.$origin.url")" != \
         "$(git config "submodule.$name.url")" ]; then
         echo "$prog: $path: remote $origin is not at the URL .gitmodules" \

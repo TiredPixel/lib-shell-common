@@ -294,6 +294,20 @@ run
 expect kept-inactive status "$rc" 0
 expect kept-inactive "lib's commit" "$(head_of "$w/app/lib")" "no repository"
 
+# A submodule the tree records but .gitmodules does not list is refused by name,
+# though submodule.active has git submodule init pass it over, before anything
+# is checked out.
+fixture
+git -C "$w/app" update-index --add --cacheinfo \
+    "160000,$(recorded "$w/app" lib),extra"
+git -C "$w/app" config submodule.active lib
+run
+expect_failure unlisted
+grep -qxF "project/submodule-init: $w/app/extra: .gitmodules does not list \
+this submodule" "$w/err" || test_fail unlisted "stderr lacks the refusal: \
+$(output)"
+expect unlisted "lib's commit" "$(head_of "$w/app/lib")" "no repository"
+
 test_usage argument project/submodule-init "$init" x
 
 test_finish

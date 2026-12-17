@@ -139,6 +139,16 @@ git -C "$w/app" submodule deinit -q other
 test_check refused 1 '' "$prog: other: not a checked-out submodule" \
     env -C "$w/app" "$upgrade" other
 
+# A submodule .gitmodules does not list is refused by name, and so is one where
+# .gitmodules is missing.
+fixture
+git -C "$w/app" config -f .gitmodules --remove-section submodule.other
+test_check unlisted 1 '' "$prog: other: no entry in $w/app/.gitmodules" \
+    env -C "$w/app" "$upgrade" other
+rm "$w/app/.gitmodules"
+test_check unlisted-none 1 '' "$prog: other: no entry in $w/app/.gitmodules" \
+    env -C "$w/app" "$upgrade" other
+
 # A subdirectory of a submodule, or a submodule's own submodule, is refused.
 fixture
 upgrades nested-setup lib

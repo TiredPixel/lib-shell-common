@@ -292,6 +292,20 @@ for case in active pathspec; do
         "$active"
 done
 
+# A submodule a submodule's tree records but its .gitmodules does not list is
+# refused by name, though submodule.active has git submodule init pass it over.
+fixture
+git -C "$w/lib.up" update-index --add --cacheinfo \
+    "160000,$(recorded "$w/lib.up" deep),extra"
+git -C "$w/lib.up" commit -q -m "record extra"
+git -C "$w/lib.up" push -q
+uprecord app lib
+git -C "$w/app/lib" config submodule.active deep
+run
+expect_failure unlisted
+grep -qxF "project/pull: $w/app/lib/extra: .gitmodules does not list this \
+submodule" "$w/err" || test_fail unlisted "stderr lacks the refusal: $(output)"
+
 # Uncommitted work in a submodule that the checkout would overwrite stops it,
 # and the work stays.
 fixture

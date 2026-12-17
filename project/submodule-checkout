@@ -17,14 +17,14 @@ entered=
 # submodule_check [PATH...], in the current directory's repository: refuses an
 # unencrypted URL in .gitmodules, syncs and initialises each submodule under
 # PATH, every one where none is given save one submodule.<name>.active or
-# submodule.active makes inactive, then refuses one whose own remote, the one
-# clone.defaultRemoteName names there, origin by default, is not at the URL the
-# sync or init wrote here, which the sync may have given another remote, so a
-# URL .gitmodules dropped is never fetched from. That covers a submodule checked
-# out and one whose git dir git keeps, after a deinit or a move upstream, and
-# would take up again, but not one inactive, as submodule_inactive reads it,
-# which nothing here fetches. URLs are read without insteadOf, as the sync wrote
-# them.
+# submodule.active makes inactive, then refuses one .gitmodules does not list,
+# and one whose own remote, the one clone.defaultRemoteName names there, origin
+# by default, is not at the URL the sync or init wrote here, which the sync may
+# have given another remote, so a URL .gitmodules dropped is never fetched from.
+# That covers a submodule checked out and one whose git dir git keeps, after a
+# deinit or a move upstream, and would take up again, but not one inactive, as
+# submodule_inactive reads it, which nothing here fetches. URLs are read without
+# insteadOf, as the sync wrote them.
 submodule_check() (
     shopt -s lastpipe
     declare -A names=()
@@ -63,9 +63,16 @@ submodule_check() (
         while IFS= read -r -d '' entry; do
             [ "${entry%% *}" = 160000 ] || continue
             path=${entry#*$'\t'}
-            # git submodule refuses a path .gitmodules does not name.
+            # git submodule init refuses one .gitmodules does not list only
+            # where submodule.active is unset; this refuses it whatever that
+            # says, as it has no name for submodule_left to read.
             name=${names[$path]-}
-            [ -n "$name" ] || continue
+            if [ -z "$name" ]; then
+                # shellcheck disable=SC2154 # Set by the sourcing script.
+                echo "$prog: $top/$path: .gitmodules does not list this" \
+                    "submodule" >&2
+                exit 1
+            fi
             inactive=$(submodule_inactive "$top" "$name" "$path")
             # Checked out or not, git submodule update passes it over and
             # submodule_left leaves it.
