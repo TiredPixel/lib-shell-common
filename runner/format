@@ -17,6 +17,17 @@ unrepeated() {
     return 1
 }
 
+# Whether YAML file $1 holds no key lint/misread-keys names, recording the
+# misread-keys pass as failed where it does and leaving the file unwritten,
+# since yq writes such a key plain whatever its quotes. Any file does where
+# yaml_misread is empty.
+unmisread() {
+    [ -n "$yaml_misread" ] || return 0
+    "$lib/lint/misread-keys" "$yaml_misread" < <(printf '%s\0' "$1") && return
+    check misread-keys false
+    return 1
+}
+
 main() {
     [ $# -eq 0 ] || usage
     # Filled by collect, through a nameref ShellCheck cannot follow.
@@ -46,7 +57,7 @@ main() {
     take yaml 'formatting %d YAML file(s)'
     if [ ${#yaml[@]} -gt 0 ]; then
         for f in "${yaml[@]}"; do
-            if unrepeated yaml "$f"; then
+            if unrepeated yaml "$f" && unmisread "$f"; then
                 check yq rewrite "$f" yq "${yq_args[@]}"
             fi
         done
@@ -55,7 +66,7 @@ main() {
     take yaml_unsorted 'formatting %d unsorted YAML file(s)'
     if [ ${#yaml_unsorted[@]} -gt 0 ]; then
         for f in "${yaml_unsorted[@]}"; do
-            if unrepeated yaml "$f"; then
+            if unrepeated yaml "$f" && unmisread "$f"; then
                 check yq rewrite "$f" yq "${yq_unsorted_args[@]}"
             fi
         done
@@ -64,7 +75,7 @@ main() {
     collect workflow --may-be-empty workflow_files
     say 'formatting %d workflow(s)' "${#workflow[@]}"
     for f in "${workflow[@]}"; do
-        if unrepeated yaml "$f"; then
+        if unrepeated yaml "$f" && unmisread "$f"; then
             check yq rewrite "$f" yq "${yq_args[@]}"
         fi
     done

@@ -4,9 +4,11 @@
 # every tool faked as test_runner_fakes does and the library's own lint/ and
 # ansible/ scripts running for real; yq and jq print the file they are given, so
 # it reads as already in form, but answer lint/repeat-keys's query, which starts
-# -p for yq and -n for jq, with a repeat only in each file FAKE_REPEAT names;
-# python3 runs the real one, so lint/jinja-parse parses each template, and xmlwf
-# the real one, so its arguments are seen to fail what they should.
+# -p for yq and -n for jq, with a repeat only in each file FAKE_REPEAT names,
+# and yq lint/misread-keys's, which alone holds -N, with a key only in each file
+# FAKE_MISREAD names; python3 runs the real one, so lint/jinja-parse parses each
+# template, and xmlwf the real one, so its arguments are seen to fail what they
+# should.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -18,7 +20,7 @@ source "$root/test/helpers"
 
 script=bin/lint
 
-test_runner_repeat_args
+test_runner_args
 test_runner_fakes shellcheck shfmt dockerfmt hadolint docker-compose checkmake \
     yamllint taplo mdformat dotenv-linter ruff semistandard prettier extra
 # actionlint also logs the directory it runs in, what that holds and where its
@@ -30,7 +32,9 @@ test_runner_fake actionlint 'printf "%s\n" "$PWD" \
 for tool in yq jq; do
     # shellcheck disable=SC2016 # The fake expands it.
     test_runner_fake "$tool" 'if [[ $1 == -[pn] ]]; then
-    [[ " ${FAKE_REPEAT-} " != *" ${!#} "* ]] || echo "[\"a\"]"
+    named=${FAKE_REPEAT-}
+    [[ " $* " != *" -N "* ]] || named=${FAKE_MISREAD-}
+    [[ " $named " != *" ${!#} "* ]] || echo "[\"a\"]"
     exit
 fi
 cat -- "${!#}"'
@@ -135,8 +139,8 @@ lint: checking 1 vault file(s)
 lint: checking 1 Jinja template(s)'
 
 passes=(shellcheck shfmt shellcheck shfmt dockerfmt hadolint docker-compose
-    docker-compose checkmake yq yq yamllint yq yq yamllint yamllint yq yq
-    yamllint actionlint kubeconform jq jq jq jq taplo taplo mdformat
+    docker-compose checkmake yq yq yq yamllint yq yq yq yamllint yamllint yq yq
+    yq yamllint actionlint kubeconform jq jq jq jq taplo taplo mdformat
     dotenv-linter ruff ruff semistandard prettier prettier xmlwf ansible-lint
     python3 extra)
 
@@ -150,10 +154,11 @@ test_calls full hadolint Dockerfile
 test_calls full docker-compose "-f c1.yml --profile \\* config -q" \
     "-f c2.yml --profile \\* config -q"
 test_calls full checkmake Makefile
-test_calls full yq "$repeat_yaml a.yml" "-P sort_keys\\(..\\) a.yml" \
-    "$repeat_yaml u.yml" '-P . u.yml' \
-    "$repeat_yaml .github/workflows/build.yml" \
-    "-P sort_keys\\(..\\) .github/workflows/build.yml"
+test_calls full yq "$repeat_yaml a.yml" "$misread_yaml a.yml" \
+    "$yq_sorted a.yml" "$repeat_yaml u.yml" "$misread_yaml u.yml" \
+    "$yq_unsorted u.yml" "$repeat_yaml .github/workflows/build.yml" \
+    "$misread_yaml .github/workflows/build.yml" \
+    "$yq_sorted .github/workflows/build.yml"
 test_calls full yamllint "$yamllint_default -- a.yml" \
     "$yamllint_default -- u.yml" "$yamllint_default -- l.yml" \
     "$yamllint_default -- .github/workflows/build.yml"
@@ -187,12 +192,27 @@ test_check repeat 1 $'a.yml: ["a"]\na.json: ["a"]' \
     "$progress_repeat"$'\n\nlint: failed: repeat-keys' \
     env -C "$t" FAKE_REPEAT='a.yml a.json' "$script"
 test_calls repeat order "${passes[@]}"
-test_calls repeat yq "$repeat_yaml a.yml" "-P sort_keys\\(..\\) a.yml" \
-    "$repeat_yaml u.yml" '-P . u.yml' \
-    "$repeat_yaml .github/workflows/build.yml" \
-    "-P sort_keys\\(..\\) .github/workflows/build.yml"
+test_calls repeat yq "$repeat_yaml a.yml" "$misread_yaml a.yml" \
+    "$yq_sorted a.yml" "$repeat_yaml u.yml" "$misread_yaml u.yml" \
+    "$yq_unsorted u.yml" "$repeat_yaml .github/workflows/build.yml" \
+    "$misread_yaml .github/workflows/build.yml" \
+    "$yq_sorted .github/workflows/build.yml"
 test_calls repeat jq "$repeat_json a.json" '--sort-keys . a.json' \
     "$repeat_json o.json" '. o.json'
+
+# A YAML file holding a key yq writes plain that yaml_misread matches fails a
+# pass of its own, and is still checked for form.
+progress_misread=${progress/'1 unsorted YAML file(s)'/'1 unsorted YAML file(s)
+lint/misread-keys: u.yml: holds a key yq writes plain that the regex matches'}
+test_check misread 1 'u.yml: ["a"]' \
+    "$progress_misread"$'\n\nlint: failed: misread-keys' \
+    env -C "$t" FAKE_MISREAD=u.yml "$script"
+test_calls misread order "${passes[@]}"
+test_calls misread yq "$repeat_yaml a.yml" "$misread_yaml a.yml" \
+    "$yq_sorted a.yml" "$repeat_yaml u.yml" "$misread_yaml u.yml" \
+    "$yq_unsorted u.yml" "$repeat_yaml .github/workflows/build.yml" \
+    "$misread_yaml .github/workflows/build.yml" \
+    "$yq_sorted .github/workflows/build.yml"
 
 # With every tool failing, each pass is named once, however many of its calls
 # failed, in the order it first failed, and every pass still runs.
@@ -202,7 +222,7 @@ env -C "$t" FAKE_FAIL="${passes[*]}" "$script" </dev/null >/dev/null \
 last=$(tail -n 1 -- "$test_tmp/err")
 if [ "$rc" != 1 ]; then
     test_fail fails "exit $rc, not 1: $(<"$test_tmp/err")"
-elif [ "$last" != 'lint: failed: shellcheck shfmt dockerfmt hadolint compose checkmake repeat-keys yaml-keys yamllint yaml-layout actionlint kubeconform json-keys json-layout taplo-fmt taplo-lint mdformat dotenv-linter ruff ruff-format semistandard prettier xmlwf ansible-lint jinja-parse extra' ]; then
+elif [ "$last" != 'lint: failed: shellcheck shfmt dockerfmt hadolint compose checkmake repeat-keys misread-keys yaml-keys yamllint yaml-layout actionlint kubeconform json-keys json-layout taplo-fmt taplo-lint mdformat dotenv-linter ruff ruff-format semistandard prettier xmlwf ansible-lint jinja-parse extra' ]; then
     test_fail fails "stderr ends: $last"
 fi
 test_calls fails order "${passes[@]}"
@@ -233,7 +253,7 @@ lint: checking 1 workflow(s)
 
 lint: checking Ansible'
 test_check bare 0 '' "$bare" env -C "$t" "$script"
-test_calls bare order yq yq yamllint actionlint ansible-lint
+test_calls bare order yq yq yq yamllint actionlint ansible-lint
 test_calls bare actionlint "$actionlint_ignore .github/workflows/build.yml"
 test_calls bare ansible "$ansible_defaults --" ANSIBLE_CONFIG=
 test_calls bare yamllint "$yamllint_default -- .github/workflows/build.yml"
@@ -288,7 +308,7 @@ rm -- "$t/.git"
 
 # The formatter's arguments reach the checks, so both enforce one layout, and
 # ShellCheck's, yamllint's, actionlint's, ruff's and ansible-lint's are the
-# repository's to change.
+# repository's to change; an empty yaml_misread turns the misread-keys pass off.
 for tool in shellcheck yq yamllint ruff ansible; do
     : >"$test_tmp/$tool.calls"
 done
@@ -297,6 +317,7 @@ for f in u.yml a.json o.json; do
     echo '{}' >"$t/$f"
 done
 cat >>"$t/bin/settings" <<'EOF'
+yaml_misread=
 shellcheck_args=(-S error)
 jq_args=(--indent 4 --sort-keys .)
 jq_ordered_args=(--indent 4 .)
@@ -477,8 +498,8 @@ lint: checking 1 YAML file(s)
 lint: checking 1 workflow(s)
 
 lint: checking 1 JSON file(s)' env -C "$t" "$script"
-test_calls found order shellcheck shfmt dockerfmt hadolint yq yq yamllint yq \
-    yq yamllint actionlint jq jq
+test_calls found order shellcheck shfmt dockerfmt hadolint yq yq yq yamllint \
+    yq yq yq yamllint actionlint jq jq
 test_calls found shellcheck '-x -P SCRIPTDIR bin/settings'
 test_calls found yamllint "$yamllint_default -- a.yml" \
     "$yamllint_default -- .github/workflows/build.yml"

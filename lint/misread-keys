@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+#
+# Names, on stdout as FILE: PATH, each mapping key in a YAML file named
+# NUL-separated on stdin that yq writes plain and the regex REGEX matches, PATH
+# the key's path as JSON. Never writes. Fails where any key is named or yq
+# cannot read a file, since yq writes a key's quotes as -P does whatever style
+# an expression sets, so no rewrite can keep such a key quoted.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+prog=lint/misread-keys
+
+# Each document as yq writes it with every style reset, read back, so a key's
+# style is the one yq gives it, then each key plain and matching. The regex
+# comes from the environment, so no character in it needs escaping. yq's .. does
+# not reach the keys themselves, so each value is found by its key.
+query='... style="" | to_yaml | from_yaml | ..
+    | select(key | (tag == "!!str" and style == "" and test(strenv(REGEX))))
+    | path | @json'
+
+if [ $# -ne 1 ]; then
+    echo "Usage: $prog REGEX < PATHS" >&2
+    exit 2
+fi
+export REGEX=$1
+
+failed=0
+
+# Read whole first, so no tool run below can consume them.
+mapfile -d '' paths
+for f in "${paths[@]}"; do
+    # -p yaml, since yq otherwise picks a file's format from its extension, -o
+    # yaml, since yq warns of -p without an output format, and -N, since yq
+    # separates each document's output with ---.
+    if ! keys=$(yq -p yaml -o yaml -N "$query" "$f" </dev/null); then
+        echo "$prog: $f: yq could not read it" >&2
+        failed=1
+        continue
+    fi
+    if [ -n "$keys" ]; then
+        while IFS= read -r key; do
+            printf '%s: %s\n' "$f" "$key"
+        done <<<"$keys"
+        echo "$prog: $f: holds a key yq writes plain that the regex matches" >&2
+        failed=1
+    fi
+done
+
+exit "$failed"

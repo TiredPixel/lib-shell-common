@@ -49,13 +49,23 @@ if [ ${#make[@]} -gt 0 ]; then
     check checkmake checkmake "${make[@]}"
 fi
 
+# Runs lint/misread-keys on the YAML files named, unless yaml_misread is empty.
+misread_keys() {
+    if [ -n "$yaml_misread" ]; then
+        check misread-keys "$lib/lint/misread-keys" "$yaml_misread" \
+            < <(printf '%s\0' "$@")
+    fi
+}
+
 # Each YAML and JSON file bin/format rewrites is checked for repeated keys, as
 # it is there: yamllint passes a repeated << merge key, which sorting keys
-# loses, and jq keeps one copy of a repeated key.
+# loses, and jq keeps one copy of a repeated key. Each YAML one is also checked
+# for keys yq writes plain that yaml_misread matches, as it is there.
 take yaml 'checking %d YAML file(s)'
 if [ ${#yaml[@]} -gt 0 ]; then
     check repeat-keys "$lib/lint/repeat-keys" yaml \
         < <(printf '%s\0' "${yaml[@]}")
+    misread_keys "${yaml[@]}"
     check yaml-keys "$lib/lint/form-diff" yq "${yq_args[@]}" \
         < <(printf '%s\0' "${yaml[@]}")
     check yamllint yamllint "${yamllint_args[@]}" -- "${yaml[@]}"
@@ -65,6 +75,7 @@ take yaml_unsorted 'checking %d unsorted YAML file(s)'
 if [ ${#yaml_unsorted[@]} -gt 0 ]; then
     check repeat-keys "$lib/lint/repeat-keys" yaml \
         < <(printf '%s\0' "${yaml_unsorted[@]}")
+    misread_keys "${yaml_unsorted[@]}"
     check yaml-layout "$lib/lint/form-diff" yq "${yq_unsorted_args[@]}" \
         < <(printf '%s\0' "${yaml_unsorted[@]}")
     check yamllint yamllint "${yamllint_args[@]}" -- "${yaml_unsorted[@]}"
@@ -86,6 +97,7 @@ say 'checking %d workflow(s)' "${#workflow[@]}"
 if [ ${#workflow[@]} -gt 0 ]; then
     check repeat-keys "$lib/lint/repeat-keys" yaml \
         < <(printf '%s\0' "${workflow[@]}")
+    misread_keys "${workflow[@]}"
     check yaml-keys "$lib/lint/form-diff" yq "${yq_args[@]}" \
         < <(printf '%s\0' "${workflow[@]}")
     check yamllint yamllint "${yamllint_args[@]}" -- "${workflow[@]}"

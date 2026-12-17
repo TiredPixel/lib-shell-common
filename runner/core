@@ -26,10 +26,49 @@ dockerfmt_args=(--newline)
 jq_args=(--sort-keys .)
 # shellcheck disable=SC2034 # Read by the scripts that source this file.
 jq_ordered_args=(.)
+# Each string that PyYAML's resolvers or Psych's scanner read as another type,
+# from their own regexes, save yes, no, on, and off in any case, whose quotes yq
+# -P keeps as they are, and PyYAML's other booleans, its nulls, and its merge
+# key, which yq quotes; Psych's symbols only as yq writes them plain, so that
+# one yq quotes keeps its own quotes, and Psych's \s as a space or tab.
+yaml_misread=
+# PyYAML: floats, ints, the sexagesimal ones included, dates, and the value key.
+yaml_misread+='[-+]?[0-9][0-9_]*[.][0-9_]*([eE][-+][0-9]+)?|'
+yaml_misread+='[.][0-9][0-9_]*([eE][-+][0-9]+)?|'
+yaml_misread+='[-+]?[0-9][0-9_]*(:[0-5]?[0-9])+[.][0-9_]*|'
+yaml_misread+='[-+]?0b[0-1_]+|[-+]?0[0-7_]+|[-+]?(0|[1-9][0-9_]*)|'
+yaml_misread+='[-+]?0x[0-9a-fA-F_]+|[-+]?[1-9][0-9_]*(:[0-5]?[0-9])+|'
+yaml_misread+='[0-9]{4}-[0-9]{2}-[0-9]{2}|=|'
+# Psych: booleans and null in any case, times, dates, infinities, NaN, symbols,
+# sexagesimal numbers, floats, and ints, commas allowed.
+yaml_misread+='(?i:true|false|null)|'
+yaml_misread+='-?[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}([Tt]|[[:blank:]]+)'
+yaml_misread+='[0-9]{1,2}:[0-9]{2}:[0-9]{2}([.][0-9]*)?'
+yaml_misread+='([[:blank:]]*(Z|[-+][0-9]{1,2}:?([0-9]{2})?))?|'
+yaml_misread+='[0-9]{4}-(1[012]|0[0-9]|[0-9])-([12][0-9]|3[01]|0[0-9]|[0-9])|'
+yaml_misread+='[-+]?[.](?i:inf)|[.](?i:nan)|'
+yaml_misread+=':+[^[:space:]:]([^[:space:]:]|:+[^[:space:]:]'
+yaml_misread+='|[[:blank:]]+([^[:space:]#:]|:+[^[:space:]:]))*|'
+yaml_misread+='[-+]?[0-9][0-9_]*(:[0-5]?[0-9]){1,2}([.][0-9_]*)?|'
+yaml_misread+='[-+]?([0-9][0-9_,]*[.][0-9]*([eE][-+][0-9]+)?'
+yaml_misread+='|[.][0-9]+([eE][-+][0-9]+)?|[.][eE][-+][0-9]+)|'
+yaml_misread+='[-+]?0b[_,]*[0-1][0-1_,]*|[-+]?0[_,]*[0-7][0-7_,]*|'
+yaml_misread+='[-+]?(0|[1-9]([0-9]|,[0-9]|_[0-9])*)|'
+yaml_misread+='[-+]?0x[_,]*[0-9a-fA-F][0-9a-fA-F_,]*'
+yaml_misread="^($yaml_misread)\$"
+# yq -P's reset of each style, save the quotes on y, yes, n, no, on, and off,
+# spelt out since -P runs it after the expression, losing any style set there;
+# then double quotes on each string yaml_misread matches. yq writes a mapping
+# key's quotes as -P does whatever style is set, so lint/misread-keys refuses
+# such a key.
+yq_restyle='(... | (select(tag != "!!str"), select(tag == "!!str")'
+yq_restyle+=' | select(test("(?i)^(y|yes|n|no|on|off)$") | not))) style=""'
+yq_restyle+=" | (.. | select(tag == \"!!str\" and test(\"$yaml_misread\")))"
+yq_restyle+=' style="double"'
 # shellcheck disable=SC2034 # Read by the scripts that source this file.
-yq_args=(-P 'sort_keys(..)')
+yq_args=("sort_keys(..) | $yq_restyle")
 # shellcheck disable=SC2034 # Read by the scripts that source this file.
-yq_unsorted_args=(-P .)
+yq_unsorted_args=("$yq_restyle")
 # shellcheck disable=SC2034 # Read by the scripts that source this file.
 yamllint_args=(--strict)
 # yamllint's defaults, save one space before an inline comment, as yq writes it;

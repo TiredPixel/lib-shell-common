@@ -250,6 +250,78 @@ test_check found-jinja 0 a.j2 '' env -C "$t" "$driver" jinja_found
 echo 'ansible_files() { :; }' >>"$t/bin/settings"
 test_check found-yaml-ansible 0 '' '' env -C "$t" "$driver" yaml_found
 
+# yq keeps double quotes on each string that it would write plain but PyYAML or
+# Psych reads as another type, a plain one written by hand included: 1:20,
+# 12:30, and 16:9 are sexagesimal numbers to both, 1,000 is a number and :sym a
+# symbol to Psych, and = fails PyYAML, then one of each other form. A string
+# that reads as one is left as -P leaves it. A key keeps no style yq sets, so
+# lint/misread-keys names each such key yq writes plain, but not one it quotes.
+t=$(tree misread)
+cat >"$t/bin/settings" <<'EOF'
+# shellcheck shell=bash
+sorted() { yq "${yq_args[@]}" v.yml; }
+unsorted() { yq "${yq_unsorted_args[@]}" v.yml; }
+misread() { printf '%s\0' k.yml | "$lib/lint/misread-keys" "$yaml_misread"; }
+EOF
+cat >"$t/v.yml" <<'EOF'
+quoted: ["1:20", '12:30', 16:9, "1,000", ":sym", "=", "0b_", ".5_",
+  "1:20:30.5", "2001-13-01", "tRuE", "nUlL", ".iNf", ".E-72",
+  "2001-12-14 21:59:43 +01", ":a b", "0,1"]
+kept: ['yes', yes, "007", ': x', ':a #b', plain, 1.2.3]
+EOF
+cat >"$t/k.yml" <<'EOF'
+"1:20": a
+'12:30': b
+16:9: c
+"1,000": d
+":sym": e
+"=": f
+"200": g
+'yes': h
+': x': i
+nested:
+  - "1:20": j
+EOF
+quoted='quoted:
+  - "1:20"
+  - "12:30"
+  - "16:9"
+  - "1,000"
+  - ":sym"
+  - "="
+  - "0b_"
+  - ".5_"
+  - "1:20:30.5"
+  - "2001-13-01"
+  - "tRuE"
+  - "nUlL"
+  - ".iNf"
+  - ".E-72"
+  - "2001-12-14 21:59:43 +01"
+  - ":a b"
+  - "0,1"'
+kept="kept:
+  - 'yes'
+  - yes
+  - \"007\"
+  - ': x'
+  - ':a #b'
+  - plain
+  - 1.2.3"
+test_check misread-sorted 0 "$kept"$'\n'"$quoted" '' \
+    env -C "$t" "$driver" sorted
+test_check misread-unsorted 0 "$quoted"$'\n'"$kept" '' \
+    env -C "$t" "$driver" unsorted
+test_check misread-keys 1 'k.yml: ["1:20"]
+k.yml: ["12:30"]
+k.yml: ["16:9"]
+k.yml: ["1,000"]
+k.yml: [":sym"]
+k.yml: ["="]
+k.yml: ["nested",0,"1:20"]' \
+    'lint/misread-keys: k.yml: holds a key yq writes plain that the regex matches' \
+    env -C "$t" "$driver" misread
+
 # A setting the library does not run fails the run, naming it, before the
 # caller's own work runs.
 for f in md_links_files format_before; do
