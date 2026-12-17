@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 #
 # Runs the README's make recipes for a repository in scratch repositories, with
-# a library holding upgrade.mk, project/submodule-update and fakes of the other
-# scripts they run, and empty build, format and test targets.
+# a library holding upgrade.mk, project/submodule-update,
+# github/workflows-propose and fakes of the other scripts they run, and empty
+# build, format and test targets.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -64,10 +65,10 @@ refused() {
     [ ! -e "$2/tmp/upgrading" ] || test_fail "$1" "the mark is left"
 }
 
-# Makes $w/lib, the library: the real upgrade.mk and project/submodule-update,
-# and fakes of the other scripts it and the README's blocks run, each logging
-# its name and arguments to $w/calls, with a terraform/upgrade writing a file
-# new to the tree, as a first lock would be.
+# Makes $w/lib, the library: the real upgrade.mk, project/submodule-update, and
+# github/workflows-propose, and fakes of the other scripts it and the README's
+# blocks run, each logging its name and arguments to $w/calls, with a
+# terraform/upgrade writing a file new to the tree, as a first lock would be.
 mklib() {
     local fake
     mkrepo lib
@@ -75,6 +76,8 @@ mklib() {
     mkdir "$w/lib.up/project"
     cp "$root/project/"{git-settings,submodule-checkout,submodule-update} \
         "$root/project/submodule-urls" "$w/lib.up/project"
+    mkdir "$w/lib.up/github"
+    cp "$root/github/workflows-propose" "$w/lib.up/github"
     for fake in project/submodule-upgrade project/upgrade-pull \
         project/each-without-project project/start project/stop \
         docker/upgrade; do
@@ -181,6 +184,23 @@ called pin \
 ok no-pin "$w/app" upgrade-pin UPGRADE_PIN_ARGS=
 called no-pin
 rm -r "$w/app/.github"
+
+# upgrade-workflows-propose moves a workflow's change into a proposal, which
+# upgrade-post commits, leaving the workflow as it was.
+mkdir -p "$w/app/.github/workflows"
+echo old >"$w/app/.github/workflows/a.yml"
+git -C "$w/app" add -A
+git -C "$w/app" commit -q -m workflow
+ok propose "$w/app" upgrade-pre
+echo new >"$w/app/.github/workflows/a.yml"
+ok propose "$w/app" upgrade-workflows-propose
+ok propose "$w/app" upgrade-post
+[ "$(git -C "$w/app" show --format= --name-only HEAD)" = \
+    .github/workflows.new/a.yml ] ||
+    test_fail propose "committed $(git -C "$w/app" show --format= --name-only HEAD)"
+[ -z "$(git -C "$w/app" status --porcelain)" ] ||
+    test_fail propose "status is $(git -C "$w/app" status --porcelain)"
+called propose 'project/submodule-upgrade lib/shell-common'
 
 # A sweep's upgrade-post leaves the listed projects' pointers uncommitted until
 # the projects' own commits have merged.

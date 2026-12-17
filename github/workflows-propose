@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+#
+# Moves each change to a workflow in .github/workflows/ of the repository
+# holding the current directory, against HEAD, into a proposal: the workflow
+# whole, at the same path under .github/workflows.new/, then restores the
+# workflow from HEAD. Before creating a proposal, puts it in the index as an
+# empty file, as docker/upgrade does a lock file, so git add -u stages it and
+# git reset --hard removes it, wherever the run stops. Refuses, changing
+# nothing, where a changed workflow's proposal is already pending, which writing
+# it would lose: one HEAD holds, or one outside the index. A proposal an earlier
+# run wrote is in the index alone, so a rerun writes it afresh.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+prog=github/workflows-propose
+live=.github/workflows
+new=.github/workflows.new
+# A path is a path, never a pattern.
+export GIT_LITERAL_PATHSPECS=1
+
+if [ $# -ne 0 ]; then
+    echo "Usage: $prog" >&2
+    exit 2
+fi
+
+cd "$(git rev-parse --show-toplevel)"
+
+mapfile -d '' -t changed < <(
+    git diff -z --name-only --no-renames HEAD -- "$live"
+)
+# errexit does not reach a process substitution.
+wait $!
+for w in "${changed[@]}"; do
+    p=$new/${w#"$live"/}
+    if [ -n "$(git ls-tree --name-only HEAD -- "$p")" ] ||
+        { [ -e "$p" ] && [ -z "$(git ls-files -- "$p")" ]; }; then
+        echo "$prog: $p is already pending; carry $w's changes into it" \
+            "by hand" >&2
+        exit 1
+    fi
+done
+empty=$(git hash-object -w --stdin </dev/null)
+for w in "${changed[@]}"; do
+    p=$new/${w#"$live"/}
+    [ -n "$(git ls-files -- "$p")" ] ||
+        git update-index --add --cacheinfo "100644,$empty,$p"
+    mkdir -p -- "$(dirname -- "$p")"
+    cp -- "$w" "$p"
+    git checkout -q HEAD -- "$w"
+done

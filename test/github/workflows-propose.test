@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+root=$(readlink -f "$(dirname "$0")/../..")
+# shellcheck source=testing/harness
+source "$root/testing/harness"
+# shellcheck source=test/helpers
+source "$root/test/helpers"
+
+propose=$root/github/workflows-propose
+
+# shellcheck disable=SC2119 # No key beyond its defaults.
+test_git_sandbox
+
+n=0
+
+# A fresh repository in $r, with a subdirectory sub and the workflows a.yml,
+# b.yml, and dir/c.yml committed, then a.yml and dir/c.yml changed.
+fixture() {
+    n=$((n + 1))
+    r=$test_tmp/$n
+    git init -q "$r"
+    mkdir -p "$r/sub" "$r/.github/workflows/dir"
+    : >"$r/sub/.keep"
+    for f in a.yml b.yml dir/c.yml; do
+        echo old >"$r/.github/workflows/$f"
+    done
+    git -C "$r" add -A
+    git -C "$r" commit -q -m init
+    echo new >"$r/.github/workflows/a.yml"
+    echo new >"$r/.github/workflows/dir/c.yml"
+}
+
+# Fails case $1 unless git status in $r is exactly the lines after it.
+status() {
+    local case=$1
+    shift
+    [ "$(git -C "$r" status --porcelain --untracked-files=all)" = \
+        "$(printf '%s\n' "$@")" ] ||
+        test_fail "$case" "status is $(git -C "$r" status --porcelain)"
+}
+
+# Each changed workflow moves to its proposal, which git add -u stages, run from
+# a subdirectory; the unchanged one is left alone, its pending proposal too.
+fixture
+mkdir -p "$r/.github/workflows.new"
+echo pending >"$r/.github/workflows.new/b.yml"
+git -C "$r" add .github/workflows.new
+git -C "$r" commit -q -m pending
+test_check propose 0 '' '' env -C "$r/sub" "$propose"
+status propose 'AM .github/workflows.new/a.yml' \
+    'AM .github/workflows.new/dir/c.yml'
+[ "$(<"$r/.github/workflows.new/a.yml")" = new ] ||
+    test_fail propose "a.yml's proposal is $(<"$r/.github/workflows.new/a.yml")"
+[ "$(<"$r/.github/workflows.new/b.yml")" = pending ] ||
+    test_fail propose "b.yml's proposal is $(<"$r/.github/workflows.new/b.yml")"
+git -C "$r" add -u
+status propose-staged 'A  .github/workflows.new/a.yml' \
+    'A  .github/workflows.new/dir/c.yml'
+
+# A rerun writes afresh the proposal an earlier run left in the index, and git
+# reset --hard removes it.
+fixture
+env -C "$r" "$propose"
+echo newer >"$r/.github/workflows/a.yml"
+test_check rerun 0 '' '' env -C "$r" "$propose"
+[ "$(<"$r/.github/workflows.new/a.yml")" = newer ] ||
+    test_fail rerun "a.yml's proposal is $(<"$r/.github/workflows.new/a.yml")"
+git -C "$r" reset -q --hard
+status rerun-reset
+
+# A proposal already committed, or untracked, stops the run before it changes
+# anything, the other changed workflow's included.
+fixture
+mkdir -p "$r/.github/workflows.new/dir"
+echo pending >"$r/.github/workflows.new/dir/c.yml"
+git -C "$r" add .github/workflows.new
+git -C "$r" commit -q -m pending
+test_check committed 1 '' 'github/workflows-propose: .github/workflows.new/dir/c.yml is already pending; carry .github/workflows/dir/c.yml'"'"'s changes into it by hand' \
+    env -C "$r" "$propose"
+status committed ' M .github/workflows/a.yml' ' M .github/workflows/dir/c.yml'
+
+# Once its changes are carried into the proposal and it is restored, as the
+# README says, a rerun moves the other workflow's.
+echo carried >"$r/.github/workflows.new/dir/c.yml"
+git -C "$r" checkout -q HEAD -- .github/workflows/dir/c.yml
+test_check committed-rerun 0 '' '' env -C "$r" "$propose"
+status committed-rerun 'AM .github/workflows.new/a.yml' \
+    ' M .github/workflows.new/dir/c.yml'
+
+fixture
+mkdir -p "$r/.github/workflows.new"
+echo pending >"$r/.github/workflows.new/a.yml"
+test_check untracked 1 '' 'github/workflows-propose: .github/workflows.new/a.yml is already pending; carry .github/workflows/a.yml'"'"'s changes into it by hand' \
+    env -C "$r" "$propose"
+status untracked ' M .github/workflows/a.yml' ' M .github/workflows/dir/c.yml' \
+    '?? .github/workflows.new/a.yml'
+
+# Any argument is a usage error.
+fixture
+test_usage usage github/workflows-propose env -C "$r" "$propose" x
+status usage ' M .github/workflows/a.yml' ' M .github/workflows/dir/c.yml'
+
+test_finish

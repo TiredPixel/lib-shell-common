@@ -13,7 +13,8 @@
 # to run given no path. UPGRADE_PIN_ARGS names the files upgrade-pin re-pins
 # with docker/upgrade. Where it is empty, upgrade-pin skips docker/upgrade,
 # since docker/upgrade given no file would re-pin ./Dockerfile. UPGRADE_STEPS
-# names the repository's own targets, run in turn after upgrade-pin.
+# names the targets run in turn after upgrade-pin: the repository's own, and
+# upgrade-workflows-propose where the repository opts in.
 #
 # SHELL_COMMON is the library's path, taken from where this file was included:
 # lib/shell-common in a repository, . in the library itself.
@@ -69,6 +70,11 @@ upgrade-pre:
 	$(if $(upgrade_move),$(SHELL_COMMON)/project/submodule-upgrade $(upgrade_move))
 upgrade-pin:
 	$(if $(UPGRADE_PIN_ARGS),$(SHELL_COMMON)/docker/upgrade $(UPGRADE_PIN_ARGS))
+# Opt-in, named in UPGRADE_STEPS, last so it takes each step's changes: moves
+# each change to a workflow in .github/workflows/ into a proposal in
+# .github/workflows.new/, put in the index so upgrade-commit commits it.
+upgrade-workflows-propose:
+	$(SHELL_COMMON)/github/workflows-propose
 upgrade-post:
 	test -e tmp/upgrading
 	$(MAKE) build
@@ -92,4 +98,5 @@ upgrade-discard:
 	git reset --hard
 	$(if $(UPGRADE_SUBMODULES),$(SHELL_COMMON)/project/submodule-update $(UPGRADE_SUBMODULES))
 	rm -f tmp/upgrading
-.PHONY: upgrade upgrade-pre upgrade-pin upgrade-post upgrade-commit upgrade-discard
+.PHONY: upgrade upgrade-pre upgrade-pin upgrade-workflows-propose upgrade-post \
+	upgrade-commit upgrade-discard
