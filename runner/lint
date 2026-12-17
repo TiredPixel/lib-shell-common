@@ -99,7 +99,7 @@ if [ ${#workflow[@]} -gt 0 ]; then
     check repeat-keys "$lib/lint/repeat-keys" yaml \
         < <(printf '%s\0' "${workflow[@]}")
     misread_keys "${workflow[@]}"
-    check yaml-keys "$lib/lint/form-diff" yq "${yq_args[@]}" \
+    check workflow-keys "$lib/lint/form-diff" yq "${workflow_yq_args[@]}" \
         < <(printf '%s\0' "${workflow[@]}")
     check yamllint yamllint "${yamllint_args[@]}" -- "${workflow[@]}"
     # actionlint checks local actions and reusable workflows only in a project,

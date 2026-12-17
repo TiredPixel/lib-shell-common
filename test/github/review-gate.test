@@ -21,8 +21,12 @@ old=fedcba9876543210fedcba9876543210fedcba98
 codex=199175422
 bot="{\"login\": \"chatgpt-codex-connector\", \"databaseId\": $codex}"
 
+# Exits 2 unless GH_TELEMETRY and GH_NO_UPDATE_NOTIFIER are false and 1, or what
+# FAKE_GH_ENV names, joined by a space.
 # shellcheck disable=SC2016 # the fake's own $variables, not the test's
 test_stub --stdin gh "api=$(printf %q "$api")"'
+[ "${GH_TELEMETRY-unset} ${GH_NO_UPDATE_NOTIFIER-unset}" = \
+    "${FAKE_GH_ENV-false 1}" ] || exit 2
 # Prints the answer $1 for pull request $2.
 answer() {
     if [ "$2" = 7 ]; then
@@ -230,6 +234,14 @@ amend reviews '. += [{user: {id: 5}, commit_id: $head,
 expect "a clean summary Codex edited passes, whoever else reviewed" 0 \
     "code success Codex review clean" \
     "security success Codex review clean"
+
+# gh sees a GH_TELEMETRY and GH_NO_UPDATE_NOTIFIER the caller sets, even empty.
+comment "$codex" "$clean" 2000-01-02T00:00:00Z
+export GH_TELEMETRY='' GH_NO_UPDATE_NOTIFIER='' FAKE_GH_ENV=' '
+expect "gh's settings are the caller's" 0 \
+    "code success Codex review clean" \
+    "security success Codex review clean"
+unset GH_TELEMETRY GH_NO_UPDATE_NOTIFIER FAKE_GH_ENV
 
 comment "$codex" "$(summary "$head" running null null "$old" completed false \
     false)" 2000-01-02T00:00:00Z

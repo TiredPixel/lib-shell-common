@@ -10,8 +10,10 @@ source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/core"
 
 # Whether file $2, in format $1, repeats no key, recording the repeat-keys pass
 # as failed where it does and leaving the file unwritten, since sorting YAML's
-# keys and rewriting JSON each keep one value of a repeated key.
+# keys and rewriting JSON each keep one value of a repeated key. Any file does
+# where skip_checks names repeat-keys.
 unrepeated() {
+    skipped repeat-keys && return
     "$lib/lint/repeat-keys" "$1" < <(printf '%s\0' "$2") && return
     check repeat-keys false
     return 1
@@ -20,9 +22,10 @@ unrepeated() {
 # Whether YAML file $1 holds no key lint/misread-keys names, recording the
 # misread-keys pass as failed where it does and leaving the file unwritten,
 # since yq writes such a key plain whatever its quotes. Any file does where
-# yaml_misread is empty.
+# yaml_misread is empty or skip_checks names misread-keys.
 unmisread() {
     [ -n "$yaml_misread" ] || return 0
+    skipped misread-keys && return
     "$lib/lint/misread-keys" "$yaml_misread" < <(printf '%s\0' "$1") && return
     check misread-keys false
     return 1
@@ -89,7 +92,7 @@ main() {
     say 'formatting %d workflow(s)' "${#workflow[@]}"
     for f in "${workflow[@]}"; do
         if unrepeated yaml "$f" && unmisread "$f"; then
-            check yq rewrite "$f" yq "${yq_args[@]}"
+            check workflow-yq rewrite "$f" yq "${workflow_yq_args[@]}"
         fi
     done
 

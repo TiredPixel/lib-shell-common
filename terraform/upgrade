@@ -6,7 +6,7 @@ if [ $# -eq 0 ]; then
     echo "Usage: terraform/upgrade PLATFORM..." >&2
     exit 2
 fi
-export CHECKPOINT_DISABLE=1
+export CHECKPOINT_DISABLE=${CHECKPOINT_DISABLE-1}
 dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 source "$dir/module-sources"
 

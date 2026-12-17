@@ -46,6 +46,12 @@ passes() {
     check b true
     finish
 }
+skips() {
+    skip_checks=(b)
+    check b false
+    check ab false
+    finish
+}
 apart() {
     say 'heading %d' 1
     check a true
@@ -61,6 +67,10 @@ EOF
 test_check check-fails 1 after $'\nlint: failed: a c' \
     env -C "$t" "$driver" checks
 test_check check-passes 0 '' '' env -C "$t" "$driver" passes
+
+# A check skip_checks names runs nothing, and one only holding its name in
+# another still runs.
+test_check check-skips 1 '' $'\nlint: failed: ab' env -C "$t" "$driver" skips
 
 # What a command prints goes where it printed it, and each heading, the last
 # line included, follows a blank line.
@@ -100,6 +110,14 @@ test_check shebang-none 1 $'d/a\nd/b\nd/c' 'lint: e/ holds no bash script' \
 test_check shebang-missing 1 '' \
     $'find: ‘m’: No such file or directory\nlint: files_sorted failed (1)' \
     env -C "$t" "$driver" files_shebang bash m
+# --may-be-empty passes over a DIR holding none, but not one that is missing.
+test_check shebang-may-be-empty 0 $'d/a\nd/b\nd/c' '' \
+    env -C "$t" "$driver" files_shebang bash --may-be-empty e d
+test_check shebang-recursive-may-be-empty 0 r/s/a '' \
+    env -C "$t" "$driver" files_shebang bash --recursive --may-be-empty e r
+test_check shebang-may-be-empty-missing 1 '' \
+    $'find: ‘m’: No such file or directory\nlint: files_sorted failed (1)' \
+    env -C "$t" "$driver" files_shebang bash --may-be-empty m
 
 t=$(tree workflows)
 echo '# shellcheck shell=bash' >"$t/bin/settings"

@@ -122,6 +122,8 @@ ansible_lint_args=(--strict --exclude lib/ --exclude 'group_vars/*/*vault.yml')
 # namespace error.
 # shellcheck disable=SC2034 # Read by the scripts that source this file.
 xmlwf_args=(-n -k)
+# The checks that check skips, each word the name of one, such as hadolint.
+skip_checks=()
 
 usage() {
     echo "Usage: $prog" >&2
@@ -185,11 +187,17 @@ say() {
     printf "\n%s: $1\n" "$prog" "${@:2}" >&2
 }
 
+# Whether skip_checks names check $1.
+skipped() {
+    [[ " ${skip_checks[*]} " == *" $1 "* ]]
+}
+
 # Records pass $1 as failed, once, where the command after it fails, so every
-# pass runs.
+# pass runs; runs nothing where skip_checks names it.
 check() {
     local name=$1
     shift
+    skipped "$name" && return
     "$@" || [[ " ${failed[*]} " == *" $name "* ]] || failed+=("$name")
 }
 
@@ -205,7 +213,7 @@ files_sorted() {
 }
 
 files_shebang() {
-    local lang=$1 dir f first found
+    local lang=$1 dir f first found empty=
     local pattern="^#!.*[/[:space:]]$lang([[:space:]]|\$)"
     local -a depth=(-maxdepth 1) entries=()
 
@@ -215,6 +223,10 @@ files_shebang() {
     fi
     if [ "${1:-}" = --recursive ]; then
         depth=()
+        shift
+    fi
+    if [ "${1:-}" = --may-be-empty ]; then
+        empty=1
         shift
     fi
     for dir; do
@@ -229,7 +241,7 @@ files_shebang() {
                 found=1
             fi
         done
-        if [ -z "$found" ]; then
+        if [ -z "$found" ] && [ -z "$empty" ]; then
             echo "$prog: $dir/ holds no $lang script" >&2
             exit 1
         fi
@@ -269,6 +281,12 @@ test_files() (
     shopt -s globstar dotglob
     printf '%s\0' test/**/*.test
 )
+
+# The lint runner/test runs before the tests: the one beside the path it was run
+# as.
+test_lint() {
+    "$(dirname "$0")/lint"
+}
 
 # Each submodule's path, from .gitmodules where the tree holds one, read with -z
 # since a path may hold a space; git config exits 1 where no path matches.
@@ -449,6 +467,14 @@ jinja_found() {
 
 # shellcheck source=/dev/null # An override would mark its default unreachable.
 source "$settings"
+
+# The yq arguments for workflow_files: where the settings leave them unset,
+# yq_args as the settings leave it, so a change to yq_args reaches the workflows
+# too.
+if ! declare -p workflow_yq_args >/dev/null 2>&1; then
+    # shellcheck disable=SC2034 # Read by the scripts that source this file.
+    workflow_yq_args=("${yq_args[@]}")
+fi
 
 # A repository defining either expects a link check or a hook the library does
 # not run, so the run fails until its settings drop it.

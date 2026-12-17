@@ -75,6 +75,13 @@ test_check set-empty 1 '' 'test: bin/settings: test_files names nothing' \
 test_calls set-empty lint
 echo '# shellcheck shell=bash' >"$t/bin/settings"
 
+# A test_lint of the repository's own replaces the lint.
+echo 'test_lint() { :; }' >>"$t/bin/settings"
+test_check no-lint 0 '' "$ran"$'\ntest: 1 of 1 passed' env -C "$t" "$script"
+test_calls no-lint lint
+test_calls no-lint ran ./test/a/one.test
+echo '# shellcheck shell=bash' >"$t/bin/settings"
+
 # A runner run as DIR/test runs DIR/lint, not the tree's bin/lint.
 test_stub lib-lint
 mkdir -p "$t/lib"

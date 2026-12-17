@@ -235,7 +235,7 @@ env -C "$t" FAKE_FAIL="${passes[*]}" "$script" </dev/null >/dev/null \
 last=$(tail -n 1 -- "$test_tmp/err")
 if [ "$rc" != 1 ]; then
     test_fail fails "exit $rc, not 1: $(<"$test_tmp/err")"
-elif [ "$last" != 'lint: failed: shellcheck shfmt dockerfmt hadolint compose checkmake repeat-keys misread-keys yaml-keys yamllint yaml-layout actionlint kubeconform json-keys json-layout taplo-fmt taplo-lint terraform-fmt mdformat dotenv-linter ruff ruff-format semistandard prettier xmlwf ansible-lint jinja-parse extra' ]; then
+elif [ "$last" != 'lint: failed: shellcheck shfmt dockerfmt hadolint compose checkmake repeat-keys misread-keys yaml-keys yamllint yaml-layout workflow-keys actionlint kubeconform json-keys json-layout taplo-fmt taplo-lint terraform-fmt mdformat dotenv-linter ruff ruff-format semistandard prettier xmlwf ansible-lint jinja-parse extra' ]; then
     test_fail fails "stderr ends: $last"
 fi
 test_calls fails order "${passes[@]}"
@@ -596,5 +596,32 @@ test_calls found shellcheck '-x -P SCRIPTDIR bin/settings'
 test_calls found yamllint "$yamllint_default -- a.yml" \
     "$yamllint_default -- .github/workflows/build.yml"
 test_calls found jq "$repeat_json a.json" '--sort-keys . a.json'
+
+# A check skip_checks names is skipped, the rest of its pass still running, so
+# yaml-keys leaves the workflows' workflow-keys running, and workflow_yq_args
+# lays out the workflows apart from the other YAML.
+for f in order yq; do
+    : >"$test_tmp/$f.calls"
+done
+t=$(test_runner_tree skip)
+cat >>"$t/bin/settings" <<'EOF'
+skip_checks=(hadolint dockerfile-pins yaml-keys)
+workflow_yq_args=(-P .)
+docker_files() { printf '%s\0' Dockerfile; }
+yaml_files() { printf '%s\0' a.yml; }
+EOF
+echo 'FROM debian:13' >"$t/Dockerfile"
+echo '{}' >"$t/a.yml"
+test_check skip 0 '' '
+lint: checking 1 Dockerfile(s)
+
+lint: checking 1 YAML file(s)
+
+lint: checking 1 workflow(s)' env -C "$t" "$script"
+test_calls skip order dockerfmt yq yq yamllint yq yq yq yamllint actionlint
+test_calls skip yq "$repeat_yaml a.yml" "$misread_yaml a.yml" \
+    "$repeat_yaml .github/workflows/build.yml" \
+    "$misread_yaml .github/workflows/build.yml" \
+    '-P . .github/workflows/build.yml'
 
 test_finish

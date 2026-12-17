@@ -6,11 +6,13 @@ if [ $# -ne 0 ]; then
     echo "Usage: terraform/test-cloud" >&2
     exit 2
 fi
-export CHECKPOINT_DISABLE=1
+export CHECKPOINT_DISABLE=${CHECKPOINT_DISABLE-1}
 dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 source "$dir/module-sources"
 
-terraform fmt -recursive -check -diff
+if [ "${TERRAFORM_FMT_CHECK-1}" != 0 ]; then
+    terraform fmt -recursive -check -diff
+fi
 # The lock read-only, so only terraform/upgrade moves a provider.
 module_init -lockfile=readonly
 # Unsaved, with no deploy-cloud to apply it. HCP Terraform saves a plan under

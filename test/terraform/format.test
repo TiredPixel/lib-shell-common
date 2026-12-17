@@ -8,12 +8,16 @@ source "$root/testing/harness"
 
 script=$root/terraform/format
 
-# Exits 2 unless CHECKPOINT_DISABLE is 1.
+# Exits 2 unless CHECKPOINT_DISABLE is 1, or what FAKE_CHECKPOINT names.
 # shellcheck disable=SC2016 # The fake expands it.
-test_stub terraform '[ "${CHECKPOINT_DISABLE-}" = 1 ] || exit 2'
+test_stub terraform \
+    '[ "${CHECKPOINT_DISABLE-unset}" = "${FAKE_CHECKPOINT-1}" ] || exit 2'
 
 test_check formats 0 '' '' "$script"
 test_calls formats terraform 'fmt -recursive'
+# A CHECKPOINT_DISABLE the caller sets, even empty, reaches terraform.
+test_check checkpoint 0 '' '' env CHECKPOINT_DISABLE= FAKE_CHECKPOINT= "$script"
+test_calls checkpoint terraform 'fmt -recursive'
 test_usage argument terraform/format "$script" x
 
 test_finish

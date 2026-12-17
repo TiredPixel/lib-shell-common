@@ -106,8 +106,9 @@ repo=$1 number=$2 left=${3-}
 codex=199175422
 
 # No telemetry, which gh otherwise sends after each command, under CI too, and
-# no asking GitHub for a newer gh.
-export GH_TELEMETRY=false GH_NO_UPDATE_NOTIFIER=1
+# no asking GitHub for a newer gh, unless the caller sets either, even empty.
+export GH_TELEMETRY=${GH_TELEMETRY-false}
+export GH_NO_UPDATE_NOTIFIER=${GH_NO_UPDATE_NOTIFIER-1}
 
 # A base change is read from the nodes, since timelineItems' totalCount counts
 # every item whatever itemTypes names (GitHub's GraphQL API, seen 11 Dec 2026).

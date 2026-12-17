@@ -324,4 +324,46 @@ if [ "$(<"$t/a.tf")" != $'a = 1\nrewritten' ]; then
     test_fail hcl-checkpoint "a.tf holds: $(<"$t/a.tf")"
 fi
 
+# A repeat-keys or misread-keys that skip_checks names holds back no rewrite,
+# and workflow_yq_args lays out the workflows apart from the other YAML.
+: >"$test_tmp/yq.calls"
+t=$(test_runner_tree skip)
+cat >>"$t/bin/settings" <<'EOF'
+skip_checks=(repeat-keys misread-keys)
+workflow_yq_args=(-P .)
+yaml_files() { printf '%s\0' a.yml; }
+EOF
+echo a.yml >"$t/a.yml"
+test_check skip 0 '' '
+format: formatting 1 YAML file(s)
+
+format: formatting 1 workflow(s)' \
+    env -C "$t" FAKE_REWRITE=1 FAKE_REPEAT=a.yml FAKE_MISREAD=a.yml "$script"
+test_calls skip yq "$yq_sorted" '-P .'
+if [ "$(<"$t/a.yml")" != $'a.yml\nrewritten' ]; then
+    test_fail skip "a.yml holds: $(<"$t/a.yml")"
+fi
+
+# skip_checks drops the workflows' yq, as workflow-yq, apart from the other
+# YAML's, as yq.
+for skip in yq workflow-yq; do
+    : >"$test_tmp/yq.calls"
+    t=$(test_runner_tree "skip-$skip")
+    cat >>"$t/bin/settings" <<EOF
+skip_checks=($skip)
+yaml_files() { printf '%s\0' a.yml; }
+EOF
+    echo a.yml >"$t/a.yml"
+    test_check "skip-$skip" 0 '' '
+format: formatting 1 YAML file(s)
+
+format: formatting 1 workflow(s)' env -C "$t" "$script"
+    calls=("$repeat_yaml a.yml" "$misread_yaml a.yml")
+    [ "$skip" = yq ] || calls+=("$yq_sorted")
+    calls+=("$repeat_yaml .github/workflows/build.yml"
+        "$misread_yaml .github/workflows/build.yml")
+    [ "$skip" = workflow-yq ] || calls+=("$yq_sorted")
+    test_calls "skip-$skip" yq "${calls[@]}"
+done
+
 test_finish
