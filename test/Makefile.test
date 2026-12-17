@@ -19,7 +19,6 @@ test_stub docker
 r=$test_tmp/r
 mkdir -p "$r/docker" "$r/.github/workflows" "$r/Dockerfile.lock/x"
 cp "$root/Makefile" "$root/upgrade.mk" "$r"
-echo /tmp/ >"$r/.gitignore"
 echo 'on: push' >"$r/.github/workflows/build.yml"
 echo x >"$r/Dockerfile.lock/x/requirements.txt"
 printf '#!/bin/sh\n' >"$r/docker/build-compose"
@@ -36,10 +35,11 @@ git init -q "$r"
 git -C "$r" add -A
 git -C "$r" commit -q -m init
 
-# Runs make TARGET in r, keeping its status in rc and its stdout in out.
+# Runs make with each argument in r, keeping its status in rc and its stdout in
+# out.
 run() {
     rc=0
-    out=$(make -s -C "$r" "$1" 2>"$test_tmp/err") || rc=$?
+    out=$(make -s -C "$r" "$@" 2>"$test_tmp/err") || rc=$?
 }
 
 # Fails case $1 where make failed.
@@ -51,7 +51,7 @@ ok() {
 refused() {
     run upgrade-pre
     [ "$rc" -ne 0 ] || test_fail "$1" "upgrade-pre passed"
-    [ ! -e "$r/tmp/upgrading" ] || test_fail "$1" "the mark is left"
+    [ ! -e "$r/.git/upgrading" ] || test_fail "$1" "the mark is left"
 }
 
 # upgrade-pre refuses a tracked edit, which upgrade-post would commit, a staged
@@ -95,7 +95,7 @@ run upgrade-discard
 ok discard
 [ -z "$(git -C "$r" status --porcelain --untracked-files=all)" ] ||
     test_fail discard "status is $(git -C "$r" status --porcelain)"
-[ ! -e "$r/tmp/upgrading" ] || test_fail discard "the mark is left"
+[ ! -e "$r/.git/upgrading" ] || test_fail discard "the mark is left"
 
 # upgrade-post commits the lock docker/upgrade added, but neither a file named
 # as a lock nor a credential that appeared untracked during the upgrade.
@@ -115,6 +115,51 @@ ok strays
 [ "$(git -C "$r" status --porcelain)" = "?? .netrc
 ?? Dockerfile.lock/x/package.json" ] ||
     test_fail strays "status is $(git -C "$r" status --porcelain)"
-[ ! -e "$r/tmp/upgrading" ] || test_fail strays "the mark is left"
+[ ! -e "$r/.git/upgrading" ] || test_fail strays "the mark is left"
+rm "$r/.netrc" "$r/Dockerfile.lock/x/package.json"
+
+# upgrade-post commits with the message UPGRADE_MESSAGE gives, quotes and line
+# breaks included.
+message=$(printf "[#1] Upgrade 'pins'\n\nRefs: #2")
+run upgrade-pre
+ok message
+echo '# edit' >>"$r/.github/workflows/build.yml"
+run upgrade-post UPGRADE_MESSAGE="$message"
+ok message
+[ "$(git -C "$r" log -1 --format=%B)" = "$message" ] ||
+    test_fail message "message is $(git -C "$r" log -1 --format=%B)"
+
+# upgrade-pre marks the upgrade begun in Git's directory for the worktree, so
+# the tree stays clean with no ignore rule, and upgrade-post in another worktree
+# refuses to run, committing nothing.
+run upgrade-pre
+ok worktree
+[ -z "$(git -C "$r" status --porcelain --untracked-files=all)" ] ||
+    test_fail worktree "status is $(git -C "$r" status --porcelain)"
+git -C "$r" worktree add -q "$test_tmp/w"
+echo '# edit' >>"$test_tmp/w/.github/workflows/build.yml"
+rc=0
+make -s -C "$test_tmp/w" upgrade-post 2>"$test_tmp/err" || rc=$?
+[ "$rc" -ne 0 ] || test_fail worktree "upgrade-post passed"
+[ "$(git -C "$test_tmp/w" status --porcelain)" = ' M .github/workflows/build.yml' ] ||
+    test_fail worktree "status is $(git -C "$test_tmp/w" status --porcelain)"
+run upgrade-discard
+ok worktree
+
+# upgrade-post takes the tmp/upgrading that upgrade-pre at the library's earlier
+# commits created, and upgrade-discard removes it.
+mkdir "$r/tmp"
+touch "$r/tmp/upgrading"
+run upgrade-discard
+ok old-mark
+[ ! -e "$r/tmp/upgrading" ] || test_fail old-mark "upgrade-discard left it"
+touch "$r/tmp/upgrading"
+echo '# edit' >>"$r/.github/workflows/build.yml"
+run upgrade-post
+ok old-mark
+[ "$(git -C "$r" show --format= --name-only HEAD)" = .github/workflows/build.yml ] ||
+    test_fail old-mark "committed $(git -C "$r" show --format= --name-only HEAD)"
+[ ! -e "$r/tmp/upgrading" ] || test_fail old-mark "the old mark is left"
+[ ! -e "$r/.git/upgrading" ] || test_fail old-mark "the mark is left"
 
 test_finish
