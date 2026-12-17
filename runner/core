@@ -305,10 +305,11 @@ submodules() {
 
 # What the searches leave out, each word a path from the root or a glob, as
 # find's -path reads one, pruned with all below it: git's own directory, lib/
-# and every submodule, each checked in its own repository, and each *.lock,
-# which a tool writes whole, as docker/upgrade writes its FILE.lock/.
+# and every submodule, each checked in its own repository, each *.lock, which a
+# tool writes whole, as docker/upgrade writes its FILE.lock/, and each
+# .terraform/, which terraform init writes.
 collect skip_paths --may-be-empty submodules
-skip_paths=(.git lib '*.lock' "${skip_paths[@]}")
+skip_paths=(.git lib '*.lock' .terraform '*/.terraform' "${skip_paths[@]}")
 
 # Each file under the root that the find tests given select, less skip_paths,
 # named from the root and sorted. Links are left out, so that no file is found
@@ -372,12 +373,18 @@ less_named() {
 # SET_found() { :; } turns its pass off.
 
 # A bash or sh shebang, or in a sourced file, which carries none, ShellCheck's
-# shell directive.
+# shell directive; not .envrc or .envrc.example, which envrc_found finds.
 shell_found() {
-    local shebang='^#!.*[/[:space:]](ba)?sh([[:space:]]|$)'
+    local shebang='^#!.*[/[:space:]](ba)?sh([[:space:]]|$)' path
 
     found_scripts "$shebang|^# shellcheck shell=(ba)?sh( |\$)" \
-        -name '*.sh' -o -name '*.bash'
+        -name '*.sh' -o -name '*.bash' |
+        while IFS= read -r -d '' path; do
+            case ${path##*/} in
+            .envrc | .envrc.example) ;;
+            *) printf '%s\0' "$path" ;;
+            esac
+        done
 }
 
 envrc_found() {
@@ -418,10 +425,14 @@ yaml_found() {
         yaml_unsorted_files yaml_lint_files ansible_files vault_files
 }
 
-# Not package-lock.json, which npm writes whole, nor the JSON whose keys keep
-# their own order.
+# Not package-lock.json, which npm writes whole, nor the JSON allowing comments,
+# which jq refuses, nor the JSON whose keys keep their own order.
 json_found() {
-    found -name '*.json' ! -name package-lock.json |
+    found -name '*.json' ! -name package-lock.json ! -name tsconfig.json \
+        ! -name 'tsconfig.*.json' ! -name jsconfig.json \
+        ! -name 'jsconfig.*.json' ! -name .eslintrc.json \
+        ! -name devcontainer.json ! -name .devcontainer.json ! -name deno.json \
+        ! -name biome.json ! -name turbo.json ! -path '*/.vscode/*.json' |
         less_named json_ordered_files
 }
 

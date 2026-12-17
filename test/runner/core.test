@@ -182,8 +182,8 @@ if [ "$rc" != 1 ] ||
 fi
 
 # The searches find regular files from the root, sorted and named from it,
-# leaving out links, .git, lib/, each submodule, each *.lock, and each path
-# skip_paths gains, given with or without a trailing slash.
+# leaving out links, .git, lib/, each submodule, each *.lock, each .terraform/,
+# and each path skip_paths gains, given with or without a trailing slash.
 t=$(tree found)
 cat >"$t/bin/settings" <<'EOF'
 # shellcheck shell=bash
@@ -191,18 +191,21 @@ skip_paths+=(cfg/ 'gen/*.md')
 skips() { printf '%s\0' "${skip_paths[@]}"; }
 EOF
 mkdir -p -- "$t/.git" "$t/lib/x" "$t/s m" "$t/cfg" "$t/gen" \
-    "$t/d/app.Dockerfile.lock"
+    "$t/d/app.Dockerfile.lock" "$t/.terraform" "$t/d/e/.terraform/m"
 printf '[submodule "s m"]\n\tpath = s m\n\turl = ../s\n' >"$t/.gitmodules"
 touch -- "$t/README.md" "$t/d/b.md" "$t/.git/c.md" "$t/lib/x/c.md" \
-    "$t/s m/c.md" "$t/cfg/c.md" "$t/gen/c.md" "$t/d/app.Dockerfile.lock/c.md"
+    "$t/s m/c.md" "$t/cfg/c.md" "$t/gen/c.md" "$t/d/app.Dockerfile.lock/c.md" \
+    "$t/.terraform/c.md" "$t/d/e/.terraform/m/c.md"
 ln -s -- README.md "$t/link.md"
 test_check found 0 $'README.md\nd/b.md' '' \
     env -C "$t" "$driver" found -name '*.md'
-test_check found-skip 0 $'.git\nlib\n*.lock\ns m\ncfg/\ngen/*.md' '' \
+test_check found-skip 0 \
+    $'.git\nlib\n*.lock\n.terraform\n*/.terraform\ns m\ncfg/\ngen/*.md' '' \
     env -C "$t" "$driver" skips
 
 # Scripts are found by suffix, or by a first line naming their language, a
-# binary file's NUL bytes drawing no warning.
+# binary file's NUL bytes drawing no warning; the shell search leaves out each
+# .envrc and .envrc.example, which the envrc search finds.
 t=$(tree scripts)
 echo '# shellcheck shell=bash' >"$t/bin/settings"
 mkdir -p -- "$t/s"
@@ -216,14 +219,19 @@ printf '#!/usr/bin/env bashful\n' >"$t/s/g"
 printf '\177ELF\0\n#!/bin/bash\n' >"$t/s/h"
 printf '#!/usr/bin/env python3\n' >"$t/s/p"
 printf '#!/usr/bin/python\n' >"$t/s/q"
+printf '# shellcheck shell=bash\n' >"$t/.envrc"
+printf '#!/usr/bin/env bash\n' >"$t/s/.envrc.example"
+printf '#!/usr/bin/env bash\n' >"$t/s/.envrc.local"
 : >"$t/s/r.py"
-test_check found-shell 0 $'bin/settings\ns/a\ns/b.test\ns/c\ns/d.sh\ns/e.bash' \
-    '' env -C "$t" "$driver" shell_found
+test_check found-shell 0 \
+    $'bin/settings\ns/.envrc.local\ns/a\ns/b.test\ns/c\ns/d.sh\ns/e.bash' '' \
+    env -C "$t" "$driver" shell_found
 test_check found-python 0 $'s/p\ns/q\ns/r.py' '' \
     env -C "$t" "$driver" python_found
 
 # Each other search finds its kind by name; YAML and JSON leave out what the
-# sets taking them otherwise name, a directory with all below it.
+# sets taking them otherwise name, a directory with all below it, and JSON the
+# files allowing comments.
 t=$(tree kinds)
 cat >"$t/bin/settings" <<'EOF'
 # shellcheck shell=bash
@@ -232,7 +240,8 @@ yaml_lint_files() { printf '%s\0' ./l.yaml; }
 ansible_files() { printf '%s\0' play/ p.yml; }
 json_ordered_files() { printf '%s\0' o.json; }
 EOF
-mkdir -p -- "$t/.github/workflows" "$t/play" "$t/group_vars/all" "$t/d"
+mkdir -p -- "$t/.github/workflows" "$t/play" "$t/group_vars/all" "$t/d" \
+    "$t/.vscode" "$t/d/.vscode" "$t/.devcontainer"
 touch -- "$t/.envrc" "$t/d/.envrc.example" "$t/.envrc.local" \
     "$t/Dockerfile" "$t/Dockerfile.dev" "$t/d/app.Dockerfile" \
     "$t/Dockerfile.dockerignore" "$t/compose.yaml" "$t/d/docker-compose.yml" \
@@ -241,7 +250,12 @@ touch -- "$t/.envrc" "$t/d/.envrc.example" "$t/.envrc.local" \
     "$t/.github/workflows/w.yml" "$t/group_vars/all/vault.yml" "$t/a.json" \
     "$t/o.json" "$t/d/package-lock.json" "$t/a.toml" "$t/.env.example" \
     "$t/d/app.env.example" "$t/.env" "$t/a.js" "$t/a.mjs" "$t/a.css" \
-    "$t/a.html" "$t/a.j2"
+    "$t/a.html" "$t/a.j2" "$t/tsconfig.json" "$t/d/jsconfig.json" \
+    "$t/.eslintrc.json" "$t/.devcontainer/devcontainer.json" \
+    "$t/d/.devcontainer.json" "$t/.vscode/settings.json" \
+    "$t/d/.vscode/launch.json" "$t/d/tsconfig.base.json" \
+    "$t/jsconfig.app.json" "$t/deno.json" "$t/d/biome.json" "$t/d/turbo.json" \
+    "$t/d/tsconfig-base.json"
 test_check found-envrc 0 $'.envrc\nd/.envrc.example' '' \
     env -C "$t" "$driver" envrc_found
 test_check found-docker 0 $'Dockerfile\nDockerfile.dev\nd/app.Dockerfile' '' \
@@ -255,14 +269,15 @@ compose.override.yml
 compose.yaml
 d/docker-compose.yml'
 test_check found-yaml 0 "$yaml" '' env -C "$t" "$driver" yaml_found
-test_check found-json 0 a.json '' env -C "$t" "$driver" json_found
+test_check found-json 0 $'a.json\nd/tsconfig-base.json' '' \
+    env -C "$t" "$driver" json_found
 test_check found-toml 0 a.toml '' env -C "$t" "$driver" toml_found
 # Terraform's files, as terraform fmt -recursive finds them, none below a dot
-# path, such as the modules terraform init fetches into .terraform/.
-mkdir -p -- "$t/d/.terraform/modules/m"
+# path.
+mkdir -p -- "$t/d/.x"
 touch -- "$t/a.tf" "$t/d/b.tfvars" "$t/c.tftest.hcl" "$t/d/e.tfmock.hcl" \
     "$t/f.tfquery.hcl" "$t/.tflint.hcl" "$t/.g.tf" "$t/h.tf.json" \
-    "$t/d/.terraform/modules/m/main.tf"
+    "$t/d/.x/main.tf"
 test_check found-hcl 0 \
     $'a.tf\nc.tftest.hcl\nd/b.tfvars\nd/e.tfmock.hcl\nf.tfquery.hcl' '' \
     env -C "$t" "$driver" hcl_found
