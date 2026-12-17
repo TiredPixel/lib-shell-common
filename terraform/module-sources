@@ -8,11 +8,12 @@
 # a proxy address that refuses connections, NO_PROXY holding only the hosts
 # TERRAFORM_INIT_NO_PROXY names, none by default, so no request Terraform makes
 # itself over plain HTTP, such as for a module's http:// source or download URL,
-# gets through but to those hosts, such as a cloud's metadata service; HTTPS,
-# which HTTPS_PROXY governs, is untouched. A variable of its own names them, so
-# that a NO_PROXY set for other ends lets nothing through. Go never proxies a
-# loopback address, so it then fails, naming each, where Terraform's record of
-# the sources still holds an http://, git://, or ftp:// one.
+# gets through but to those hosts, such as a cloud's metadata service. A
+# variable of its own names them, so that a NO_PROXY set for other ends lets
+# nothing through. HTTPS still goes through any proxy HTTPS_PROXY names, save to
+# those hosts, since NO_PROXY governs it too. Go never proxies a loopback
+# address, so it then fails, naming each, where Terraform's record of the
+# sources still holds an http://, git://, or ftp:// one.
 module_init() {
     local n=${GIT_CONFIG_COUNT:-0} sources
     env "GIT_CONFIG_COUNT=$((n + 3))" \
