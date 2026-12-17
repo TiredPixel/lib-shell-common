@@ -22,8 +22,8 @@ for arg in "${@:1:6}"; do
 done
 repo=$1 url=$2 chart=$3 release=$4 namespace=$5 version=$6
 shift 6
-if [[ $url != https://* ]]; then
-    echo "$prog: $url: not an https:// URL" >&2
+if [[ $url != https://* && $url != oci://* ]]; then
+    echo "$prog: $url: not an https:// or oci:// URL" >&2
     exit 1
 fi
 
@@ -45,17 +45,34 @@ for arg; do
     if [[ $arg == --namespace || $arg == --namespace=* || $arg =~ ^-i*n ]]; then
         refuse "$arg" 'NAMESPACE names the namespace'
     fi
+    # Fetches an oci:// chart unencrypted.
+    if [[ $arg == --plain-http || $arg == --plain-http=* ]]; then
+        refuse "$arg" 'a chart comes over HTTPS alone'
+    fi
 done
 
 context=$(kubectl config current-context)
 echo "$prog: context $context" >&2
 
-helm repo add "$repo" "$url"
-helm repo update "$repo"
-# VERSION may be a constraint, such as '^1', which helm resolves from the index,
-# so the list shows the version installed. HELM_ARGs come before --version so
-# that none can override it.
-helm upgrade "$release" "$repo/$chart" \
+if [[ $url == oci://* ]]; then
+    ref=$url/$chart
+else
+    # Left to the caller where REPO is already there at URL, so that the caller
+    # can add it with options of its own, such as credentials, which helm repo
+    # add refuses to change without --force-update.
+    added=$(helm repo list -o json |
+        jq --arg repo "$repo" --arg url "$url" \
+            'any(.[]; .name == $repo and .url == $url)')
+    if [ "$added" = false ]; then
+        helm repo add "$repo" "$url"
+    fi
+    helm repo update "$repo"
+    ref=$repo/$chart
+fi
+# VERSION may be a constraint, such as '^1', which helm resolves, so the list
+# shows the version installed. HELM_ARGs come before --version so that none can
+# override it.
+helm upgrade "$release" "$ref" \
     --install \
     --namespace "$namespace" \
     --create-namespace \

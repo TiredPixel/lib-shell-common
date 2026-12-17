@@ -65,6 +65,12 @@ test_check http-proxy 7 '' '' env NO_PROXY=example.invalid \
     no_proxy=example.invalid FAKE_HTTP_URL=http://example.invalid/ "$script"
 test_calls http-proxy terraform "$fmt" "$init"
 
+# A host TERRAFORM_INIT_NO_PROXY names, such as a cloud's metadata service, is
+# reached directly, so curl fails resolving it (6).
+test_check http-no-proxy 6 '' '' env TERRAFORM_INIT_NO_PROXY=example.invalid \
+    FAKE_HTTP_URL=http://example.invalid/ "$script"
+test_calls http-no-proxy terraform "$fmt" "$init"
+
 # A module source still unencrypted after init, as a plain http:// one, is
 # refused, naming it; an https one is not.
 mkdir -p data/modules

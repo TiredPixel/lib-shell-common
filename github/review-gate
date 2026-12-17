@@ -67,9 +67,11 @@
 #   commit_sha, status, has_any_findings and has_unresolved_findings, both flags
 #   false or, for security, both null, where line 3 is blank or a
 #   codex-security-review:v1 marker and, for security, that marker gives
-#   completed on the head, mergeGateEnabled false, blockingSeverityThreshold P0,
-#   a number pullRequestNumber and a string repository; and fails otherwise, so
-#   a form the gate does not know never passes.
+#   completed on the head, a boolean mergeGateEnabled, a
+#   blockingSeverityThreshold of P0--P3, a number pullRequestNumber and a string
+#   repository; and fails otherwise, so a form the gate does not know never
+#   passes. Neither mergeGateEnabled nor the threshold turns a finding into a
+#   pass, since a pass also needs both flags false or null.
 #
 # A submitted review cannot be deleted, and a deleted Codex comment fails the
 # checks for good, so a pass rests on Codex's whole record of the pull request
@@ -342,9 +344,12 @@ verdict() {
             | . == [false, false] or ($kind == "security" and . == [null, null]))
         and (($lines[2] // "") == "" or $sec != null)
         and ($kind == "code"
-            or ($sec | .pullRequestNumber |= type | .repository |= type)
-            == {blockingSeverityThreshold: "P0", headSha: $commit,
-                mergeGateEnabled: false, pullRequestNumber: "number",
+            or ($sec | .pullRequestNumber |= type | .repository |= type
+                | .mergeGateEnabled |= type
+                | .blockingSeverityThreshold
+                    |= (if IN("P0", "P1", "P2", "P3") then "P0-P3" else . end))
+            == {blockingSeverityThreshold: "P0-P3", headSha: $commit,
+                mergeGateEnabled: "boolean", pullRequestNumber: "number",
                 repository: "string", status: "completed"})
       then
         ["success", "Codex review clean", "Codex\u0027s \($kind) review of \($short) completed clean."]
@@ -402,6 +407,8 @@ fi
 required=$(jq -cn --arg at "$at" '["code", "security"]
     | map("review/codex/\(.)\($at)")')
 names=$required
+# Rulesets alone: reading a branch protection rule needs the Contents or
+# Administration permission, which the review app is not given.
 gh api --paginate "repos/$repo/rules/branches/$base" >"$work/rules"
 # The bare names too, which another base must not require.
 # shellcheck disable=SC2016 # jq's own $variables, not the shell's

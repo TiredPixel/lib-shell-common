@@ -436,10 +436,19 @@ expect "a security marker without its pull request and repository fails" 0 \
     "code success Codex review clean" \
     "security failure Codex review failed"
 
-# The security marker's values are Codex's own, so any other fails security.
+# A security marker giving Codex's merge gate on, or another threshold, passes.
+for swap in '"mergeGateEnabled":false|"mergeGateEnabled":true' '"P0"|"P3"'; do
+    comment "$codex" "${clean/"${swap%|*}"/"${swap#*|}"}" 2000-01-02T00:00:00Z
+    expect "a security marker giving ${swap#*|} passes" 0 \
+        "code success Codex review clean" \
+        "security success Codex review clean"
+done
+
+# Any other value in the security marker fails security.
 for swap in "\"headSha\":\"$head\"|\"headSha\":\"$old\"" \
-    '"mergeGateEnabled":false|"mergeGateEnabled":true' \
-    '"P0"|"P1"' '"completed"} -->|"running"} -->'; do
+    '"mergeGateEnabled":false|"mergeGateEnabled":"false"' \
+    '"mergeGateEnabled":false|"mergeGateEnabled":null' '"P0"|"P4"' \
+    '"P0"|"p0"' '"P0"|0' '"completed"} -->|"running"} -->'; do
     comment "$codex" "${clean/"${swap%|*}"/"${swap#*|}"}" 2000-01-02T00:00:00Z
     expect "a security marker giving ${swap#*|} fails security" 0 \
         "code success Codex review clean" \
