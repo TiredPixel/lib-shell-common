@@ -69,57 +69,72 @@ else
         "$@" >&2
     cat package-lock.json
 fi'
-# Run as root in a Debian or Ubuntu image, with sources KIND RUNS SECURITY_RUNS,
-# KIND debian or ubuntu and each RUNS a space-separated list: prints the deb822
-# sources of those runs of snapshot.debian.org's debian and debian-security, or
-# of snapshot.ubuntu.com's ubuntu, which holds every suite and architecture;
-# with lock KIND RUNS SECURITY_RUNS ARCH SPEC... and an architecture's dpkg
-# status on stdin: prints "NAME=VERSION SHA256" for each package installing
-# SPEC... there would add or upgrade, from those runs alone, their signatures
-# checked by apt-get update, then "run ARCHIVE RUN" for each run those files
-# come from.
+# Run as root in a Debian or Ubuntu image, with sources KIND RUNS SECURITY_RUNS
+# COMPONENTS SUITES, KIND debian or ubuntu and each list space-separated, empty
+# for the default: prints the deb822 sources of those runs of
+# snapshot.debian.org's debian and debian-security, or of snapshot.ubuntu.com's
+# ubuntu, which holds every suite and architecture; with lock KIND RUNS
+# SECURITY_RUNS COMPONENTS SUITES ARCH SPEC... and an architecture's dpkg status
+# on stdin: prints "NAME=VERSION SHA256" for each package installing SPEC...
+# there would add or upgrade, from those runs alone, their signatures checked by
+# apt-get update, then "run ARCHIVE RUN" for each run those files come from.
 resolve_apt=$(
     cat <<'EOF'
 set -eu
 . /etc/os-release
-mode=$1 kind=$2 runs=$3 security=$4
-shift 4
+mode=$1 kind=$2 runs=$3 security=$4 components=$5 c=$VERSION_CODENAME
+suites=${6:-$c $c-updates $c-security}
+shift 6
 uris() {
     for r in $2; do
         printf ' https://%s/%s' "$1" "$r"
     done
 }
-# Ubuntu's suites and components are the image's, save backports, from which apt
-# installs only when asked; its key is in every Ubuntu image, whose 22.04
-# sources name none. Debian's Check-Valid-Until: no, since a run's Release files
-# expire a week after it; Ubuntu's carry no Valid-Until.
+# Ubuntu's suites and components are by default the image's, save backports,
+# from which apt installs only when asked; its key is in every Ubuntu image,
+# whose 22.04 sources name none. Debian's -security suites are debian-security's
+# alone. Debian's Check-Valid-Until: no, since a run's Release files expire a
+# week after it; Ubuntu's carry no Valid-Until.
 sources() {
     if [ "$kind" = ubuntu ]; then
         cat <<SOURCES
 Types: deb
 URIs:$(uris snapshot.ubuntu.com/ubuntu "$runs")
-Suites: $VERSION_CODENAME $VERSION_CODENAME-updates $VERSION_CODENAME-security
-Components: main restricted universe multiverse
+Suites: $suites
+Components: ${components:-main restricted universe multiverse}
 Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
 SOURCES
         return
     fi
     k=$(sed -n 's/^Signed-By: //p' /etc/apt/sources.list.d/debian.sources | head -n 1)
-    cat <<SOURCES
+    main="" sec=""
+    for s in $suites; do
+        case $s in
+        *-security) sec="$sec $s" ;;
+        *) main="$main $s" ;;
+        esac
+    done
+    if [ -n "$main" ]; then
+        cat <<SOURCES
 Types: deb
 URIs:$(uris snapshot.debian.org/archive/debian "$runs")
-Suites: $VERSION_CODENAME $VERSION_CODENAME-updates
-Components: main
-Signed-By: $k
-Check-Valid-Until: no
-
-Types: deb
-URIs:$(uris snapshot.debian.org/archive/debian-security "$security")
-Suites: $VERSION_CODENAME-security
-Components: main
+Suites:$main
+Components: ${components:-main}
 Signed-By: $k
 Check-Valid-Until: no
 SOURCES
+    fi
+    if [ -n "$sec" ]; then
+        [ -z "$main" ] || echo
+        cat <<SOURCES
+Types: deb
+URIs:$(uris snapshot.debian.org/archive/debian-security "$security")
+Suites:$sec
+Components: ${components:-main}
+Signed-By: $k
+Check-Valid-Until: no
+SOURCES
+    fi
 }
 if [ "$mode" = sources ]; then
     sources
@@ -210,6 +225,10 @@ npm='npm:(@[[:alnum:]][[:alnum:]._~-]*/)?[[:alnum:]][[:alnum:]._~-]*(@[[:alnum:]
 debian='debian:[a-z0-9][a-z0-9+.-]+(=[0-9][[:alnum:].+~:-]*)?'
 ubuntu='ubuntu:[a-z0-9][a-z0-9+.-]+(=[0-9][[:alnum:].+~:-]*)?'
 fedora='fedora:[[:alnum:]_+]([[:alnum:]._+*~^-]*-[0-9]+:)?[[:alnum:]._+*~^-]*'
+# A lock's settings, each a list or a path from FILE's directory, with no space
+# and never an option.
+lock_list='[a-z0-9][a-z0-9.-]*(,[a-z0-9][a-z0-9.-]*)*'
+lock_key="(from=[^[:space:]]+|(arch|components|suites)=$lock_list|(repo|dir)=[[:alnum:]_.][[:alnum:]_.+/-]*)"
 # Fedora's repositories over https alone, its mirror lists offering http too
 # otherwise, and its Updates Archive, which keeps every update Fedora has
 # published.
@@ -253,14 +272,16 @@ add_run() {
     "$kind-security") [[ " $security " == *" $2 "* ]] || security+=" $2" ;;
     esac
 }
-# Writes $dir's lock of KIND SPEC... for each architecture, resolved in $image:
-# each variant's package database copied out unrun, since a foreign one's
-# binaries cannot run here, and resolved in the variant the daemon runs. $old
-# holds the URIs the lock's snapshot.sources named before.
+# Writes $dir's lock of KIND SPEC... for each architecture of $arches, resolved
+# in $image: each variant's package database copied out unrun, since a foreign
+# one's binaries cannot run here, and resolved in the variant the daemon runs.
+# $old holds the URIs the lock's snapshot.sources named before, $components and
+# $suites those the line gives, and $repo_ids the ids of the repository file of
+# the repository's own, $repo_text, which the line names.
 dist() {
-    local kind=$1 arch a cid out used="" u archive r
+    local kind=$1 arch n a cid out used="" u archive r
     local db=/usr/lib/sysimage/rpm/rpmdb.sqlite script=$resolve_fedora
-    local ids="fedora updates"
+    local ids=${repo_ids:-fedora updates}
     local runs security newest newest_security
     shift
     [ -n "${host:-}" ] || host=$(docker version -f '{{.Server.Arch}}')
@@ -294,18 +315,31 @@ dist() {
             done
         fi
     else
-        printf '%s\n' "$fedora_repo" | save "$dir/fedora.repo"
+        printf '%s\n' "$repo_text" | save "$dir/fedora.repo"
         # A held version or pattern, which updates may no longer serve, from the
         # archive too; a name such as java-21-openjdk reads as one, at no cost
         # but time.
-        [[ ! "$*" =~ -[0-9]|[*:~^] ]] || ids+=" updates-archive"
+        [ -n "$repo_ids" ] || [[ ! "$*" =~ -[0-9]|[*:~^] ]] ||
+            ids+=" updates-archive"
     fi
-    for arch in amd64 arm64; do
+    for arch in "${arches[@]}"; do
+        # Each tool's name for the architecture, where it differs from Docker's.
         if [ "$kind" != fedora ]; then
-            a=(lock "$kind" "$runs" "$security" "$arch")
+            case $arch in
+            386) n=i386 ;;
+            arm) n=armhf ;;
+            mips64le) n=mips64el ;;
+            ppc64le) n=ppc64el ;;
+            *) n=$arch ;;
+            esac
+            a=(lock "$kind" "$runs" "$security" "$components" "$suites" "$n")
         else
-            a=(x86_64 "$fedora_repo" "$ids")
-            [ "$arch" = amd64 ] || a=(aarch64 "$fedora_repo" "$ids")
+            case $arch in
+            amd64) n=x86_64 ;;
+            arm64) n=aarch64 ;;
+            *) n=$arch ;;
+            esac
+            a=("$n" "$repo_text" "$ids")
         fi
         cid=$(docker create --platform "linux/$arch" "$image")
         out=$(docker cp "$cid:$db" - | tar -xOf - |
@@ -324,7 +358,111 @@ dist() {
         add_run "$archive" "$r"
     done <<<"$used"
     "${run[@]}" "$script" sh sources "$kind" "$runs" "$security" \
-        </dev/null | save "$dir/snapshot.sources"
+        "$components" "$suites" </dev/null | save "$dir/snapshot.sources"
+}
+
+# Prints the ids of the repositories the repository file $1 enables, which alone
+# the build's dnf reads, refusing a file that could take a package unsigned or
+# over other than https: each repository sets gpgcheck=1 and no other value of
+# it, pkg_gpgcheck or sslverify, a metalink or mirror list asks for https mirrors
+# alone, and every URL is https:// save a gpgkey's file:///, a key read from the
+# image rather than fetched. A value continued over lines is refused, as hard to
+# check.
+repo_file_ids() {
+    awk '
+    function fail(m) { print "line " NR ": " m; bad = 1; exit 1 }
+    function close_repo() {
+        if (id != "" && !gpg) { print "[" id "] lacks gpgcheck=1"; bad = 1; exit 1 }
+        if (id != "" && on) ids = ids " " id
+    }
+    /^[#;]/ || /^[[:space:]]*$/ { next }
+    /^[[:space:]]/ { fail("a value continued over lines") }
+    /^\[/ {
+        close_repo()
+        id = $0
+        sub(/^\[/, "", id)
+        sub(/\][[:space:]]*$/, "", id)
+        if (id !~ /^[[:alnum:]_.:][[:alnum:]_.:-]*$/) fail("not a repository id")
+        gpg = 0
+        on = 1
+        next
+    }
+    id == "" { fail("a setting outside any repository") }
+    {
+        k = tolower($0)
+        sub(/[[:space:]]*=.*/, "", k)
+        v = $0
+        sub(/^[^=]*=[[:space:]]*/, "", v)
+        sub(/[[:space:]]+$/, "", v)
+    }
+    k == "gpgcheck" || k == "pkg_gpgcheck" {
+        if (v != "1") fail(k " is not 1")
+        gpg = 1
+    }
+    k == "sslverify" && v != "1" { fail("sslverify is not 1") }
+    k == "enabled" { on = tolower(v) !~ /^(0|no|false|off)$/ }
+    k == "baseurl" || k == "metalink" || k == "mirrorlist" || k == "gpgkey" {
+        n = split(v, u, /[ ,]+/)
+        for (i = 1; i <= n; i++)
+            if (u[i] !~ /^https:\/\// &&
+                !(k == "gpgkey" && u[i] ~ /^file:\/\/\//))
+                fail(k " is not https://" (k == "gpgkey" ? " or file:///" : ""))
+    }
+    (k == "metalink" || k == "mirrorlist") && v !~ /[?&]protocol=https(&|$)/ {
+        fail(k " lacks protocol=https")
+    }
+    {
+        r = v
+        while (match(r, /[[:alpha:]][[:alnum:]+.-]*:\/\//)) {
+            s = substr(r, RSTART, RLENGTH + 1)
+            if (s !~ /^https:\/\// && !(k == "gpgkey" && s == "file:///"))
+                fail("a URL not https://")
+            r = substr(r, RSTART + RLENGTH)
+        }
+    }
+    END {
+        if (bad) exit 1
+        close_repo()
+        if (ids == "") { print "no repository enabled"; exit 1 }
+        print substr(ids, 2)
+    }' "$1"
+}
+# Sets dir to the directory dir=$1 names from FILE's, refusing one outside the
+# repository, at its root, or holding FILE; one a symbolic link on the way would
+# carry the write away from; one that is, lies in, or holds a submodule, which
+# would keep the lock it pins; and one holding a file Git does not track, since
+# the run removes the directory whole.
+own_dir() {
+    local d top prefix c path="" parts=() out=() up=() found
+    d=$(dirname -- "$file")
+    top=$(git -C "$d" rev-parse --show-toplevel)
+    prefix=$(git -C "$d" rev-parse --show-prefix)
+    IFS=/ read -r -a parts <<<"$prefix$1"
+    for c in "${parts[@]}"; do
+        case $c in
+        "" | .) ;;
+        ..)
+            [ ${#out[@]} -gt 0 ] || die "# TRACK $t: dir= is outside the repository"
+            unset 'out[-1]'
+            ;;
+        *) out+=("$c") ;;
+        esac
+    done
+    [ ${#out[@]} -gt 0 ] || die "# TRACK $t: dir= is the repository's root"
+    for c in "${out[@]}"; do
+        [ -z "$path" ] || up+=("$path")
+        path+=${path:+/}$c
+        [ ! -L "$top/$path" ] || die "# TRACK $t: dir= passes a symbolic link"
+    done
+    [[ "$prefix$(basename -- "$file")" != "$path/"* ]] ||
+        die "# TRACK $t: dir= holds the file"
+    found=$(git -C "$top" ls-files -s -- "$path" | awk '$1 == 160000')
+    [ ${#up[@]} -eq 0 ] || found+=$(git -C "$top" ls-files -s -- "${up[@]}" |
+        awk -v p="$path/" '$1 == 160000 && index(p, $4 "/") == 1')
+    [ -z "$found" ] || die "# TRACK $t: dir= is, lies in, or holds a submodule"
+    found=$(git -C "$top" ls-files --others -- "$path")
+    [ -z "$found" ] || die "# TRACK $t: dir= holds files Git does not track"
+    dir=$top/$path
 }
 
 usage() {
@@ -338,6 +476,7 @@ usage() {
 for file; do
     [[ $file != -* ]] || usage
 done
+declare -A written=()
 for file; do
     # Either would carry a write out of the file named.
     if [ -L "$file" ] || [ -L "$file.lock" ]; then
@@ -347,11 +486,11 @@ for file; do
         "$file" | grep -vE \
         -e '^[0-9]+:# TRACK ((FROM|USES) [^[:space:]]+|ARG [^[:space:]]+ github:[[:alnum:]._-]+/[[:alnum:]._-]+(@[0-9][0-9.]*)?)$' \
         -e '^[0-9]+:# TRACK ARG [^[:space:]]+ sha256:https://[^[:space:]]+( https://[^[:space:]]+)?$' \
-        -e "^[0-9]+:# TRACK LOCK [[:alnum:]_][[:alnum:]_.-]*( from=[^[:space:]]+)?( ($pypi|$npm|$debian|$ubuntu|$fedora))+\$" |
+        -e "^[0-9]+:# TRACK LOCK [[:alnum:]_][[:alnum:]_.-]*( $lock_key)*( ($pypi|$npm|$debian|$ubuntu|$fedora))+\$" |
         f=$file awk '{ print "docker/upgrade: " ENVIRON["f"] ":" $0 }' >&2 &&
         die "the TRACK line above is mistyped or fetches other than https://"
     mapfile -t lines <"$file"
-    declare -A pinned=() seen=()
+    declare -A pinned=() seen=() given=()
     # sha256 pins after the versions they name, and locks after their images.
     mapfile -t tracks < <(
         grep -E '^# TRACK (FROM|USES|ARG [^ ]+ github:)' "$file" || [ $? -eq 1 ]
@@ -434,16 +573,61 @@ for file; do
             ;;
         "LOCK "*)
             set -- "${w[@]:2}"
-            image=${pinned[*]} dir=$file.lock/${w[1]}
-            [[ "$1" != from=* ]] || { image=${pinned[${1#from=}]} && shift; }
+            given=()
+            while [[ "$1" =~ ^([a-z]+)=(.*)$ ]]; do
+                [ -z "${given[${BASH_REMATCH[1]}]+x}" ] ||
+                    die "# TRACK $t gives ${BASH_REMATCH[1]}= twice"
+                given[${BASH_REMATCH[1]}]=${BASH_REMATCH[2]}
+                shift
+            done
             for spec; do
                 [ "${spec%%:*}" = "${1%%:*}" ] || die "# TRACK $t mixes registries"
             done
-            # A submodule there would keep the lock it pins, whatever is
-            # written.
-            links=$(git -C "$(dirname -- "$file")" ls-files -s -- \
-                "$(basename -- "$file").lock" | awk '$1 == 160000')
-            [ -z "$links" ] || die "its .lock is or holds a submodule"
+            case ${1%%:*} in
+            debian | ubuntu) keys=" from arch components suites dir " ;;
+            fedora) keys=" from arch repo dir " ;;
+            *) keys=" from dir " ;;
+            esac
+            for k in "${!given[@]}"; do
+                [[ "$keys" == *" $k "* ]] ||
+                    die "# TRACK $t gives $k=, which a ${1%%:*} lock does not take"
+            done
+            if [[ "${given[from]-}" =~ ^[[:alnum:]][^@]*@sha256:[0-9a-f]{64}$ ]]; then
+                image=${given[from]}
+            elif [ -n "${given[from]+x}" ]; then
+                image=${pinned[${given[from]}]-}
+                [ -n "$image" ] || die "# TRACK $t: from= names no # TRACK FROM"
+            elif [ ${#pinned[@]} -eq 1 ]; then
+                image=${pinned[*]}
+            else
+                die "# TRACK $t needs from=, as the file has ${#pinned[@]} # TRACK FROM"
+            fi
+            arches=(amd64 arm64)
+            [ -z "${given[arch]+x}" ] || IFS=, read -r -a arches <<<"${given[arch]}"
+            components=${given[components]-} suites=${given[suites]-}
+            components=${components//,/ } suites=${suites//,/ }
+            repo_text=$fedora_repo repo_ids=""
+            if [ -n "${given[repo]+x}" ]; then
+                own=$(dirname -- "$file")/${given[repo]}
+                repo_ids=$(repo_file_ids "$own") || die "# TRACK $t: $own: $repo_ids"
+                repo_text=$(<"$own")
+            fi
+            if [ -n "${given[dir]+x}" ]; then
+                own_dir "${given[dir]}"
+                real=$dir
+            else
+                dir=$file.lock/${w[1]}
+                # A submodule there would keep the lock it pins, whatever is
+                # written.
+                links=$(git -C "$(dirname -- "$file")" ls-files -s -- \
+                    "$(basename -- "$file").lock" | awk '$1 == 160000')
+                [ -z "$links" ] || die "its .lock is or holds a submodule"
+                real=$(cd -- "$(dirname -- "$file")" && pwd -P)
+                real+=/$(basename -- "$file").lock/${w[1]}
+            fi
+            # Two locks in one directory would leave only the second's.
+            [ -z "${written[$real]-}" ] || die "# TRACK $t writes another lock's directory"
+            written[$real]=1
             old=""
             [ ! -e "$dir/snapshot.sources" ] ||
                 old=$(sed -n 's/^URIs://p' "$dir/snapshot.sources")

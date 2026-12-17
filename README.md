@@ -8,7 +8,7 @@ Bash 4.4 or newer, for `inherit_errexit`, first on `PATH`; `testing/run`, which 
 
 The scripts also run these, which a repository needs wherever it runs them:
 
-- `docker/`: git, and the docker CLI with BuildKit and Compose v2; `docker/upgrade` also runs `curl` and `sha256sum`, and for a `# TRACK LOCK` line `jq` and a container of the image the lock resolves in, with network, and for a `debian:`, `ubuntu:`, or `fedora:` one `tar` and that image's amd64 and arm64 variants
+- `docker/`: git, and the docker CLI with BuildKit and Compose v2; `docker/upgrade` also runs `curl` and `sha256sum`, and for a `# TRACK LOCK` line `jq` and a container of the image the lock resolves in, with network, and for a `debian:`, `ubuntu:`, or `fedora:` one `tar` and that image's variants for each architecture the lock names, amd64 and arm64 by default
 - `github/`: git; `gh` and `jq` for `github/review-gate`; `base64` and `tr` for `github/pins-reachable`; git-lfs for `github/lfs-pointers`, and `gh` for the step that runs it
 - `lint/`: `diff`, and the tool it is given, for `lint/form-diff`; kubeconform for `lint/kubernetes`; mikefarah's yq and jq for `lint/repeat-keys`, and yq for `lint/misread-keys`; `python3`, 3.11 or newer, and jinja2 for `lint/jinja-parse`
 - `project/`: git and `make`; the docker CLI with Compose v2 for `project/start` and `project/stop`, with a Compose whose `up` takes `--pull`, `--wait`, and `--wait-timeout`, and whose `pull` takes `--ignore-buildable`, for `project/start`
@@ -316,14 +316,14 @@ An upgrade never edits these files, so a repository brings them into line by han
 
 ## Pinning Versions
 
-`docker/upgrade [FILE...]` re-pins each `# TRACK` comment line of each file named, `Dockerfile` by default, and rewrites the file in place where a pin moved. Before creating each file under `FILE.lock/` that the index lacks, it puts the file there as an empty file, so Git treats it as tracked: `git add -u` stages a new lock file, and `git reset --hard` removes it, wherever the run stops. Until the upgrade is committed or discarded, `git diff --cached` therefore shows each new lock file the run wrote. A lock file under a path git ignores fails the run before it is written or put in the index, since the index entry would commit a file the repository keeps out. `--workflows` before the files changes nothing. The run fails where a file named or its `FILE.lock` is a symbolic link, or `FILE.lock` is or holds a submodule, which would keep the lock it pins. A `# TRACK` line not of these forms, or a comment such as `# track from` that reads as a mistyped one, fails the run, as does one that finds nothing, matches no line, or tracks what another already does:
+`docker/upgrade [FILE...]` re-pins each `# TRACK` comment line of each file named, `Dockerfile` by default, and rewrites the file in place where a pin moved. Before creating each lock file that the index lacks, it puts the file there as an empty file, so Git treats it as tracked: `git add -u` stages a new lock file, and `git reset --hard` removes it, wherever the run stops. Until the upgrade is committed or discarded, `git diff --cached` therefore shows each new lock file the run wrote. A lock file under a path git ignores fails the run before it is written or put in the index, since the index entry would commit a file the repository keeps out. `--workflows` before the files changes nothing. The run fails where a file named or its `FILE.lock` is a symbolic link, or `FILE.lock` is or holds a submodule, which would keep the lock it pins. A `# TRACK` line not of these forms, or a comment such as `# track from` that reads as a mistyped one, fails the run, as does one that finds nothing, matches no line, or tracks what another already does:
 
 - `# TRACK FROM IMAGE:TAG`: each `FROM IMAGE`, in any case, with or without options such as `--platform` before it, takes `IMAGE@DIGEST`, the digest `docker pull IMAGE:TAG` gives now; any other `FROM` of `IMAGE`, such as one with no tag, and any `FROM` continued over lines fail the run
 - `# TRACK ARG VAR github:OWNER/REPO[@VERSION]`: `ARG VAR=` takes the tag of the repository's latest GitHub release, its leading `v` dropped, or with `@VERSION` the highest of its tags that is `VERSION` or starts with it and a dot, a pre-release never (*Holding a Pin Back*)
 - `# TRACK ARG VAR sha256:URL`: `ARG VAR=` takes the SHA-256 of what `URL` serves
 - `# TRACK ARG VAR sha256:URL SUMS`: `ARG VAR=` takes the hash the checksums file at `SUMS` gives for the file `URL` names, in `sha256sum`'s form or BSD's
 - `# TRACK USES OWNER/REPO@REF`: each `uses:` of that repository's action, or of an action or reusable workflow in it, `OWNER/REPO` in any case, takes the commit the tag `REF` names now or, where there is no such tag, the commit its branch `REF` holds, dropping any comment after it, which would go stale; since a `uses:` can take other YAML forms, which this cannot re-pin, any other line naming `OWNER/REPO`, with or without `.git`, save a comment, fails the run, as does any line opening a double-quoted value that holds an escape
-- `# TRACK LOCK NAME [from=IMAGE:TAG] REGISTRY:SPEC...`: the lock `NAME`, `REGISTRY` one of `pypi`, `npm`, `debian`, `ubuntu`, and `fedora` on each line, and each `SPEC` a package in its tool's own syntax, held back there by a version or range (*Holding a Pin Back*), with no space and never an option, a URL, or a path (*Locking Python and npm Tools*, *Locking Distribution Packages*)
+- `# TRACK LOCK NAME [KEY=VALUE...] REGISTRY:SPEC...`: the lock `NAME`, `REGISTRY` one of `pypi`, `npm`, `debian`, `ubuntu`, and `fedora` on each line, and each `SPEC` a package in its tool's own syntax, held back there by a version or range (*Holding a Pin Back*), with no space and never an option, a URL, or a path; and each `KEY=VALUE`, given at most once, `from=` or `dir=`, or for a Debian or Ubuntu lock `arch=`, `components=`, or `suites=`, or for a Fedora one `arch=` or `repo=` (*Locking Python and npm Tools*, *Locking Distribution Packages*)
 
 `URL` and `SUMS` start `https://`, and curl and git fetch over https alone, redirects included.
 
@@ -362,6 +362,10 @@ A lock resolves in a container of the image that will install it, with that imag
 # TRACK LOCK js from=docker.io/library/node:24-slim npm:semistandard npm:snazzy
 # TRACK LOCK mdformat from=docker.io/library/python:3.13-slim pypi:mdformat pypi:mdformat-gfm
 ```
+
+With `from=IMAGE@sha256:DIGEST`, a lock resolves in that image as given, which no `# TRACK FROM` need pin, so a lock still moves in an image the file pins by hand. A `from=` that names neither a digest nor a `# TRACK FROM`, or no `from=` in a file without exactly one `# TRACK FROM`, fails the run.
+
+`dir=PATH` writes the lock to `PATH`, from the file's directory, in place of `FILE.lock/NAME/`, such as `dir=../locks/mdformat` for Dockerfiles sharing one directory of locks. Since the run rebuilds the directory whole, `dir=` fails the run where the directory is outside the repository, its root, or another lock's, or holds the file or a file Git does not track; where a symbolic link on the way would carry the write elsewhere; and where the directory is, lies in, or holds a submodule, which would keep the lock it pins. A directory no `*.lock` path holds takes a `skip_paths` word of its own, such as `skip_paths+=(locks)`, so `bin/lint` and `bin/format` leave the lock as written (*Linting and Formatting a Repository*).
 
 npm resolves with `--engine-strict`, so a lock is refused where a package it holds declares `engines` the image's Node or npm does not meet, as `npm ci --engine-strict` would refuse it at the build.
 
@@ -439,7 +443,7 @@ A Dockerfile installs Debian, Ubuntu, or Fedora packages from a lock committed b
 # TRACK LOCK tools debian:git debian:jq
 ```
 
-At each upgrade, `docker/upgrade` rebuilds the lock whole into `FILE.lock/NAME/amd64` and `FILE.lock/NAME/arm64`, named as Docker's `TARGETARCH` names them, each line a package's exact version and the SHA-256 of its file:
+At each upgrade, `docker/upgrade` rebuilds the lock whole into `FILE.lock/NAME/amd64` and `FILE.lock/NAME/arm64`, named as Docker's `TARGETARCH` names them, each line a package's exact version and the SHA-256 of its file. `arch=` names other architectures, comma-separated, as `TARGETARCH` names them, such as `arch=amd64,ppc64le`, which apt and dnf are given by their own names, such as `ppc64el` and `x86_64`:
 
 ```text
 git=1:2.47.3-0+deb13u1 8c6b1e96b226211260d7814472215a8a1ed38ee37400c421d454391c1807cb5a
@@ -451,7 +455,11 @@ A Debian lock resolves over HTTPS against the newest runs of snapshot.debian.org
 
 An Ubuntu lock resolves the same way over HTTPS against snapshot.ubuntu.com as it was an hour before the upgrade. The service serves the archive as it was at any time from 1 Mar 2023, but as it is now for a time still to come, so a run an hour old no longer changes (snapshot.ubuntu.com, read 13 Dec 2026). One run holds every suite and architecture. The lock takes the components the image's own sources enable, `main`, `restricted`, `universe`, and `multiverse`, and its suites save `-backports`, from which apt installs only when asked, with every phased update. Ubuntu's indices never expire, so over HTTP apt could be handed an older one Ubuntu signed. The lock's `snapshot.sources` names the run, so a build still finds a version the archive has since replaced.
 
+A Debian lock takes the component `main` of the suites `CODENAME`, `CODENAME-updates`, and `CODENAME-security`, `CODENAME` the image's, and an Ubuntu lock those above. `components=` and `suites=`, each comma-separated, replace them, such as `components=main,contrib` or `suites=trixie,trixie-updates,trixie-security,trixie-backports`; a Debian suite ending in `-security` comes from `debian-security`, and the rest from `debian`.
+
 A Fedora lock resolves against Fedora's `fedora` and `updates` repositories, each package downloaded and its signature checked against a key the image trusts before it is hashed. The lock's `fedora.repo` names those repositories, with mirror lists of HTTPS mirrors alone, and Fedora's Updates Archive, which keeps every update Fedora has published, so a build still finds a version `updates` has since replaced.
+
+`repo=PATH` names, from the file's directory, a repository file of the repository's own, against whose every enabled repository, in place of Fedora's, a Fedora lock resolves, and which the lock's `fedora.repo` copies. The run fails unless each repository in it sets `gpgcheck=1` and no other value of `gpgcheck`, `pkg_gpgcheck`, or `sslverify`, each `metalink` or `mirrorlist` asks for `protocol=https`, and every URL in it is `https://`, save that a `gpgkey` may be `file:///`, a key read from the image rather than fetched; a value continued over lines fails it too. Each package is still checked against a key the image trusts.
 
 ### Supported
 
@@ -588,7 +596,7 @@ Each entry gives the switch that turns off an automatic behaviour of a tool the 
 - ansible-lint: `--offline`, which `ansible/test` and `ansible/format` pass (*Checking Ansible*), from 24.9.0 also stops its check for a newer ansible-lint (ansible-lint's `config.py`, read 20 Nov 2026).
 - gh: `GH_TELEMETRY=false` and `GH_NO_UPDATE_NOTIFIER=1`, which `github/review-gate` exports (*Gating Merges on Reviews*), each where it is unset, so that a value the caller sets, such as in its workflow's `env`, wins, stop the telemetry gh sends from 2.91 and its check for a newer gh (gh's *environment* manual and `internal/update/update.go`, read 20 Nov 2026).
 - taplo: `[schema]` with `enabled = false` in `.taplo.toml` or the file `TAPLO_CONFIG` names stops taplo fetching the schema a file names, which `--no-schema` does not (taplo's *Configuration File* page and `crates/taplo-cli/src/lib.rs`, read 20 Nov 2026).
-- dnf: `--setopt='*.countme=0'` on each `dnf install` `docker/upgrade` makes in resolving a Python or npm lock, and `countme=0` in each repository of the `fedora.repo` it writes, which a distribution lock's resolving and downloading read alone (*Installing Locked Fedora Packages*), stops dnf flagging metadata requests to be counted. Fedora's repository files set `countme=1`, which `countme=0` under `[main]` does not override; the glob covers every repository, since dnf 5 refuses an id matching nothing (libdnf's `Repo.cpp` and dnf5's `dnf5.conf(5)`, read 20 Nov 2026).
+- dnf: `--setopt='*.countme=0'` on each `dnf install` `docker/upgrade` makes in resolving a Python or npm lock, and `countme=0` in each repository of the `fedora.repo` it writes unless `repo=` names a file of the repository's own, which a distribution lock's resolving and downloading read alone (*Installing Locked Fedora Packages*), stops dnf flagging metadata requests to be counted. Fedora's repository files set `countme=1`, which `countme=0` under `[main]` does not override; the glob covers every repository, since dnf 5 refuses an id matching nothing (libdnf's `Repo.cpp` and dnf5's `dnf5.conf(5)`, read 20 Nov 2026).
 
 ## Holding a Pin Back
 
