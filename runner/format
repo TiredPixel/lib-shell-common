@@ -23,28 +23,28 @@ main() {
     local -a shell envrc docker yaml yaml_unsorted workflow json json_ordered \
         toml md dotenv python js css html ansible
 
-    if defines shell_files; then
-        take shell 'formatting %d shell file(s)'
+    take shell 'formatting %d shell file(s)'
+    if [ ${#shell[@]} -gt 0 ]; then
         for f in "${shell[@]}"; do
             check shfmt rewrite "$f" shfmt "${shfmt_args[@]}" --filename "$f"
         done
     fi
 
-    if defines envrc_files; then
-        take envrc 'formatting %d direnv file(s)'
+    take envrc 'formatting %d direnv file(s)'
+    if [ ${#envrc[@]} -gt 0 ]; then
         for f in "${envrc[@]}"; do
             check shfmt rewrite "$f" shfmt "${shfmt_args[@]}" -ln bash \
                 --filename "$f"
         done
     fi
 
-    if defines docker_files; then
-        take docker 'formatting %d Dockerfile(s)'
+    take docker 'formatting %d Dockerfile(s)'
+    if [ ${#docker[@]} -gt 0 ]; then
         check dockerfmt dockerfmt "${dockerfmt_args[@]}" --write "${docker[@]}"
     fi
 
-    if defines yaml_files; then
-        take yaml 'formatting %d YAML file(s)'
+    take yaml 'formatting %d YAML file(s)'
+    if [ ${#yaml[@]} -gt 0 ]; then
         for f in "${yaml[@]}"; do
             if unrepeated yaml "$f"; then
                 check yq rewrite "$f" yq "${yq_args[@]}"
@@ -52,8 +52,8 @@ main() {
         done
     fi
 
-    if defines yaml_unsorted_files; then
-        take yaml_unsorted 'formatting %d unsorted YAML file(s)'
+    take yaml_unsorted 'formatting %d unsorted YAML file(s)'
+    if [ ${#yaml_unsorted[@]} -gt 0 ]; then
         for f in "${yaml_unsorted[@]}"; do
             if unrepeated yaml "$f"; then
                 check yq rewrite "$f" yq "${yq_unsorted_args[@]}"
@@ -69,8 +69,8 @@ main() {
         fi
     done
 
-    if defines json_files; then
-        take json 'formatting %d JSON file(s)'
+    take json 'formatting %d JSON file(s)'
+    if [ ${#json[@]} -gt 0 ]; then
         for f in "${json[@]}"; do
             if unrepeated json "$f"; then
                 check jq rewrite "$f" jq "${jq_args[@]}"
@@ -78,8 +78,8 @@ main() {
         done
     fi
 
-    if defines json_ordered_files; then
-        take json_ordered 'formatting %d ordered JSON file(s)'
+    take json_ordered 'formatting %d ordered JSON file(s)'
+    if [ ${#json_ordered[@]} -gt 0 ]; then
         for f in "${json_ordered[@]}"; do
             if unrepeated json "$f"; then
                 check jq rewrite "$f" jq "${jq_ordered_args[@]}"
@@ -87,40 +87,40 @@ main() {
         done
     fi
 
-    if defines toml_files; then
-        take toml 'formatting %d TOML file(s)'
+    take toml 'formatting %d TOML file(s)'
+    if [ ${#toml[@]} -gt 0 ]; then
         check taplo env RUST_LOG=warn taplo fmt "${toml[@]}"
     fi
 
-    if defines md_files; then
-        take md 'formatting %d Markdown file(s)'
+    take md 'formatting %d Markdown file(s)'
+    if [ ${#md[@]} -gt 0 ]; then
         check mdformat mdformat "${mdformat_args[@]}" "${md[@]}"
     fi
 
-    if defines dotenv_files; then
-        take dotenv 'formatting %d dotenv file(s)'
+    take dotenv 'formatting %d dotenv file(s)'
+    if [ ${#dotenv[@]} -gt 0 ]; then
         check dotenv-linter dotenv-linter fix --no-backup "${dotenv[@]}"
     fi
 
-    if defines python_files; then
-        take python 'formatting %d Python file(s)'
+    take python 'formatting %d Python file(s)'
+    if [ ${#python[@]} -gt 0 ]; then
         # Fixes first, since a fix can leave code the formatter lays out again.
         check ruff ruff check --fix-only "${python[@]}"
         check ruff-format ruff format "${python[@]}"
     fi
 
-    if defines js_files; then
-        take js 'formatting %d JavaScript file(s)'
+    take js 'formatting %d JavaScript file(s)'
+    if [ ${#js[@]} -gt 0 ]; then
         check semistandard semistandard --fix "${js[@]}"
     fi
 
-    if defines css_files; then
-        take css 'formatting %d CSS file(s)'
+    take css 'formatting %d CSS file(s)'
+    if [ ${#css[@]} -gt 0 ]; then
         check prettier prettier --write "${css[@]}"
     fi
 
-    if defines html_files; then
-        take html 'formatting %d HTML file(s)'
+    take html 'formatting %d HTML file(s)'
+    if [ ${#html[@]} -gt 0 ]; then
         check prettier prettier --write "${html[@]}"
     fi
 

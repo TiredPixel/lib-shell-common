@@ -83,13 +83,21 @@ defines() {
     declare -F "$1" >/dev/null
 }
 
-# Collects the set $1_files into the array $1, reporting its size through the
-# printf format $2.
+# Collects into the array $1 the set $1_files, which must name a file, or where
+# the repository leaves it undefined what $1_found finds, if anything, reporting
+# the array's size through the printf format $2 where it holds any.
 take() {
     local -n take_into=$1
 
-    collect "$1" "$1_files"
-    say "$2" "${#take_into[@]}"
+    take_into=()
+    if defines "$1_files"; then
+        collect "$1" "$1_files"
+    elif defines "$1_found"; then
+        collect "$1" --may-be-empty "$1_found"
+    fi
+    if [ ${#take_into[@]} -gt 0 ]; then
+        say "$2" "${#take_into[@]}"
+    fi
 }
 
 # Prints a heading through the printf format $1 and the arguments after it,
@@ -183,6 +191,176 @@ test_files() (
     shopt -s globstar dotglob
     printf '%s\0' test/**/*.test
 )
+
+# Each submodule's path, from .gitmodules where the tree holds one, read with -z
+# since a path may hold a space; git config exits 1 where no path matches.
+submodules() {
+    local entry
+
+    if [ -e .gitmodules ]; then
+        {
+            git config -f .gitmodules -z --get-regexp '\.path$' ||
+                [ $? -eq 1 ]
+        } | while IFS= read -r -d '' entry; do
+            printf '%s\0' "${entry#*$'\n'}"
+        done
+    fi
+}
+
+# What the searches leave out, each word a path from the root or a glob, as
+# find's -path reads one, pruned with all below it: git's own directory, lib/
+# and every submodule, each checked in its own repository, and each *.lock,
+# which a tool writes whole, as docker/upgrade writes its FILE.lock/.
+collect skip_paths --may-be-empty submodules
+skip_paths=(.git lib '*.lock' "${skip_paths[@]}")
+
+# Each file under the root that the find tests given select, less skip_paths,
+# named from the root and sorted. Links are left out, so that no file is found
+# twice or outside the tree.
+found() {
+    local -a prune=()
+    local path
+
+    for path in "${skip_paths[@]}"; do
+        prune+=(-path "./${path%/}" -o)
+    done
+    find . \( "${prune[@]}" -false \) -prune -o -type f \( "$@" \) \
+        -printf '%P\0' | LC_ALL=C sort -z
+}
+
+# Each file found by the find tests after $1, and each other whose first line
+# matches the extended regex $1, since a script often carries no suffix; sorted.
+found_scripts() {
+    local pattern=$1 f first
+    local -a others
+
+    shift
+    collect others --may-be-empty found ! \( "$@" \)
+    {
+        found "$@"
+        for f in "${others[@]}"; do
+            # read, since $(head) warns of each NUL byte a binary file holds.
+            { IFS= read -r first || :; } <"$f"
+            if [[ $first =~ $pattern ]]; then
+                printf '%s\0' "$f"
+            fi
+        done
+    } | LC_ALL=C sort -z
+}
+
+# The NUL-separated paths on stdin, less each that a set named after it prints,
+# where the repository defines that set, or that lies below a directory one
+# prints, so that no file is checked by two sets' rules at odds.
+less_named() {
+    local -a named=() paths
+    local set path n
+
+    for set; do
+        if defines "$set"; then
+            collect paths --may-be-empty "$set"
+            named+=("${paths[@]#./}")
+        fi
+    done
+    while IFS= read -r -d '' path; do
+        for n in "${named[@]}"; do
+            if [ "$path" = "$n" ] || [[ $path == "${n%/}/"* ]]; then
+                continue 2
+            fi
+        done
+        printf '%s\0' "$path"
+    done
+}
+
+# The searches for each set a repository leaves undefined, which turn its pass
+# on where they find a file. A repository's own SET_found replaces one, and
+# SET_found() { :; } turns its pass off.
+
+# A bash or sh shebang, or in a sourced file, which carries none, ShellCheck's
+# shell directive.
+shell_found() {
+    local shebang='^#!.*[/[:space:]](ba)?sh([[:space:]]|$)'
+
+    found_scripts "$shebang|^# shellcheck shell=(ba)?sh( |\$)" \
+        -name '*.sh' -o -name '*.bash'
+}
+
+envrc_found() {
+    found -name .envrc -o -name .envrc.example
+}
+
+# Not *.dockerignore, which Docker reads beside a Dockerfile of that name.
+docker_found() {
+    found \( -name Dockerfile -o -name 'Dockerfile.*' \
+        -o -name '*.Dockerfile' \) ! -name '*.dockerignore'
+}
+
+# The names Compose reads by default, but not its overrides, which are no whole
+# project alone.
+compose_found() {
+    found -name compose.yaml -o -name compose.yml \
+        -o -name docker-compose.yaml -o -name docker-compose.yml
+}
+
+# The names make reads by default, and included makefiles.
+make_found() {
+    found -name GNUmakefile -o -name makefile -o -name Makefile -o -name '*.mk'
+}
+
+# Less the workflows, which their own pass checks; the YAML of the sets that
+# keep its keys in their own order or check it with yamllint alone; the Ansible,
+# whose key order ansible-lint checks; and the vault files, which are encrypted.
+# None where ansible_files names nothing, which gives ansible-lint the whole
+# tree.
+yaml_found() {
+    local -a ansible
+
+    if defines ansible_files; then
+        collect ansible --may-be-empty ansible_files
+        [ ${#ansible[@]} -gt 0 ] || return 0
+    fi
+    found -name '*.yml' -o -name '*.yaml' | less_named workflow_files \
+        yaml_unsorted_files yaml_lint_files ansible_files vault_files
+}
+
+# Not package-lock.json, which npm writes whole, nor the JSON whose keys keep
+# their own order.
+json_found() {
+    found -name '*.json' ! -name package-lock.json |
+        less_named json_ordered_files
+}
+
+toml_found() {
+    found -name '*.toml'
+}
+
+md_found() {
+    found -name '*.md'
+}
+
+# Examples alone, since a .env holds a checkout's settings.
+dotenv_found() {
+    found -name .env.example -o -name '*.env.example'
+}
+
+python_found() {
+    found_scripts '^#!.*[/[:space:]]python3?([[:space:]]|$)' -name '*.py'
+}
+
+js_found() {
+    found -name '*.js' -o -name '*.mjs'
+}
+
+css_found() {
+    found -name '*.css'
+}
+
+html_found() {
+    found -name '*.html'
+}
+
+jinja_found() {
+    found -name '*.j2'
+}
 
 # shellcheck source=/dev/null # An override would mark its default unreachable.
 source "$settings"

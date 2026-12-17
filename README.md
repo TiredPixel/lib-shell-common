@@ -12,13 +12,13 @@ The scripts also run these, which a repository needs wherever it runs them:
 - `github/`: git; `gh` and `jq` for `github/review-gate`; `base64` and `tr` for `github/pins-reachable`; git-lfs for `github/lfs-pointers`, and `gh` for the step that runs it
 - `lint/`: `diff`, and the tool it is given, for `lint/form-diff`; kubeconform for `lint/kubernetes`; mikefarah's yq and jq for `lint/repeat-keys`; `python3`, 3.11 or newer, and jinja2 for `lint/jinja-parse`
 - `project/`: git and `make`; the docker CLI with Compose v2 for `project/start` and `project/stop`, with a Compose whose `up` takes `--pull`, `--wait`, and `--wait-timeout`, and whose `pull` takes `--ignore-buildable`, for `project/start`
-- `runner/`: for each pass a repository's settings define, its tools: ShellCheck and shfmt, hadolint and dockerfmt, Compose, checkmake, yq and yamllint, actionlint, kubeconform, jq, taplo, mdformat, dotenv-linter, ruff, semistandard, Prettier, ansible-lint, and `python3` with jinja2
+- `runner/`: for each pass that runs, its tools: ShellCheck and shfmt, hadolint and dockerfmt, Compose, checkmake, yq and yamllint, actionlint, kubeconform, jq, taplo, mdformat, dotenv-linter, ruff, semistandard, Prettier, ansible-lint, and `python3` with jinja2; and git where the tree holds `.gitmodules`
 - `testing/` and `shell/`: Bash alone, 5.1 or newer for `testing/run`
 - `ansible/`: ansible-lint, and `jq` for `ansible/inventory-ssh-known-hosts`
 - `helm/`: Helm 4 and kubectl
 - `terraform/`: Terraform
 
-The scripts assume POSIX utilities, and these forms beyond POSIX, some of them GNU's alone: `readlink -f`, `realpath -e`, `sort -V` and `sort -z`, `diff --label`, and `find`'s `-mindepth` and `-maxdepth`; and GNU's `nproc` and `truncate`. Of the scripts that `make upgrade-pre` and `make upgrade-pin` run, `docker/upgrade` uses none of these forms, so it runs on macOS too, and `project/submodule-update` and `project/submodule-upgrade`, like `project/submodule-init`, use only `readlink -f`.
+The scripts assume POSIX utilities, and these forms beyond POSIX, some of them GNU's alone: `readlink -f`, `realpath -e`, `sort -V` and `sort -z`, `diff --label`, and `find`'s `-mindepth`, `-maxdepth`, and `-printf`; and GNU's `nproc` and `truncate`. Of the scripts that `make upgrade-pre` and `make upgrade-pin` run, `docker/upgrade` uses none of these forms, so it runs on macOS too, and `project/submodule-update` and `project/submodule-upgrade`, like `project/submodule-init`, use only `readlink -f`.
 
 `make upgrade` runs on the host rather than in an image: `docker/upgrade` drives the Docker daemon, which a container would reach only through its socket, and the upgrade reads and writes the checkout's git state, which a repository's `.dockerignore` keeps out of its images.
 
@@ -49,32 +49,36 @@ lint:
 
 `bin/lint` checks and writes nothing, and `bin/format` rewrites the same files with each tool's safe fixes. Both run from the repository's root, in its image. Each sources the library's defaults, then the `settings` beside the path it was run as, such as `bin/settings` for `bin/lint`, so whatever the repository defines there wins.
 
-Each pass reads a set, a function in `bin/settings` printing NUL-separated paths. A set that is defined turns its pass on, and one left undefined leaves it off; a set that fails, or prints nothing, fails the run. The sets, and what their passes run:
+Each pass reads a set, a function in `bin/settings` printing NUL-separated paths. A set that is defined turns its pass on; a set that fails, or prints nothing, fails the run. A set left undefined is searched for where the list below gives a search: the function `SET_found`, such as `md_found` for `md_files`, runs in its place, and the pass runs only where it finds a file; a set with no search stays off. A search finds regular files, links left out, anywhere in the tree but the paths `skip_paths` names. `bin/settings` may define its own `SET_found`, such as `md_found() { found -name '*.md' ! -path './doc/*'; }`, and `SET_found() { :; }` turns the pass off. The sets, their searches, and what their passes run:
 
-- `shell_files`: ShellCheck and shfmt
-- `envrc_files`: ShellCheck and shfmt on direnv files, read as bash
-- `docker_files`: dockerfmt and hadolint, and in `bin/lint` `lint/dockerfile-pins`, which names each image a `FROM`, `COPY --from=`, or `RUN --mount=...from=` takes other than by `@sha256:` digest, `scratch`, or an earlier stage, and each `# syntax=` line
-- `compose_files`: `docker-compose --profile '*' config -q` on each file alone, in `bin/lint` only
-- `make_files`: checkmake, in `bin/lint` only
-- `yaml_files`: yq with keys sorted, and yamllint
+- `shell_files`: searched for as each `*.sh` and `*.bash`, and each other file whose first line is a bash or sh shebang or ShellCheck's `shell=bash` or `shell=sh` directive: ShellCheck and shfmt
+- `envrc_files`: searched for as each `.envrc` and `.envrc.example`: ShellCheck and shfmt on direnv files, read as bash
+- `docker_files`: searched for as each `Dockerfile`, `Dockerfile.*`, and `*.Dockerfile` but `*.dockerignore`: dockerfmt and hadolint, and in `bin/lint` `lint/dockerfile-pins`, which names each image a `FROM`, `COPY --from=`, or `RUN --mount=...from=` takes other than by `@sha256:` digest, `scratch`, or an earlier stage, and each `# syntax=` line
+- `compose_files`: searched for as each `compose.yaml`, `compose.yml`, `docker-compose.yaml`, and `docker-compose.yml`: `docker-compose --profile '*' config -q` on each file alone, in `bin/lint` only
+- `make_files`: searched for as each `GNUmakefile`, `makefile`, `Makefile`, and `*.mk`: checkmake, in `bin/lint` only
+- `yaml_files`: searched for as each `*.yml` and `*.yaml` but those that `workflow_files`, `yaml_unsorted_files`, `yaml_lint_files`, `ansible_files`, and `vault_files` name, or that lie in a directory one names, and none where `ansible_files` names nothing: yq with keys sorted, and yamllint
 - `yaml_unsorted_files`: yq with keys in their own order, and yamllint
 - `yaml_lint_files`: yamllint alone
 - `workflow_files`: always on, and may print nothing; by default each `*.yml` and `*.yaml` directly in `.github/workflows.new/` and `.github/workflows/`: yq with keys sorted, yamllint, and actionlint, run from a temporary directory linking each top-level path and holding a `.git`, since actionlint checks local actions and reusable workflows only where it finds `.git`, which the image leaves out
 - `kube_files`: `lint/kubernetes`, in `bin/lint` only
-- `json_files` and `json_ordered_files`: jq, with keys sorted or in their own order
-- `toml_files`: taplo
-- `md_files`: mdformat
-- `dotenv_files`: dotenv-linter
-- `python_files`: ruff
-- `js_files`: semistandard
-- `css_files` and `html_files`: Prettier
+- `json_files`: searched for as each `*.json` but `package-lock.json` and those `json_ordered_files` names: jq with keys sorted
+- `json_ordered_files`: jq with keys in their own order
+- `toml_files`: searched for as each `*.toml`: taplo
+- `md_files`: searched for as each `*.md`: mdformat
+- `dotenv_files`: searched for as each `.env.example` and `*.env.example`: dotenv-linter
+- `python_files`: searched for as each `*.py`, and each other file whose first line is a `python` or `python3` shebang: ruff
+- `js_files`: searched for as each `*.js` and `*.mjs`: semistandard
+- `css_files`: searched for as each `*.css`: Prettier
+- `html_files`: searched for as each `*.html`: Prettier
 - `ansible_files`: `ansible/test` and `ansible/format`; this set may print nothing, which gives ansible-lint no path, so it reads the whole tree
-- `jinja_files`: `lint/jinja-parse`, in `bin/lint` only (*Checking Ansible*)
+- `jinja_files`: searched for as each `*.j2`: `lint/jinja-parse`, in `bin/lint` only (*Checking Ansible*)
 - `vault_files`: always on, and may print nothing, which skips its pass; by default each `group_vars/*/*vault.yml`, the files `ansible_lint_args` leaves out: `lint/vault-encrypted`, in `bin/lint` only (*Checking Ansible*)
 
 `bin/format` runs `lint/repeat-keys` on each file of `yaml_files`, `yaml_unsorted_files`, `workflow_files`, `json_files`, and `json_ordered_files` before rewriting it, and refuses, without writing it, one that repeats a key, failing the pass `repeat-keys`, since sorting YAML keys or rewriting JSON keeps one value of the key. `bin/lint` runs it on the same sets, since yamllint passes a repeated `<<` merge key, which sorting keys loses, and jq refuses none (*Checking a File's Form*). A repository whose file must repeat a key leaves it out of those sets, putting a YAML one in `yaml_lint_files`, which yamllint alone reads.
 
-`files_sorted ARG...` prints what `find ARG...` finds, sorted, and `files_shebang LANG [--recursive] DIR...` prints each file in each `DIR` whose first line is a `LANG` shebang, or for bash a `# shellcheck shell=bash` directive, failing where a `DIR` holds none.
+`files_sorted ARG...` prints what `find ARG...` finds, sorted, and `files_shebang LANG [--recursive] DIR...` prints each file in each `DIR` whose first line is a `LANG` shebang, or for bash a `# shellcheck shell=bash` directive, failing where a `DIR` holds none. `found TEST...` prints each file a search with the `find` tests given finds, and `found_scripts REGEX TEST...` also each other whose first line matches the extended regex `REGEX`.
+
+`skip_paths` holds what every search leaves out, each word a path from the root, or a glob as `find -path` reads one, left out with all below it: by default `.git`; `lib` and each submodule `.gitmodules` names, each checked in its own repository; and each `*.lock`, which a tool writes whole, as `docker/upgrade` writes its `FILE.lock/`. Where the tree holds no `.gitmodules`, as in an image whose `.dockerignore` leaves out dot paths, a submodule outside `lib/` needs a word of its own. `bin/settings` may add to it, such as `skip_paths+=(config)`, or set it whole, `skip_paths=('*')` turning every search off.
 
 A set names fixed files with `printf '%s\0'` and found ones with these helpers:
 
@@ -264,6 +268,7 @@ The new copy reads the review app's private key from the secret `REVIEW_APP_PRIV
 
 These checks are new or stricter:
 
+- `bin/lint` and `bin/format` search for each set `bin/settings` leaves undefined, and run its pass on what they find (*Linting and Formatting a Repository*): to leave files alone, add their paths to `skip_paths`, define the set, or define its search, `SET_found() { :; }` turning the pass off
 - `bin/lint`'s Dockerfile pass runs `lint/dockerfile-pins` (*Linting and Formatting a Repository*): pin each `FROM` by digest under a `# TRACK FROM` line, take a `COPY --from=` or mount's image through a stage so pinned, since `docker/upgrade` re-pins only `FROM` lines, and drop any `# syntax=` line for BuildKit's built-in frontend
 - `bin/lint` and `bin/format` refuse a YAML or JSON file of their sets that repeats a key, which `bin/format` leaves unwritten (*Linting and Formatting a Repository*): drop the repeat, or leave the file out of those sets, a YAML one in `yaml_lint_files`
 - `docker/build --push` and `docker/build-tags --push` refuse a tree with changes or untracked files `.gitignore` does not exclude, a submodule's changes included whatever its `ignore` setting, a Dockerfile, `Dockerfile.dockerignore`, or context git does not track, and a branch named like a release, such as `v1` or `1.2`, or starting with `.`, `+`, or `-` (*Building and Pushing Images*)
@@ -1028,7 +1033,7 @@ lib/shell-common/project/tag-next
 lib/shell-common/ansible/test --strict --exclude lib/ --
 ```
 
-`lint/jinja-parse` reads NUL-separated paths on stdin and parses each file as a Jinja template without rendering it, with the options Ansible's template module defaults to, `trim_blocks` on and no extension. A first line starting `#jinja2:` sets the template's options as Ansible reads that line, comma-separated `key: value` pairs, each value a Python literal, as `#jinja2: variable_start_string: '[%', variable_end_string: '%]'`; a header Ansible refuses, such as one naming an option it does not take, fails the file, and the line parses as blank, so line numbers stay true. ansible-lint reads Jinja only inside YAML, so a role template's syntax error otherwise shows only once Ansible renders it on a host. It names each syntax error on stdout as `FILE:LINE: message`, and on stderr each file it cannot read as UTF-8; it never writes, tries every file, and fails where any fails. It runs `python3 -P -W error`, so no module in the directory it runs from shadows jinja2, and any warning is an error, such as Python's for an invalid escape in a string. `bin/lint` runs it on `jinja_files`, which a repository defines to list its templates, such as each file in its roles' `templates/`:
+`lint/jinja-parse` reads NUL-separated paths on stdin and parses each file as a Jinja template without rendering it, with the options Ansible's template module defaults to, `trim_blocks` on and no extension. A first line starting `#jinja2:` sets the template's options as Ansible reads that line, comma-separated `key: value` pairs, each value a Python literal, as `#jinja2: variable_start_string: '[%', variable_end_string: '%]'`; a header Ansible refuses, such as one naming an option it does not take, fails the file, and the line parses as blank, so line numbers stay true. ansible-lint reads Jinja only inside YAML, so a role template's syntax error otherwise shows only once Ansible renders it on a host. It names each syntax error on stdout as `FILE:LINE: message`, and on stderr each file it cannot read as UTF-8; it never writes, tries every file, and fails where any fails. It runs `python3 -P -W error`, so no module in the directory it runs from shadows jinja2, and any warning is an error, such as Python's for an invalid escape in a string. `bin/lint` runs it on `jinja_files`, by default each `*.j2` a search finds, which a repository defines to list its templates, such as each file in its roles' `templates/`:
 
 ```sh
 jinja_files() {

@@ -163,6 +163,93 @@ if [ "$rc" != 1 ] ||
     test_fail no-tests "exit $rc: $(<"$test_tmp/err")"
 fi
 
+# The searches find regular files from the root, sorted and named from it,
+# leaving out links, .git, lib/, each submodule, each *.lock, and each path
+# skip_paths gains, given with or without a trailing slash.
+t=$(tree found)
+cat >"$t/bin/settings" <<'EOF'
+# shellcheck shell=bash
+skip_paths+=(cfg/ 'gen/*.md')
+skips() { printf '%s\0' "${skip_paths[@]}"; }
+EOF
+mkdir -p -- "$t/.git" "$t/lib/x" "$t/s m" "$t/cfg" "$t/gen" \
+    "$t/d/app.Dockerfile.lock"
+printf '[submodule "s m"]\n\tpath = s m\n\turl = ../s\n' >"$t/.gitmodules"
+touch -- "$t/README.md" "$t/d/b.md" "$t/.git/c.md" "$t/lib/x/c.md" \
+    "$t/s m/c.md" "$t/cfg/c.md" "$t/gen/c.md" "$t/d/app.Dockerfile.lock/c.md"
+ln -s -- README.md "$t/link.md"
+test_check found 0 $'README.md\nd/b.md' '' \
+    env -C "$t" "$driver" found -name '*.md'
+test_check found-skip 0 $'.git\nlib\n*.lock\ns m\ncfg/\ngen/*.md' '' \
+    env -C "$t" "$driver" skips
+
+# Scripts are found by suffix, or by a first line naming their language, a
+# binary file's NUL bytes drawing no warning.
+t=$(tree scripts)
+echo '# shellcheck shell=bash' >"$t/bin/settings"
+mkdir -p -- "$t/s"
+printf '#!/bin/sh -e\n' >"$t/s/a"
+printf '#!/usr/bin/env bash\n' >"$t/s/b.test"
+printf '# shellcheck shell=sh\n' >"$t/s/c"
+printf 'x\n' >"$t/s/d.sh"
+: >"$t/s/e.bash"
+printf '#!/usr/bin/env zsh\n' >"$t/s/f"
+printf '#!/usr/bin/env bashful\n' >"$t/s/g"
+printf '\177ELF\0\n#!/bin/bash\n' >"$t/s/h"
+printf '#!/usr/bin/env python3\n' >"$t/s/p"
+printf '#!/usr/bin/python\n' >"$t/s/q"
+: >"$t/s/r.py"
+test_check found-shell 0 $'bin/settings\ns/a\ns/b.test\ns/c\ns/d.sh\ns/e.bash' \
+    '' env -C "$t" "$driver" shell_found
+test_check found-python 0 $'s/p\ns/q\ns/r.py' '' \
+    env -C "$t" "$driver" python_found
+
+# Each other search finds its kind by name; YAML and JSON leave out what the
+# sets taking them otherwise name, a directory with all below it.
+t=$(tree kinds)
+cat >"$t/bin/settings" <<'EOF'
+# shellcheck shell=bash
+yaml_unsorted_files() { printf '%s\0' u.yml; }
+yaml_lint_files() { printf '%s\0' ./l.yaml; }
+ansible_files() { printf '%s\0' play/ p.yml; }
+json_ordered_files() { printf '%s\0' o.json; }
+EOF
+mkdir -p -- "$t/.github/workflows" "$t/play" "$t/group_vars/all" "$t/d"
+touch -- "$t/.envrc" "$t/d/.envrc.example" "$t/.envrc.local" \
+    "$t/Dockerfile" "$t/Dockerfile.dev" "$t/d/app.Dockerfile" \
+    "$t/Dockerfile.dockerignore" "$t/compose.yaml" "$t/d/docker-compose.yml" \
+    "$t/compose.override.yml" "$t/Makefile" "$t/d/GNUmakefile" "$t/makefile" \
+    "$t/up.mk" "$t/a.yml" "$t/u.yml" "$t/l.yaml" "$t/p.yml" "$t/play/t.yml" \
+    "$t/.github/workflows/w.yml" "$t/group_vars/all/vault.yml" "$t/a.json" \
+    "$t/o.json" "$t/d/package-lock.json" "$t/a.toml" "$t/.env.example" \
+    "$t/d/app.env.example" "$t/.env" "$t/a.js" "$t/a.mjs" "$t/a.css" \
+    "$t/a.html" "$t/a.j2"
+test_check found-envrc 0 $'.envrc\nd/.envrc.example' '' \
+    env -C "$t" "$driver" envrc_found
+test_check found-docker 0 $'Dockerfile\nDockerfile.dev\nd/app.Dockerfile' '' \
+    env -C "$t" "$driver" docker_found
+test_check found-compose 0 $'compose.yaml\nd/docker-compose.yml' '' \
+    env -C "$t" "$driver" compose_found
+test_check found-make 0 $'Makefile\nd/GNUmakefile\nmakefile\nup.mk' '' \
+    env -C "$t" "$driver" make_found
+yaml='a.yml
+compose.override.yml
+compose.yaml
+d/docker-compose.yml'
+test_check found-yaml 0 "$yaml" '' env -C "$t" "$driver" yaml_found
+test_check found-json 0 a.json '' env -C "$t" "$driver" json_found
+test_check found-toml 0 a.toml '' env -C "$t" "$driver" toml_found
+test_check found-dotenv 0 $'.env.example\nd/app.env.example' '' \
+    env -C "$t" "$driver" dotenv_found
+test_check found-js 0 $'a.js\na.mjs' '' env -C "$t" "$driver" js_found
+test_check found-css 0 a.css '' env -C "$t" "$driver" css_found
+test_check found-html 0 a.html '' env -C "$t" "$driver" html_found
+test_check found-jinja 0 a.j2 '' env -C "$t" "$driver" jinja_found
+
+# YAML is ansible-lint's alone where ansible_files names nothing.
+echo 'ansible_files() { :; }' >>"$t/bin/settings"
+test_check found-yaml-ansible 0 '' '' env -C "$t" "$driver" yaml_found
+
 # A setting the library does not run fails the run, naming it, before the
 # caller's own work runs.
 for f in md_links_files format_before; do

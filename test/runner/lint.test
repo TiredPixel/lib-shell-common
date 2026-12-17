@@ -45,8 +45,7 @@ yamllint_default="--strict -d $(printf %q \
 ansible_defaults='--strict --exclude lib/ --exclude group_vars/\*/\*vault.yml'
 
 t=$(test_runner_tree full)
-cat >"$t/bin/settings" <<'EOF'
-# shellcheck shell=bash
+cat >>"$t/bin/settings" <<'EOF'
 shell_files() { printf '%s\0' 's/a b' s/c; }
 envrc_files() { printf '%s\0' .envrc; }
 docker_files() { printf '%s\0' Dockerfile; }
@@ -203,8 +202,7 @@ test_usage usage lint env -C "$t" "$script" x
 
 # A defined set naming nothing is a setup fault, so the run stops at once.
 t=$(test_runner_tree empty)
-cat >"$t/bin/settings" <<'EOF'
-# shellcheck shell=bash
+cat >>"$t/bin/settings" <<'EOF'
 shell_files() { printf '%s\0' a; }
 docker_files() { :; }
 EOF
@@ -218,8 +216,7 @@ test_calls empty order shellcheck shfmt
 # workflows still go through each YAML check and actionlint, which reads a
 # config only where one is named, .yaml before .yml.
 t=$(test_runner_tree bare)
-cat >"$t/bin/settings" <<'EOF'
-# shellcheck shell=bash
+cat >>"$t/bin/settings" <<'EOF'
 ansible_files() { :; }
 EOF
 bare='
@@ -290,8 +287,7 @@ t=$(test_runner_tree overrides)
 for f in u.yml a.json o.json; do
     echo '{}' >"$t/$f"
 done
-cat >"$t/bin/settings" <<'EOF'
-# shellcheck shell=bash
+cat >>"$t/bin/settings" <<'EOF'
 shellcheck_args=(-S error)
 jq_args=(--indent 4 --sort-keys .)
 jq_ordered_args=(--indent 4 .)
@@ -337,8 +333,7 @@ test_calls overrides ansible '--exclude lib/ --' ANSIBLE_CONFIG=
 # A .mdformat.toml at the tree's root is left to set the wrap, since an option
 # would override it.
 t=$(test_runner_tree md-config)
-cat >"$t/bin/settings" <<'EOF'
-# shellcheck shell=bash
+cat >>"$t/bin/settings" <<'EOF'
 md_files() { printf '%s\0' README.md; }
 EOF
 : >"$t/.mdformat.toml"
@@ -352,8 +347,7 @@ test_calls md-config mdformat '--check README.md'
 # defaults.
 t=$(test_runner_tree kube-args)
 echo 'kind: Pod' >"$t/k.yaml"
-cat >"$t/bin/settings" <<'EOF'
-# shellcheck shell=bash
+cat >>"$t/bin/settings" <<'EOF'
 kubeconform_args=(-schema-location 'k/{{.ResourceKind}}.json')
 kube_files() { printf '%s\0' k.yaml; }
 EOF
@@ -369,7 +363,6 @@ test_calls kube-args kubeconform \
 # tree is not taken for a workflow.
 : >"$test_tmp/order.calls"
 t=$(test_runner_tree no-workflow)
-echo '# shellcheck shell=bash' >"$t/bin/settings"
 rm -r -- "$t/.github"
 : >"$t/docker-compose.yml"
 test_check no-workflow 0 '' $'\nlint: checking 0 workflow(s)' \
@@ -379,7 +372,6 @@ test_calls no-workflow order
 # Each vault file left decrypted is named, nothing of it printed, under a pass
 # of its own.
 t=$(test_runner_tree vault)
-echo '# shellcheck shell=bash' >"$t/bin/settings"
 mkdir -p -- "$t/group_vars/all" "$t/group_vars/prd"
 printf '%s\n' --- 'password: plaintext' >"$t/group_vars/all/vault.yml"
 printf '%s\n' "\$ANSIBLE_VAULT;1.1;AES256" 6162 >"$t/group_vars/prd/vault.yml"
@@ -410,8 +402,7 @@ lint: checking 1 workflow(s)' env -C "$t" "$script"
 
 # The Dockerfile pass also names each image taken by tag alone, on stdout.
 t=$(test_runner_tree tagged)
-cat >"$t/bin/settings" <<'EOF'
-# shellcheck shell=bash
+cat >>"$t/bin/settings" <<'EOF'
 docker_files() { printf '%s\0' Dockerfile; }
 EOF
 echo 'FROM debian:13' >"$t/Dockerfile"
@@ -423,5 +414,39 @@ lint: checking 1 workflow(s)
 
 lint: failed: dockerfile-pins' \
     env -C "$t" "$script"
+
+# A set left undefined is searched for, its pass running only where the search
+# finds a file; a set of the repository's own wins whole, and a search of its
+# own finding nothing turns the pass off.
+for f in order shellcheck yamllint jq; do
+    : >"$test_tmp/$f.calls"
+done
+t=$(test_runner_tree found)
+cat >"$t/bin/settings" <<'EOF'
+# shellcheck shell=bash
+json_files() { printf '%s\0' a.json; }
+md_found() { :; }
+EOF
+echo 'FROM scratch' >"$t/Dockerfile"
+for f in a.yml a.json b.json; do
+    echo '{}' >"$t/$f"
+done
+echo '# Read me' >"$t/README.md"
+test_check found 0 '' '
+lint: checking 1 shell file(s)
+
+lint: checking 1 Dockerfile(s)
+
+lint: checking 1 YAML file(s)
+
+lint: checking 1 workflow(s)
+
+lint: checking 1 JSON file(s)' env -C "$t" "$script"
+test_calls found order shellcheck shfmt dockerfmt hadolint yq yq yamllint yq \
+    yq yamllint actionlint jq jq
+test_calls found shellcheck '-x -P SCRIPTDIR bin/settings'
+test_calls found yamllint "$yamllint_default -- a.yml" \
+    "$yamllint_default -- .github/workflows/build.yml"
+test_calls found jq "$repeat_json a.json" '--sort-keys . a.json'
 
 test_finish
