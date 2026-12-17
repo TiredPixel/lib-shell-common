@@ -60,6 +60,11 @@ done
 for arg in --plain-http --plain-http=true; do
     refused "plain$arg" "$arg, since a chart comes over HTTPS alone" "$arg"
 done
+# --insecure-skip-tls-verify would turn off the check HTTPS relies on.
+for arg in --insecure-skip-tls-verify --insecure-skip-tls-verify=true; do
+    refused "insecure$arg" \
+        "$arg, since a chart's server certificate is checked" "$arg"
+done
 
 # An empty HELM_KUBE* variable aims nothing.
 HELM_KUBECONTEXT='' test_check upgrade 0 '' 'helm/upgrade: context example' \

@@ -353,12 +353,14 @@ for want in 'describe --match v\*' 'describe --abbrev=0 --match v\*'; do
 done
 opts=()
 
-# Each --build-arg goes to docker, other BUILDKIT_ names included, save
-# GIT_DESCRIBE and IMAGE_SOURCE, which the script sets itself, BUILDKIT_SYNTAX,
-# and BUILDKIT_INLINE_CACHE.
+# Each --build-arg goes to docker, other BUILDKIT_ names and a BUILDKIT_SYNTAX
+# pinned by digest included, save GIT_DESCRIBE and IMAGE_SOURCE, which the
+# script sets itself, BUILDKIT_SYNTAX otherwise, and BUILDKIT_INLINE_CACHE.
+syntax=BUILDKIT_SYNTAX=docker/dockerfile:1@sha256:$(printf '%064d' 0)
 build_args="--build-arg A=1 --build-arg B=x=y"
-build_args+=" --build-arg BUILDKIT_CACHE_MOUNT_NS=x"
-opts=(--build-arg A=1 --build-arg B=x=y --build-arg BUILDKIT_CACHE_MOUNT_NS=x)
+build_args+=" --build-arg BUILDKIT_CACHE_MOUNT_NS=x --build-arg $syntax"
+opts=(--build-arg A=1 --build-arg B=x=y --build-arg BUILDKIT_CACHE_MOUNT_NS=x
+    --build-arg "$syntax")
 expect 1.2 a-b 1.2 1
 check build-args 0 a/b 1.2 1.2 "$calls"
 

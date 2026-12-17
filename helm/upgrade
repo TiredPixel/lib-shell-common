@@ -49,6 +49,11 @@ for arg; do
     if [[ $arg == --plain-http || $arg == --plain-http=* ]]; then
         refuse "$arg" 'a chart comes over HTTPS alone'
     fi
+    # Skips the chart server's certificate check, which HTTPS relies on.
+    if [[ $arg == --insecure-skip-tls-verify ||
+        $arg == --insecure-skip-tls-verify=* ]]; then
+        refuse "$arg" "a chart's server certificate is checked"
+    fi
 done
 
 context=$(kubectl config current-context)

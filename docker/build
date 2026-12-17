@@ -65,7 +65,8 @@ while [[ $# -gt 1 && $1 == --* ]]; do
             refuse_build_arg IMAGE_SOURCE "the source comes from --image-source"
             ;;
         BUILDKIT_SYNTAX)
-            refuse_build_arg BUILDKIT_SYNTAX \
+            # Pinned by digest, as lint/dockerfile-pins takes a # syntax= line.
+            [[ $2 == *@sha256:* ]] || refuse_build_arg BUILDKIT_SYNTAX \
                 "it takes a frontend image by tag past lint/dockerfile-pins"
             ;;
         BUILDKIT_INLINE_CACHE)

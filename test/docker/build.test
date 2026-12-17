@@ -389,14 +389,16 @@ check cache-stages 0 "$(build prd a-b.prd a-b.prd a-b.base)" \
     "fake docker: built" "fake docker: building" --cache-stage prd \
     --cache-stage base prd
 
-# Each --build-arg goes to docker, other BUILDKIT_ names included, save
-# GIT_DESCRIBE and IMAGE_SOURCE, which the script sets itself, BUILDKIT_SYNTAX,
-# and BUILDKIT_INLINE_CACHE, refused with or without a value.
+# Each --build-arg goes to docker, other BUILDKIT_ names and a BUILDKIT_SYNTAX
+# pinned by digest included, save GIT_DESCRIBE and IMAGE_SOURCE, which the
+# script sets itself, BUILDKIT_SYNTAX otherwise, and BUILDKIT_INLINE_CACHE,
+# refused with or without a value.
+syntax=BUILDKIT_SYNTAX=docker/dockerfile:1@sha256:$(printf '%064d' 0)
 build_args="--build-arg A=1 --build-arg B=x=y"
-build_args+=" --build-arg BUILDKIT_CACHE_MOUNT_NS=x"
+build_args+=" --build-arg BUILDKIT_CACHE_MOUNT_NS=x --build-arg $syntax"
 check build-args 0 "$(build dev a-b.dev a-b.dev)" "fake docker: built" \
     "fake docker: building" --build-arg A=1 --build-arg B=x=y \
-    --build-arg BUILDKIT_CACHE_MOUNT_NS=x dev
+    --build-arg BUILDKIT_CACHE_MOUNT_NS=x --build-arg "$syntax" dev
 build_args=
 
 # --secret, --ssh, --pull, --no-cache, and --platform go to docker.

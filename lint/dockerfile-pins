@@ -3,8 +3,8 @@
 # Names, as FILE:LINE on stdout, each image a Dockerfile takes by tag alone,
 # which its registry can change under it: a FROM, COPY --from= or RUN
 # --mount=...from= naming neither scratch, an earlier stage nor an image by
-# @sha256: digest. Also names each # syntax= line, whose frontend image runs the
-# build. Fails where it names any.
+# @sha256: digest. Also names each # syntax= line naming its frontend image,
+# which runs the build, other than by digest. Fails where it names any.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -22,8 +22,9 @@ awk '
         }
     }
     FNR == 1 { split("", stage) }
-    tolower($0) ~ /^[ \t]*#[ \t]*syntax[ \t]*=/ {
-        print FILENAME ":" FNR ": # syntax= runs a frontend image"
+    tolower($0) ~ /^[ \t]*#[ \t]*syntax[ \t]*=/ && $0 !~ /@sha256:/ {
+        print FILENAME ":" FNR ": # syntax= runs a frontend image" \
+            " not pinned by digest"
         bad = 1
     }
     toupper($1) == "FROM" {
