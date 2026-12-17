@@ -70,7 +70,7 @@ ansible_env=()
 # shellcheck disable=SC2034 # Read by the scripts that source this file.
 kubeconform_args=()
 # lib/ holds submodules, linted in their own repositories, and vault files are
-# encrypted.
+# encrypted, as bin/lint checks of each file vault_files names.
 # shellcheck disable=SC2034 # Read by the scripts that source this file.
 ansible_lint_args=(--strict --exclude lib/ --exclude 'group_vars/*/*vault.yml')
 
@@ -164,6 +164,16 @@ workflow_files_found() {
 # An override extends the default by calling workflow_files_found.
 workflow_files() {
     workflow_files_found
+}
+
+# Each group_vars/*/*vault.yml, the vault files ansible_lint_args leaves out,
+# which bin/lint checks are encrypted, a linked group_vars/ or group directory
+# searched too, as the glob searches it; none where there is no group_vars/,
+# which find would fail on.
+vault_files() {
+    if [ -d group_vars ]; then
+        files_sorted -L group_vars -mindepth 2 -maxdepth 2 -name '*vault.yml'
+    fi
 }
 
 # Every test/**/*.test, dot paths included: the tests runner/test runs. A

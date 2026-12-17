@@ -120,6 +120,27 @@ test_check workflows-new 0 \
     $'.github/workflows.new/a.yml\n.github/workflows/b.yml\n.github/workflows/c.yaml' \
     '' env -C "$t" "$driver" workflow_files
 
+# vault_files finds each group_vars/*/*vault.yml, the files ansible_lint_args
+# leaves out, sorted, through a linked group directory or group_vars/ too, and
+# nothing where there is no group_vars/.
+t=$(tree vaults)
+echo '# shellcheck shell=bash' >"$t/bin/settings"
+test_check vaults-none 0 '' '' env -C "$t" "$driver" vault_files
+mkdir -p -- "$t/group_vars/b/c" "$t/group_vars/a" "$test_tmp/shared"
+touch -- "$t/group_vars/b/vault.yml" "$t/group_vars/a/prd_vault.yml" \
+    "$t/group_vars/a/vars.yml" "$t/group_vars/a/vault.yaml" \
+    "$t/group_vars/b/c/vault.yml" "$t/group_vars/vault.yml" \
+    "$test_tmp/shared/vault.yml"
+ln -s -- "$test_tmp/shared" "$t/group_vars/c"
+vaults='group_vars/a/prd_vault.yml
+group_vars/b/vault.yml
+group_vars/c/vault.yml'
+test_check vaults 0 "$vaults" '' env -C "$t" "$driver" vault_files
+t2=$(tree vaults-linked)
+cp -- "$t/bin/settings" "$t2/bin/settings"
+ln -s -- "$t/group_vars" "$t2/group_vars"
+test_check vaults-linked 0 "$vaults" '' env -C "$t2" "$driver" vault_files
+
 # test_files finds every test/**/*.test at any depth, dot paths and links
 # included, a dangling one too, so that it fails, and nothing else.
 t=$(tree tests)

@@ -79,6 +79,8 @@ for f in a.yml u.yml a.json o.json; do
 done
 echo 'kind: Pod' >"$t/k.yaml"
 echo '# Read me' >"$t/README.md"
+mkdir -p -- "$t/group_vars/all"
+printf '%s\n' "\$ANSIBLE_VAULT;1.1;AES256" 6162 >"$t/group_vars/all/vault.yml"
 
 progress='
 lint: checking 2 shell file(s)
@@ -121,6 +123,8 @@ lint: checking 1 CSS file(s)
 lint: checking 1 HTML file(s)
 
 lint: checking Ansible
+
+lint: checking 1 vault file(s)
 
 lint: checking 1 Jinja template(s)'
 
@@ -371,6 +375,38 @@ rm -r -- "$t/.github"
 test_check no-workflow 0 '' $'\nlint: checking 0 workflow(s)' \
     env -C "$t" "$script"
 test_calls no-workflow order
+
+# Each vault file left decrypted is named, nothing of it printed, under a pass
+# of its own.
+t=$(test_runner_tree vault)
+echo '# shellcheck shell=bash' >"$t/bin/settings"
+mkdir -p -- "$t/group_vars/all" "$t/group_vars/prd"
+printf '%s\n' --- 'password: plaintext' >"$t/group_vars/all/vault.yml"
+printf '%s\n' "\$ANSIBLE_VAULT;1.1;AES256" 6162 >"$t/group_vars/prd/vault.yml"
+test_check vault 1 '' '
+lint: checking 1 workflow(s)
+
+lint: checking 2 vault file(s)
+lint/vault-encrypted: group_vars/all/vault.yml: not encrypted
+
+lint: failed: vault-encrypted' env -C "$t" "$script"
+
+# A vault_files of the repository's own picks the files, and one printing
+# nothing turns the pass off.
+printf '%s\n' --- 'password: plaintext' >"$t/secrets.yml"
+cat >>"$t/bin/settings" <<'EOF'
+vault_files() { printf '%s\0' secrets.yml; }
+EOF
+test_check vault-own 1 '' '
+lint: checking 1 workflow(s)
+
+lint: checking 1 vault file(s)
+lint/vault-encrypted: secrets.yml: not encrypted
+
+lint: failed: vault-encrypted' env -C "$t" "$script"
+echo 'vault_files() { :; }' >>"$t/bin/settings"
+test_check vault-off 0 '' '
+lint: checking 1 workflow(s)' env -C "$t" "$script"
 
 # The Dockerfile pass also names each image taken by tag alone, on stdout.
 t=$(test_runner_tree tagged)

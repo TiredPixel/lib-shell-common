@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+#
+# Names, on stderr as FILE: not encrypted, each Ansible vault file named
+# NUL-separated on stdin whose first line does not start with the
+# $ANSIBLE_VAULT; header ansible-vault writes, so one left decrypted is caught
+# before a commit takes it. Reads only each file's first line and prints nothing
+# of it. Never writes. Tries every file, and fails where any fails; one it
+# cannot open stops the run.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+prog=lint/vault-encrypted
+
+if [ $# -ne 0 ]; then
+    echo "Usage: $prog < PATHS" >&2
+    exit 2
+fi
+
+mapfile -d '' paths
+failed=0
+for f in "${paths[@]}"; do
+    # A first line with no newline is still read, so only a file that cannot be
+    # opened stops the run.
+    first=
+    { IFS= read -r first || :; } <"$f"
+    if [[ $first != "\$ANSIBLE_VAULT;"* ]]; then
+        echo "$prog: $f: not encrypted" >&2
+        failed=1
+    fi
+done
+exit "$failed"

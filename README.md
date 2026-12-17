@@ -70,6 +70,7 @@ Each pass reads a set, a function in `bin/settings` printing NUL-separated paths
 - `css_files` and `html_files`: Prettier
 - `ansible_files`: `ansible/test` and `ansible/format`; this set may print nothing, which gives ansible-lint no path, so it reads the whole tree
 - `jinja_files`: `lint/jinja-parse`, in `bin/lint` only (*Checking Ansible*)
+- `vault_files`: always on, and may print nothing, which skips its pass; by default each `group_vars/*/*vault.yml`, the files `ansible_lint_args` leaves out: `lint/vault-encrypted`, in `bin/lint` only (*Checking Ansible*)
 
 `bin/format` runs `lint/repeat-keys` on each file of `yaml_files`, `yaml_unsorted_files`, `workflow_files`, `json_files`, and `json_ordered_files` before rewriting it, and refuses, without writing it, one that repeats a key, failing the pass `repeat-keys`, since sorting YAML keys or rewriting JSON keeps one value of the key. `bin/lint` runs it on the same sets, since yamllint passes a repeated `<<` merge key, which sorting keys loses, and jq refuses none (*Checking a File's Form*). A repository whose file must repeat a key leaves it out of those sets, putting a YAML one in `yaml_lint_files`, which yamllint alone reads.
 
@@ -1003,6 +1004,14 @@ jinja_files() {
 ```
 
 A repository leaves out of the set a template Ansible renders otherwise, such as one whose task sets Jinja options, as `variable_start_string`, or one using the extensions its `ansible.cfg` turns on with `jinja2_extensions`, and parses it, where it wants, in a `lint_extra` of its own.
+
+`lint/vault-encrypted` reads NUL-separated paths on stdin and names on stderr, as `FILE: not encrypted`, each file whose first line does not start with the `$ANSIBLE_VAULT;` header ansible-vault writes, printing nothing of the file. ansible-lint leaves the vault files out, and `make upgrade` commits every tracked change, so a vault left decrypted would otherwise reach a commit unseen. It never writes, tries every file, stopping only at one it cannot open, and fails where any fails. `bin/lint` runs it on `vault_files`, by default each `group_vars/*/*vault.yml`, the files `ansible_lint_args` leaves out, skipping the pass where there are none. A repository keeping its vault files elsewhere defines the set again to list them, one whose vault files are plain YAML with values encrypted one by one, as `ansible-vault encrypt_string` writes, leaves them out of it, and one wanting no check defines it to print nothing, as `vault_files() { :; }`:
+
+```sh
+vault_files() {
+    files_sorted inventory -name 'vault*.yml'
+}
+```
 
 `ansible/inventory-ssh-known-hosts` is a dynamic inventory listing every host in a `known_hosts` file whose first name ends in `.DOMAIN`. Ansible passes an inventory only `--list` or `--host`, so a wrapper script of the repository's own gives the file and domain before them. Each host is listed once, and one ssh records on another port, as `[host.example.com]:2222`, gets that port as `ansible_port`; a host on two ports, a bare name counting as port 22, fails the run, as does `--list` with no host matched. A wildcard or negated name, a hashed name, and a `@cert-authority` or `@revoked` line name no single host, so none is listed:
 

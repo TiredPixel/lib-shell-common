@@ -13,7 +13,7 @@ source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/core"
 # Filled by collect, through a nameref ShellCheck cannot follow.
 declare -a shell envrc docker compose make yaml yaml_unsorted yaml_lint \
     workflow kube json json_ordered toml md dotenv python js css html ansible \
-    jinja
+    vault jinja
 
 if defines shell_files; then
     take shell 'checking %d shell file(s)'
@@ -172,6 +172,16 @@ if defines ansible_files; then
     say 'checking Ansible'
     check ansible-lint env "${ansible_env[@]}" "$lib/ansible/test" \
         "${ansible_lint_args[@]}" -- "${ansible[@]}"
+fi
+
+# ansible-lint leaves the vault files out, and make upgrade commits every
+# tracked change, so one left decrypted is caught here. The set may name none,
+# which skips the pass.
+collect vault --may-be-empty vault_files
+if [ ${#vault[@]} -gt 0 ]; then
+    say 'checking %d vault file(s)' "${#vault[@]}"
+    check vault-encrypted "$lib/lint/vault-encrypted" \
+        < <(printf '%s\0' "${vault[@]}")
 fi
 
 # ansible-lint reads Jinja only inside YAML, so templates are parsed apart.
