@@ -951,7 +951,7 @@ lib/shell-common/docker/build --file docker/worker.Dockerfile --repo ghcr.io/OWN
 
 Both take layers from the registry's images as build cache, so anyone able to push a tag under the image repository controls what a cached step produces in a later build, unless `--no-registry-cache` keeps them out. Push with the workflow's own token, granting `packages: write` only in jobs that run on a push to the default branch or of a release tag, so no branch pushes images of its own, and a pull request's build takes its cache from its base branch's. That leaves a gap: anyone with write access can push a branch whose own workflow grants itself `packages: write` and pushes images. In an organisation's private or internal repositories on the Team or Enterprise Cloud plan, a push ruleset restricting the path `.github/workflows/**` to those who may bypass it closes the gap; GitHub offers push rulesets nowhere else, so not on public repositories or a personal account's (GitHub's *About rulesets*, read 13 Dec 2026). `docker/build-tags` takes any annotated tag for a release, so a tag ruleset lets only the releaser create, move, or delete release tags.
 
-A repository's CI workflow takes this layout, unless its own requirements need another: a `build` job, granting `packages: read`, builds and tests; a `cache` job, granting `packages: write`, pushes the default branch's `dev` image with `docker/build dev --push` on a person's push, the workflow taking no other branch's pushes, and not on an app's, which would run the app's tree with that grant; and `build` waits for `cache`, so it takes the layers just pushed, running where `cache` is skipped and skipped where it fails:
+A repository's CI workflow takes this layout, unless its own requirements need another: a `build` job, granting `packages: read`, builds and tests; a `cache` job, granting `packages: write`, pushes the default branch's `dev` image with `docker/build dev --push` on a push, the workflow taking no other branch's pushes; and `build` waits for `cache`, so it takes the layers just pushed, running where `cache` is skipped and skipped where it fails:
 
 ```yaml
 build:
@@ -960,12 +960,10 @@ build:
     (needs.cache.result == 'success' || needs.cache.result == 'skipped')
   needs: cache
 cache:
-  if: |-
-    github.event_name == 'push' && github.ref_type == 'branch' &&
-    github.event.sender.type == 'User'
+  if: github.event_name == 'push' && github.ref_type == 'branch'
 ```
 
-A job waiting on `build`, such as a publish job on tags, tests its own needs' results, since a condition with no status check function gets the default `success()`, which holds only where every job it needs, directly or through others, succeeded, and `cache` is skipped on tags, pull requests, and apps' pushes:
+A job waiting on `build`, such as a publish job on tags, tests its own needs' results, since a condition with no status check function gets the default `success()`, which holds only where every job it needs, directly or through others, succeeded, and `cache` is skipped on tags and pull requests:
 
 ```yaml
 publish:
