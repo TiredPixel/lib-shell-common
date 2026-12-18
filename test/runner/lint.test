@@ -37,12 +37,13 @@ unset DOTENV_LINTER_SKIP_UPDATES TAPLO_CONFIG
 test_runner_fake dotenv-linter \
     '[ "${DOTENV_LINTER_SKIP_UPDATES-unset}" = "${FAKE_SKIP_UPDATES-true}" ]'
 # actionlint also logs the directory it runs in, what that holds and where its
-# last path leads, and prints FAKE_STDERR to stderr.
+# last path leads, prints FAKE_STDERR to stderr, and exits FAKE_STATUS.
 # shellcheck disable=SC2016 # The fake expands it.
 test_runner_fake actionlint 'printf "%s\n" "$PWD" \
     "$(LC_ALL=C ls -A | paste -sd " ")" "$(readlink -f -- "${!#}")" \
     >'"$(printf %q "$test_tmp/actionlint.where")"'
-printf "%s" "${FAKE_STDERR-}" >&2'
+printf "%s" "${FAKE_STDERR-}" >&2
+exit "${FAKE_STATUS-0}"'
 # The fakes tell the queries by their arguments before the path, as logged,
 # since the form checks also start -p.
 printf -v values_json ' %q' -n '[inputs] | length'
@@ -420,24 +421,45 @@ if [ -e "$t/gone" ]; then
 fi
 rm -- "$t/.git"
 
-# A rule actionlint turns off for a missing command fails the pass, named, and
-# one turned off by an empty command name passes; every other verbose line is
-# dropped, and any other line of stderr kept.
+# A rule actionlint turns off for a missing command fails the pass, named, with
+# its "verbose: " doubled, lost, or neither, as actionlint's concurrent writes
+# leave it, and one turned off by an empty command name passes; every other line
+# of stderr is dropped where actionlint ran, exiting 0 or 1, and kept whole
+# where it exits otherwise.
 verbose='verbose: Linting .github/workflows/build.yml
 verbose: Rule "shellcheck" was disabled since shellcheck command name was empty
-other
+verbose: verbose: Found 0 parse errors in 0 ms for .github/workflows/build.yml
+Linting .github/workflows/build.yml
 '
 missing="Rule \"pyflakes\" was disabled: exec: \"pyflakes\": executable file not found in \$PATH"
-kept=${bare/'workflow(s)'/'workflow(s)
-other'}
-test_check rule-off 0 '' "$kept" env -C "$t" FAKE_STDERR="$verbose" "$script"
+test_check rule-off 0 '' "$bare" env -C "$t" FAKE_STDERR="$verbose" "$script"
 test_calls rule-off actionlint \
     "$actionlint_ignore -config-file .github/actionlint.yaml .github/workflows/build.yml"
-named=${kept/'other'/"other
+test_check found 1 '' "$bare"$'\n\nlint: failed: actionlint' \
+    env -C "$t" FAKE_STDERR="$verbose" FAKE_STATUS=1 "$script"
+test_calls found actionlint \
+    "$actionlint_ignore -config-file .github/actionlint.yaml .github/workflows/build.yml"
+named=${bare/'workflow(s)'/"workflow(s)
+lint: actionlint: $missing
+lint: actionlint: $missing
 lint: actionlint: $missing"}
+mangled="${verbose}verbose: $missing
+verbose: verbose: $missing
+$missing
+"
 test_check rule-missing 1 '' "$named"$'\n\nlint: failed: actionlint' \
-    env -C "$t" FAKE_STDERR="$verbose"$'verbose: '"$missing"$'\n' "$script"
+    env -C "$t" FAKE_STDERR="$mangled" "$script"
 test_calls rule-missing actionlint \
+    "$actionlint_ignore -config-file .github/actionlint.yaml .github/workflows/build.yml"
+whole=${bare/'workflow(s)'/"workflow(s)
+${verbose%$'\n'}"}
+test_check fatal 1 '' "$whole"$'\n\nlint: failed: actionlint' \
+    env -C "$t" FAKE_STDERR="$verbose" FAKE_STATUS=3 "$script"
+test_calls fatal actionlint \
+    "$actionlint_ignore -config-file .github/actionlint.yaml .github/workflows/build.yml"
+test_check option 1 '' "$bare"$'\n\nlint: failed: actionlint' \
+    env -C "$t" FAKE_STATUS=2 "$script"
+test_calls option actionlint \
     "$actionlint_ignore -config-file .github/actionlint.yaml .github/workflows/build.yml"
 
 # The formatter's arguments reach the checks, so both enforce one layout, and
