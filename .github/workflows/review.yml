@@ -37,9 +37,10 @@ jobs:
           if [ -n "$KEY" ]; then
               echo "review: a repository or organisation secret" \
                   "REVIEW_APP_PRIVATE_KEY exists, which any branch's" \
-                  "workflow can read: delete it, and delete the key it holds" \
-                  "on the review app's settings page, storing a new one in" \
-                  "the review environment where that held the same" \
+                  "workflow can read: delete it, storing a new key in the" \
+                  "review environment where that held the same, and delete" \
+                  "the old key on the review app's settings page once every" \
+                  "repository the app serves holds the new one" \
                   "(lib-shell-common README, Setting a Repository Up)" >&2
               exit 1
           fi
