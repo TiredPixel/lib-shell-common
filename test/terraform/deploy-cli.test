@@ -5,6 +5,8 @@ shopt -s inherit_errexit failglob
 root=$(readlink -f "$(dirname "$0")/../..")
 # shellcheck source=testing/harness
 source "$root/testing/harness"
+# shellcheck source=test/helpers
+source "$root/test/helpers"
 
 script=$root/terraform/deploy-cli
 
@@ -13,11 +15,36 @@ script=$root/terraform/deploy-cli
 test_stub terraform \
     '[ "${CHECKPOINT_DISABLE-unset}" = "${FAKE_CHECKPOINT-1}" ] || exit 2'
 
+# A repository whose lock is committed.
+# shellcheck disable=SC2119 # No key beyond its defaults.
+test_git_sandbox
+git init -q "$test_tmp/r"
+cd -- "$test_tmp/r"
+echo lock >.terraform.lock.hcl
+git add .terraform.lock.hcl
+git commit -qm lock
+
 test_check applies 0 '' '' "$script"
 test_calls applies terraform 'apply .terraform.plan'
 # A CHECKPOINT_DISABLE the caller sets, even empty, reaches terraform.
 test_check checkpoint 0 '' '' env CHECKPOINT_DISABLE= FAKE_CHECKPOINT= "$script"
 test_calls checkpoint terraform 'apply .terraform.plan'
 test_usage argument terraform/deploy-cli "$script" --help
+
+# A lock that is changed, untracked, or ignored is refused before any apply.
+changed='terraform/deploy-cli: .terraform.lock.hcl differs from HEAD, so'
+changed+=' commit it and run terraform/plan-cli again:'
+echo upgraded >.terraform.lock.hcl
+test_check changed 1 '' "$changed"$'\n'' M .terraform.lock.hcl' "$script"
+test_calls changed terraform
+mkdir sub
+echo lock >sub/.terraform.lock.hcl
+test_check untracked 1 '' "$changed"$'\n''?? sub/.terraform.lock.hcl' \
+    env -C sub "$script"
+test_calls untracked terraform
+echo .terraform.lock.hcl >sub/.gitignore
+test_check ignored 1 '' "$changed"$'\n''!! sub/.terraform.lock.hcl' \
+    env -C sub "$script"
+test_calls ignored terraform
 
 test_finish

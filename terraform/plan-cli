@@ -12,6 +12,14 @@ source "$dir/module-sources"
 
 # Removed first, so a failed run leaves no plan for terraform/deploy-cli.
 rm -f .terraform.plan
+# A saved plan can hold secrets in plain text, so the run stops before Terraform
+# where git would not ignore one here.
+git check-ignore -q .terraform.plan || {
+    rc=$?
+    [ "$rc" -eq 1 ] || exit "$rc"
+    echo "terraform/plan-cli: git does not ignore .terraform.plan here" >&2
+    exit 1
+}
 # The lock read-only, so no provider version nobody committed reaches the plan.
 module_init -lockfile=readonly
 terraform plan -out .terraform.plan
