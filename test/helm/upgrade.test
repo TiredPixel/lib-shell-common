@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # kubectl and helm are faked; kubectl names the context example, and helm lists
-# the chart repositories FAKE_HELM_REPOS holds, none by default.
+# the chart repositories FAKE_HELM_REPOS holds, none by default, and names
+# $test_tmp/repositories.yaml as its repository config.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -15,7 +16,39 @@ test_stub kubectl 'echo example'
 # shellcheck disable=SC2016 # the fake's own $variables, not the test's
 test_stub helm 'if [ "$*" = "repo list -o json" ]; then
     echo "${FAKE_HELM_REPOS-[]}"
+elif [ "$*" = "env HELM_REPOSITORY_CONFIG" ]; then
+    echo '"$(printf %q "$test_tmp/repositories.yaml")"'
 fi'
+
+# Writes the repository config as Helm does, holding an entry skipping the
+# certificate check for another repository, then the entry for REPO, whose
+# insecure_skip_tls_verify is $1.
+repositories() {
+    cat >"$test_tmp/repositories.yaml" <<EOF
+apiVersion: ""
+generated: "0001-01-01T00:00:00Z"
+repositories:
+- caFile: ""
+  certFile: ""
+  insecure_skip_tls_verify: true
+  keyFile: ""
+  name: other
+  pass_credentials_all: false
+  password: ""
+  url: https://other.example.com
+  username: ""
+- caFile: ""
+  certFile: ""
+  insecure_skip_tls_verify: $1
+  keyFile: ""
+  name: repo
+  pass_credentials_all: false
+  password: ""
+  url: https://charts.example.com
+  username: ""
+EOF
+}
+repositories false
 
 usage='helm/upgrade REPO URL CHART RELEASE NAMESPACE VERSION [HELM_ARG...]'
 args=(repo https://charts.example.com chart release ns)
@@ -65,6 +98,13 @@ for arg in --insecure-skip-tls-verify --insecure-skip-tls-verify=true; do
     refused "insecure$arg" \
         "$arg, since a chart's server certificate is checked" "$arg"
 done
+# Another repository config or cache would have helm upgrade read an entry or
+# index other than those checked and updated.
+for arg in --repository-config --repository-config=other \
+    --repository-cache --repository-cache=other; do
+    refused "repository$arg" \
+        "$arg, since Helm's own repository files are checked" "$arg" other
+done
 
 # An empty HELM_KUBE* variable aims nothing.
 HELM_KUBECONTEXT='' test_check upgrade 0 '' 'helm/upgrade: context example' \
@@ -75,6 +115,7 @@ list='list --namespace ns --filter \^release\$'
 test_calls upgrade helm \
     'repo list -o json' \
     'repo add repo https://charts.example.com' \
+    'env HELM_REPOSITORY_CONFIG' \
     'repo update repo' \
     "$upgrade" \
     "$list"
@@ -84,7 +125,12 @@ test_calls upgrade helm \
 FAKE_HELM_REPOS='[{"name":"repo","url":"https://charts.example.com"}]' \
     test_check added 0 '' 'helm/upgrade: context example' \
     "$script" "${args[@]}" '^1' --set a=b
-test_calls added helm 'repo list -o json' 'repo update repo' "$upgrade" "$list"
+test_calls added helm \
+    'repo list -o json' \
+    'env HELM_REPOSITORY_CONFIG' \
+    'repo update repo' \
+    "$upgrade" \
+    "$list"
 FAKE_HELM_REPOS='[{"name":"repo","url":"https://other.example.com"},
     {"name":"other","url":"https://charts.example.com"}]' \
     test_check moved 0 '' 'helm/upgrade: context example' \
@@ -92,9 +138,72 @@ FAKE_HELM_REPOS='[{"name":"repo","url":"https://other.example.com"},
 test_calls moved helm \
     'repo list -o json' \
     'repo add repo https://charts.example.com' \
+    'env HELM_REPOSITORY_CONFIG' \
     'repo update repo' \
     "$upgrade" \
     "$list"
+
+# REPO's entry skipping the certificate check, as the caller may add it, is
+# refused before helm fetches anything; so is one awk cannot find.
+config=$test_tmp/repositories.yaml
+context='helm/upgrade: context example'
+skip_check=' skips the server certificate check'
+skips="$context"$'\n'"helm/upgrade: $config: repo$skip_check"
+added='[{"name":"repo","url":"https://charts.example.com"}]'
+repositories true
+FAKE_HELM_REPOS=$added test_check insecure-entry 1 '' "$skips" \
+    "$script" "${args[@]}" '^1'
+test_calls insecure-entry helm 'repo list -o json' 'env HELM_REPOSITORY_CONFIG'
+echo 'repositories: []' >"$config"
+test_check no-entry 1 '' \
+    "$context"$'\n'"helm/upgrade: $config: no entry for repo" \
+    "$script" "${args[@]}" '^1'
+test_calls no-entry helm \
+    'repo list -o json' \
+    'repo add repo https://charts.example.com' \
+    'env HELM_REPOSITORY_CONFIG'
+
+# An entry Helm did not write may quote any value and leave the setting out.
+printf '%s\n' 'repositories:' '  - name: "repo"' \
+    '    url: "https://charts.example.com"' >"$config"
+FAKE_HELM_REPOS=$added test_check hand-written 0 '' "$context" \
+    "$script" "${args[@]}" '^1' --set a=b
+test_calls hand-written helm \
+    'repo list -o json' \
+    'env HELM_REPOSITORY_CONFIG' \
+    'repo update repo' \
+    "$upgrade" \
+    "$list"
+printf '%s\n' 'repositories:' '- name: repo' \
+    '  insecure_skip_tls_verify: "true"' >"$config"
+FAKE_HELM_REPOS=$added test_check hand-written-insecure 1 '' "$skips" \
+    "$script" "${args[@]}" '^1'
+test_calls hand-written-insecure helm \
+    'repo list -o json' \
+    'env HELM_REPOSITORY_CONFIG'
+
+# Helm writes a name starting @ in single quotes, each ' doubled.
+printf '%s\n' 'repositories:' "- name: '@re''po'" \
+    '  insecure_skip_tls_verify: true' >"$config"
+test_check single-quoted 1 '' \
+    "$context"$'\n'"helm/upgrade: $config: @re'po$skip_check" \
+    "$script" "@re'po" "${args[@]:1}" '^1'
+test_calls single-quoted helm \
+    'repo list -o json' \
+    "repo add @re\\'po https://charts.example.com" \
+    'env HELM_REPOSITORY_CONFIG'
+
+# A backslash in REPO is no escape.
+printf '%s\n' 'repositories:' '- name: re\po' \
+    '  insecure_skip_tls_verify: false' '- name: re\\po' \
+    '  insecure_skip_tls_verify: true' >"$config"
+test_check backslash 1 '' \
+    "$context"$'\n'"helm/upgrade: $config: "'re\\po'"$skip_check" \
+    "$script" 're\\po' "${args[@]:1}" '^1'
+test_calls backslash helm \
+    'repo list -o json' \
+    'repo add re\\\\po https://charts.example.com' \
+    'env HELM_REPOSITORY_CONFIG'
 
 # An oci:// chart is installed from its registry, with no repository to add.
 test_check oci 0 '' 'helm/upgrade: context example' \
