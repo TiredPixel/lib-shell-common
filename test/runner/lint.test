@@ -6,7 +6,8 @@
 # it reads as already in form, but answer lint/repeat-keys's query with a repeat
 # only in each file FAKE_REPEAT names, and yq lint/misread-keys's with a key
 # only in each file FAKE_MISREAD names, and jq runs the real one to count a
-# file's values; python3 runs the real one, so lint/jinja-parse parses each
+# file's values or read a taplo config's schema setting, which taplo get, the
+# real one, gives it; python3 runs the real one, so lint/jinja-parse parses each
 # template, and xmlwf the real one, so its arguments are seen to fail what they
 # should.
 set -Eeuo pipefail
@@ -20,13 +21,20 @@ source "$root/test/helpers"
 
 script=bin/lint
 
-# The real yq, for the last case, and jq, found before test_runner_args fakes
-# them.
+# The real yq, for the last case, jq, and taplo, found before they are faked.
 yq=$(command -v yq)
 jq=$(command -v jq)
+taplo=$(command -v taplo)
 test_runner_args
 test_runner_fakes shellcheck shfmt dockerfmt hadolint docker-compose checkmake \
-    yamllint taplo mdformat dotenv-linter ruff semistandard prettier extra
+    yamllint mdformat ruff semistandard prettier extra
+test_runner_fake taplo "[ \"\$1\" != get ] || exec $(printf %q "$taplo") \"\$@\""
+# Unset, as outside this library's image, which sets them. dotenv-linter fails
+# unless DOTENV_LINTER_SKIP_UPDATES is true, or what FAKE_SKIP_UPDATES names.
+unset DOTENV_LINTER_SKIP_UPDATES TAPLO_CONFIG
+# shellcheck disable=SC2016 # The fake expands it.
+test_runner_fake dotenv-linter \
+    '[ "${DOTENV_LINTER_SKIP_UPDATES-unset}" = "${FAKE_SKIP_UPDATES-true}" ]'
 # actionlint also logs the directory it runs in, what that holds and where its
 # last path leads, and prints FAKE_STDERR to stderr.
 # shellcheck disable=SC2016 # The fake expands it.
@@ -38,14 +46,16 @@ printf "%s" "${FAKE_STDERR-}" >&2'
 # since the form checks also start -p.
 printf -v values_json ' %q' -n '[inputs] | length'
 values_json=${values_json# }
-export repeat_yaml repeat_json misread_yaml values_json
+# A taplo config's JSON comes on stdin, so its query comes last.
+schemas_json=-e
+export repeat_yaml repeat_json misread_yaml values_json schemas_json
 for tool in yq jq; do
     # shellcheck disable=SC2016 # The fake expands it.
     test_runner_fake "$tool" 'printf -v query " %q" "${@:1:$#-1}"
 case ${query# } in
 "$repeat_yaml" | "$repeat_json") named=${FAKE_REPEAT-} ;;
 "$misread_yaml") named=${FAKE_MISREAD-} ;;
-"$values_json") exec '"$(printf %q "$jq")"' "$@" ;;
+"$values_json" | "$schemas_json") exec '"$(printf %q "$jq")"' "$@" ;;
 *) exec cat -- "${!#}" ;;
 esac
 [[ " $named " != *" ${!#} "* ]] || echo "[\"a\"]"'
@@ -199,7 +209,8 @@ test_calls full kubeconform \
 test_calls full jq "$repeat_json a.json" "$values_json a.json" \
     '--sort-keys . a.json' "$repeat_json o.json" "$values_json o.json" \
     '. o.json'
-test_calls full taplo 'fmt --check --diff a.toml' 'lint a.toml'
+test_calls full taplo 'fmt --check --diff a.toml' \
+    "lint --config $(printf %q "$root/runner/taplo-lint.toml") a.toml"
 test_calls full terraform 'fmt -' 'fmt -'
 test_calls full mdformat '--wrap no --check README.md'
 test_calls full dotenv-linter 'check .env.example'
@@ -514,7 +525,7 @@ test_calls md-config-below mdformat '--check README.md d/e/a.md d/b.md'
 t=$(test_runner_tree kube-args)
 echo 'kind: Pod' >"$t/k.yaml"
 cat >>"$t/bin/settings" <<'EOF'
-kubeconform_args=(-schema-location 'k/{{.ResourceKind}}.json')
+kubeconform_args=(-strict -schema-location 'k/{{.ResourceKind}}.json')
 kube_files() { printf '%s\0' k.yaml; }
 EOF
 test_check kube-args 0 '' '
@@ -523,7 +534,7 @@ lint: checking 1 workflow(s)
 lint: checking 1 Kubernetes manifest(s)
 lint/kubernetes: checked 1 file(s)' env -C "$t" "$script"
 test_calls kube-args kubeconform \
-    "-schema-location k/\\{\\{.ResourceKind\\}\\}.json -"
+    "-strict -schema-location k/\\{\\{.ResourceKind\\}\\}.json -"
 
 # A named workflow set finding no workflow stops the run before any tool runs,
 # and a YAML file at the top of the tree is not taken for a workflow.
@@ -683,6 +694,56 @@ echo 'a = 1' >"$t/a.tf"
 test_check hcl-checkpoint 0 '' "$hcl_progress" \
     env -C "$t" CHECKPOINT_DISABLE= FAKE_CHECKPOINT= "$script"
 test_calls hcl-checkpoint terraform 'fmt -'
+
+# dotenv-linter sees a DOTENV_LINTER_SKIP_UPDATES the caller sets, even empty.
+t=$(test_runner_tree dotenv)
+cat >>"$t/bin/settings" <<'EOF'
+dotenv_files() { printf '%s\0' .env.example; }
+EOF
+test_check dotenv-updates 0 '' '
+lint: checking 1 workflow(s)
+
+lint: checking 1 dotenv file(s)' \
+    env -C "$t" DOTENV_LINTER_SKIP_UPDATES= FAKE_SKIP_UPDATES= "$script"
+test_calls dotenv-updates dotenv-linter 'check .env.example'
+
+# taplo lint runs under the repository's taplo config, the file TAPLO_CONFIG
+# names or else each in the nearest directory up holding one, only where each
+# turns schemas off, since it fetches a schema otherwise, or where skip_checks
+# names taplo-schemas; where it names taplo-lint, neither runs.
+t=$(test_runner_tree toml/r)
+cat >>"$t/bin/settings" <<'EOF'
+toml_files() { printf '%s\0' a.toml; }
+EOF
+echo 'a = 1' >"$t/a.toml"
+printf '[schema]\nenabled = false\n' >"$test_tmp/toml/.taplo.toml"
+toml_progress='
+lint: checking 1 workflow(s)
+
+lint: checking 1 TOML file(s)'
+up=$(cd -- "$test_tmp/toml" && pwd -P)/.taplo.toml
+test_check toml-up 0 '' "$toml_progress" env -C "$t" "$script"
+test_calls toml-up taplo 'fmt --check --diff a.toml' \
+    "get -o json -f $(printf %q "$up")" 'lint a.toml'
+printf '[formatting]\nalign_entries = true\n' >"$t/taplo.toml"
+cp -- "$test_tmp/toml/.taplo.toml" "$t/off.toml"
+test_check toml-on 1 '' "$toml_progress
+lint: taplo.toml: schemas are not off, so taplo lint may fetch one; set enabled\
+ = false under [schema]
+
+lint: failed: taplo-schemas" env -C "$t" "$script"
+test_calls toml-on taplo 'fmt --check --diff a.toml' \
+    'get -o json -f taplo.toml'
+test_check toml-env 0 '' "$toml_progress" \
+    env -C "$t" TAPLO_CONFIG=off.toml "$script"
+test_calls toml-env taplo 'fmt --check --diff a.toml' \
+    'get -o json -f off.toml' 'lint a.toml'
+echo 'skip_checks=(taplo-schemas)' >>"$t/bin/settings"
+test_check toml-skip 0 '' "$toml_progress" env -C "$t" "$script"
+test_calls toml-skip taplo 'fmt --check --diff a.toml' 'lint a.toml'
+echo 'skip_checks=(taplo-lint)' >>"$t/bin/settings"
+test_check toml-skip-lint 0 '' "$toml_progress" env -C "$t" "$script"
+test_calls toml-skip-lint taplo 'fmt --check --diff a.toml'
 
 # The Dockerfile pass also names each image taken by tag alone, on stdout.
 t=$(test_runner_tree tagged)

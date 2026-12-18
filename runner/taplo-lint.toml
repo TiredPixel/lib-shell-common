@@ -1,0 +1,4 @@
+# Turns schemas off, so taplo lint fetches none; runner/lint gives it to taplo
+# lint where the repository has no taplo config of its own.
+[schema]
+enabled = false

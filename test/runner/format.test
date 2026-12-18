@@ -18,8 +18,13 @@ source "$root/test/helpers"
 script=bin/format
 
 test_runner_args
-test_runner_fakes dockerfmt taplo mdformat dotenv-linter ruff semistandard \
-    prettier extra
+test_runner_fakes dockerfmt taplo mdformat ruff semistandard prettier extra
+# Unset, as outside this library's image, which sets it. dotenv-linter fails
+# unless it is true, or what FAKE_SKIP_UPDATES names.
+unset DOTENV_LINTER_SKIP_UPDATES
+# shellcheck disable=SC2016 # The fake expands it.
+test_runner_fake dotenv-linter \
+    '[ "${DOTENV_LINTER_SKIP_UPDATES-unset}" = "${FAKE_SKIP_UPDATES-true}" ]'
 # Passed to ansible-lint in every tree but one setting ansible_lint_args.
 ansible_defaults='--strict --exclude lib/ --exclude group_vars/\*/\*vault.yml'
 # shellcheck disable=SC2016 # The fake expands it.
@@ -336,6 +341,18 @@ format: formatting 1 workflow(s)
 format: formatting 1 Markdown file(s)' env -C "$t" "$script"
 test_calls found order yq yq yq mdformat
 test_calls found mdformat '--wrap no README.md'
+
+# dotenv-linter sees a DOTENV_LINTER_SKIP_UPDATES the caller sets, even empty.
+t=$(test_runner_tree dotenv)
+cat >>"$t/bin/settings" <<'EOF'
+dotenv_files() { printf '%s\0' .env.example; }
+EOF
+test_check dotenv-updates 0 '' '
+format: formatting 1 workflow(s)
+
+format: formatting 1 dotenv file(s)' \
+    env -C "$t" DOTENV_LINTER_SKIP_UPDATES= FAKE_SKIP_UPDATES= "$script"
+test_calls dotenv-updates dotenv-linter 'fix --no-backup .env.example'
 
 # A Terraform file terraform cannot read is named, since terraform names its
 # input <stdin>, and left as it was; terraform sees a CHECKPOINT_DISABLE the

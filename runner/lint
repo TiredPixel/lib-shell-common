@@ -221,10 +221,61 @@ if [ ${#jsonc[@]} -gt 0 ]; then
         --check "${jsonc[@]}"
 fi
 
+# Runs taplo lint on the files named, as the pass taplo-lint, under a config
+# that turns schemas off, since taplo lint otherwise fetches any schema a file
+# or the config names, which --no-schema does not stop (taplo's
+# crates/taplo-cli/src/commands/lint.rs and crates/taplo-common/src/config.rs,
+# read 18 Dec 2026). The repository's config is the file TAPLO_CONFIG names,
+# else each .taplo.toml and taplo.toml in the nearest directory holding either,
+# from here up, since taplo searches so and takes whichever its directory
+# listing gives first (crates/taplo-common/src/environment/native.rs, read 18
+# Dec 2026). Where there is none, taplo lint takes taplo-lint.toml; where one
+# leaves schemas on, the pass taplo-schemas fails, naming each, and taplo lint
+# does not run, unless skip_checks names taplo-schemas. Where skip_checks names
+# taplo-lint, nothing runs.
+taplo_lint() {
+    local -a configs=() own=()
+    local root dir config json bad=
+
+    skipped taplo-lint && return
+    if [ -n "${TAPLO_CONFIG:-}" ]; then
+        configs=("$TAPLO_CONFIG")
+    else
+        root=$(pwd -P)
+        dir=$root
+        while [ ${#configs[@]} -eq 0 ]; do
+            for config in "${dir%/}/.taplo.toml" "${dir%/}/taplo.toml"; do
+                if [ -e "$config" ]; then
+                    configs+=("${config#"$root/"}")
+                fi
+            done
+            [ "$dir" != / ] || break
+            dir=$(dirname "$dir")
+        done
+    fi
+    if [ ${#configs[@]} -eq 0 ]; then
+        own=(--config "$lib/runner/taplo-lint.toml")
+    elif ! skipped taplo-schemas; then
+        for config in "${configs[@]}"; do
+            if ! json=$(RUST_LOG=warn taplo get -o json -f "$config") ||
+                ! jq -e '.schema.enabled == false' <<<"$json" >/dev/null; then
+                echo "$prog: $config: schemas are not off, so taplo lint may" \
+                    'fetch one; set enabled = false under [schema]' >&2
+                bad=1
+            fi
+        done
+    fi
+    if [ -n "$bad" ]; then
+        check taplo-schemas false
+    else
+        check taplo-lint env RUST_LOG=warn taplo lint "${own[@]}" "$@"
+    fi
+}
+
 take toml 'checking %d TOML file(s)'
 if [ ${#toml[@]} -gt 0 ]; then
     check taplo-fmt env RUST_LOG=warn taplo fmt --check --diff "${toml[@]}"
-    check taplo-lint env RUST_LOG=warn taplo lint "${toml[@]}"
+    taplo_lint "${toml[@]}"
 fi
 
 # On stdin, since terraform fmt refuses a path whose name it does not format,
@@ -243,9 +294,12 @@ if [ ${#md[@]} -gt 0 ]; then
     check mdformat mdformat "${mdformat_args[@]}" --check "${md[@]}"
 fi
 
+# DOTENV_LINTER_SKIP_UPDATES, unless the caller sets it, stops dotenv-linter
+# asking crates.io for a newer release; true, since it refuses 1.
 take dotenv 'checking %d dotenv file(s)'
 if [ ${#dotenv[@]} -gt 0 ]; then
-    check dotenv-linter dotenv-linter check "${dotenv[@]}"
+    DOTENV_LINTER_SKIP_UPDATES=${DOTENV_LINTER_SKIP_UPDATES-true} \
+        check dotenv-linter dotenv-linter check "${dotenv[@]}"
 fi
 
 take python 'checking %d Python file(s)'

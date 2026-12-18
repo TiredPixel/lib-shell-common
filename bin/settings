@@ -42,6 +42,10 @@ workflow_files() {
 # Debian's pyflakes3 names its command so.
 actionlint_args+=(-pyflakes pyflakes3)
 
+toml_files() {
+    printf '%s\0' runner/taplo-lint.toml
+}
+
 md_files() {
     printf '%s\0' README.md
 }

@@ -144,9 +144,12 @@ main() {
         check mdformat mdformat "${mdformat_args[@]}" "${md[@]}"
     fi
 
+    # DOTENV_LINTER_SKIP_UPDATES, unless the caller sets it, stops dotenv-linter
+    # asking crates.io for a newer release; true, since it refuses 1.
     take dotenv 'formatting %d dotenv file(s)'
     if [ ${#dotenv[@]} -gt 0 ]; then
-        check dotenv-linter dotenv-linter fix --no-backup "${dotenv[@]}"
+        DOTENV_LINTER_SKIP_UPDATES=${DOTENV_LINTER_SKIP_UPDATES-true} \
+            check dotenv-linter dotenv-linter fix --no-backup "${dotenv[@]}"
     fi
 
     take python 'formatting %d Python file(s)'
