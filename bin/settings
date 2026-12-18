@@ -46,6 +46,10 @@ toml_files() {
     printf '%s\0' runner/taplo-lint.toml
 }
 
+action_files() {
+    action_found
+}
+
 md_files() {
     printf '%s\0' README.md
 }

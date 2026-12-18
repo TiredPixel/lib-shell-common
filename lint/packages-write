@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+#
+# Names, as FILE:LINE on stdout, each grant of packages: write, write-all among
+# them, in a workflow named that pull requests run, on pull_request or
+# pull_request_target: one at the workflow's top, or in a job whose if names
+# none of github.event_name, github.ref_type, and github.ref. The token would
+# let a pull request's code, its dependencies' install scripts included,
+# overwrite the images later builds take cache layers from. Fails where it names
+# any or yq cannot read a file.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+prog=lint/packages-write
+
+if [ $# -eq 0 ]; then
+    echo "Usage: $prog FILE..." >&2
+    exit 2
+fi
+
+# The line of each such permissions key; on may be a string, a list, or a
+# mapping of the events.
+query='select([.on | (select(tag == "!!str"), select(tag == "!!seq")[],
+        select(tag == "!!map") | keys[])]
+    | any_c(. == "pull_request" or . == "pull_request_target"))
+    | (., .jobs[]?)
+    | select((.if // "") | to_string | test("github[.](event_name|ref)") | not)
+    | .permissions
+    | select(. == "write-all" or (tag == "!!map" and .packages == "write"))
+    | key | line'
+
+failed=0
+
+for f; do
+    # -p yaml, since yq otherwise picks a file's format from its extension, and
+    # -o yaml, since yq warns of -p without an output format.
+    if ! lines=$(yq -p yaml -o yaml "$query" "$f" </dev/null); then
+        echo "$prog: $f: yq could not read it" >&2
+        failed=1
+        continue
+    fi
+    [ -n "$lines" ] || continue
+    while read -r line; do
+        echo "$f:$line: grants packages: write where pull requests run"
+    done <<<"$lines"
+    echo "$prog: $f: grant it only in a job whose if limits it by" \
+        'github.event_name, github.ref_type, or github.ref, such as to a' \
+        'push' >&2
+    failed=1
+done
+
+exit "$failed"

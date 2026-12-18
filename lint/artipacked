@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+#
+# Names, as FILE:LINE on stdout, each actions/checkout step of a workflow named
+# that leaves its token in .git/config, where the job's later steps, its build
+# and tests included, can read it and an image or artifact can take it: zizmor's
+# artipacked audit, its other audits left out, offline. A step suppresses it
+# with zizmor's comment, # zizmor: ignore[artipacked]. Fails where it names any
+# or zizmor fails.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+prog=lint/artipacked
+
+if [ $# -eq 0 ]; then
+    echo "Usage: $prog FILE..." >&2
+    exit 2
+fi
+
+# Each finding of the audit in GitHub's workflow command form, as zizmor writes
+# it, the file and line as fields and the message after a FILE:LINE: prefix of
+# its own naming the file without its directory.
+finding='^::[a-z]* file=\([^,]*\),line=\([0-9]*\),'
+finding+='title=artipacked::[^:]*:[0-9]*: '
+
+# zizmor exits non-zero only where it cannot run, or under --strict-collection
+# read a file, which it otherwise skips with a warning; it reads the
+# repository's own config, such as .github/zizmor.yml, as it does by default.
+out=$(zizmor --offline -q --no-exit-codes --no-progress --strict-collection \
+    --format github -- "$@")
+found=$(sed -n "s/$finding/\1:\2: /p" <<<"$out")
+[ -n "$found" ] || exit 0
+printf '%s\n' "$found"
+echo "$prog: set persist-credentials: false on each checkout named, or, where" \
+    'a later step needs its token, put # zizmor: ignore[artipacked] on its' \
+    'uses: line' >&2
+exit 1

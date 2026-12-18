@@ -568,6 +568,11 @@ yaml_found() {
         yaml_unsorted_files yaml_lint_files ansible_files "$vault"
 }
 
+# The names GitHub reads an action's metadata from.
+action_found() {
+    found -name action.yml -o -name action.yaml
+}
+
 # Not package-lock.json, which npm writes whole, nor the JSON allowing comments,
 # which jsonc_found finds and jsonc_files names, nor the JSON whose keys keep
 # their own order.

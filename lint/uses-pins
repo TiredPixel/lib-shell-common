@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+#
+# Names, as FILE:LINE on stdout, each action or reusable workflow a workflow or
+# action takes other than by full commit SHA, which its owner can move under it:
+# each uses: of a job or step, save a ./ path, ending other than in @ and 40 hex
+# digits. Also names each docker:// image such a uses: or a Docker action's
+# runs.image takes other than by @sha256: digest. Fails where it names any or yq
+# cannot read a file.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+prog=lint/uses-pins
+
+if [ $# -eq 0 ]; then
+    echo "Usage: $prog FILE..." >&2
+    exit 2
+fi
+
+# Each uses: and docker:// runs.image, as LINE VALUE. A workflow holds no runs
+# and an action no jobs, so one query reads both; any other runs.image names a
+# Dockerfile beside the action.
+query='((.jobs[]? | (.uses, .steps[]?.uses)), .runs.steps[]?.uses,
+    (.runs.image | select(tag == "!!str" and test("^docker://"))))
+    | select(tag == "!!str") | (line | to_string) + " " + .'
+
+failed=0
+
+for f; do
+    # -p yaml, since yq otherwise picks a file's format from its extension, and
+    # -o yaml, since yq warns of -p without an output format.
+    if ! refs=$(yq -p yaml -o yaml "$query" "$f" </dev/null); then
+        echo "$prog: $f: yq could not read it" >&2
+        failed=1
+        continue
+    fi
+    [ -n "$refs" ] || continue
+    while read -r line ref; do
+        if [[ $ref == ./* ]]; then
+            continue
+        elif [[ $ref == docker://* ]]; then
+            [[ ! $ref =~ @sha256:[0-9a-f]{64}$ ]] || continue
+            echo "$f:$line: $ref is not pinned by digest"
+        else
+            [[ ! $ref =~ @[0-9a-f]{40}$ ]] || continue
+            echo "$f:$line: $ref is not pinned by commit"
+        fi
+        failed=1
+    done <<<"$refs"
+done
+
+exit "$failed"

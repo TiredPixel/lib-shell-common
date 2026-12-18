@@ -345,9 +345,10 @@ touch -- "$t/.envrc" "$t/d/.envrc.example" "$t/.envrc.local" \
     "$t/Dockerfile" "$t/Dockerfile.dev" "$t/d/app.Dockerfile" \
     "$t/Dockerfile.dockerignore" "$t/compose.yaml" "$t/d/docker-compose.yml" \
     "$t/compose.override.yml" "$t/Makefile" "$t/d/GNUmakefile" "$t/makefile" \
-    "$t/up.mk" "$t/a.yml" "$t/u.yml" "$t/l.yaml" "$t/p.yml" "$t/play/t.yml" \
-    "$t/.github/workflows/w.yml" "$t/group_vars/all/vault.yml" "$t/a.json" \
-    "$t/o.json" "$t/d/package-lock.json" "$t/a.toml" "$t/.env.example" \
+    "$t/up.mk" "$t/a.yml" "$t/action.yml" "$t/d/action.yaml" "$t/u.yml" \
+    "$t/l.yaml" "$t/p.yml" "$t/play/t.yml" "$t/.github/workflows/w.yml" \
+    "$t/group_vars/all/vault.yml" "$t/a.json" "$t/o.json" \
+    "$t/d/package-lock.json" "$t/a.toml" "$t/.env.example" \
     "$t/d/app.env.example" "$t/.env" "$t/a.js" "$t/a.mjs" "$t/a.css" \
     "$t/a.html" "$t/a.j2" "$t/tsconfig.json" "$t/d/jsconfig.json" \
     "$t/.eslintrc.json" "$t/.devcontainer/devcontainer.json" \
@@ -363,10 +364,14 @@ test_check found-compose 0 $'compose.yaml\nd/docker-compose.yml' '' \
     env -C "$t" "$driver" compose_found
 test_check found-make 0 $'Makefile\nd/GNUmakefile\nmakefile\nup.mk' '' \
     env -C "$t" "$driver" make_found
+test_check found-action 0 $'action.yml\nd/action.yaml' '' \
+    env -C "$t" "$driver" action_found
 yaml='.github/workflows/w.yml
 a.yml
+action.yml
 compose.override.yml
 compose.yaml
+d/action.yaml
 d/docker-compose.yml'
 test_check found-yaml 0 "$yaml" '' env -C "$t" "$driver" yaml_found
 # So does a search of the repository's own naming each path from ./.
@@ -382,7 +387,7 @@ cat >>"$t/bin/settings" <<'EOF'
 workflow_files() { workflow_found; printf '%s\0' a.yml; }
 vault_files() { printf '%s\0' compose.yaml; }
 EOF
-test_check found-yaml-named 0 $'compose.override.yml\nd/docker-compose.yml\ngroup_vars/all/vault.yml' \
+test_check found-yaml-named 0 $'action.yml\ncompose.override.yml\nd/action.yaml\nd/docker-compose.yml\ngroup_vars/all/vault.yml' \
     '' env -C "$t" "$driver" yaml_found
 mv -- "$test_tmp/kinds-settings" "$t/bin/settings"
 test_check found-json 0 $'a.json\nd/tsconfig-base.json' '' \

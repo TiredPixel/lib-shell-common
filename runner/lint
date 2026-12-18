@@ -12,8 +12,8 @@ source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/core"
 
 # Filled by collect, through a nameref ShellCheck cannot follow.
 declare -a shell envrc docker compose make yaml yaml_unsorted yaml_lint \
-    workflow kube json json_ordered jsonc toml hcl md dotenv python js css \
-    html xml ansible vault jinja
+    workflow action kube json json_ordered jsonc toml hcl md dotenv python js \
+    css html xml ansible vault jinja
 
 take shell 'checking %d shell file(s)'
 if [ ${#shell[@]} -gt 0 ]; then
@@ -170,6 +170,15 @@ if [ ${#workflow[@]} -gt 0 ]; then
     check actionlint actionlint_in "$project" "${actionlint_args[@]}" \
         "${workflow[@]}"
     rm -r -- "$project"
+    check uses-pins "$lib/lint/uses-pins" "${workflow[@]}"
+    check needs-skipped "$lib/lint/needs-skipped" "${workflow[@]}"
+    check artipacked "$lib/lint/artipacked" "${workflow[@]}"
+    check packages-write "$lib/lint/packages-write" "${workflow[@]}"
+fi
+
+take action 'checking %d action(s)'
+if [ ${#action[@]} -gt 0 ]; then
+    check uses-pins "$lib/lint/uses-pins" "${action[@]}"
 fi
 
 # Prints the workflow at $1 as JSON, its keys sorted and each commit pin, which

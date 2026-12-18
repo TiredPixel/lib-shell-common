@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+#
+# Runs lint/uses-pins on workflows and actions in a scratch dir.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+root=$(readlink -f "$(dirname "$0")/../..")
+# shellcheck source=testing/harness
+source "$root/testing/harness"
+
+script=$root/lint/uses-pins
+cd -- "$test_tmp"
+sha=$(printf '%040d' 0)
+digest=sha256:$(printf '%064d' 0)
+
+# A uses: by full commit SHA, a ./ path, a docker:// image by digest, and a
+# Docker action's Dockerfile pass, as does a workflow with no uses: at all.
+cat >pinned.yml <<EOF
+on: push
+jobs:
+  call:
+    uses: o/r/.github/workflows/w.yml@$sha
+  local:
+    uses: ./.github/workflows/w.yml
+  steps:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: o/r@$sha
+      - uses: o/r/path@$sha
+      - uses: ./action
+      - uses: docker://alpine@$digest
+      - run: true
+EOF
+cat >composite.yml <<EOF
+runs:
+  using: composite
+  steps:
+    - uses: "o/r@$sha"
+    - run: true
+      shell: bash
+EOF
+cat >docker.yml <<'EOF'
+runs:
+  using: docker
+  image: Dockerfile
+EOF
+echo 'on: push' >bare.yml
+test_check pinned 0 '' '' "$script" pinned.yml composite.yml docker.yml \
+    bare.yml
+
+# A tag, a branch, a short or uppercase SHA, and a docker:// image by tag are
+# named, in a job's and a step's uses:, a composite action's, and a Docker
+# action's runs.image.
+cat >tagged.yml <<EOF
+on: push
+jobs:
+  call:
+    uses: o/r/.github/workflows/w.yml@v1
+  steps:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: o/r@main
+      - uses: o/r@${sha:0:7}
+      - uses: o/r@$(printf '%040d' 0 | tr 0 A)
+      - uses: docker://alpine:3
+      - uses: o/r
+EOF
+cat >composite-tagged.yml <<'EOF'
+runs:
+  using: composite
+  steps:
+    - uses: o/r@v1
+EOF
+cat >docker-tagged.yml <<'EOF'
+runs:
+  using: docker
+  image: docker://debian:13
+EOF
+want="tagged.yml:4: o/r/.github/workflows/w.yml@v1 is not pinned by commit
+tagged.yml:8: o/r@main is not pinned by commit
+tagged.yml:9: o/r@0000000 is not pinned by commit
+tagged.yml:10: o/r@AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA is not pinned by commit
+tagged.yml:11: docker://alpine:3 is not pinned by digest
+tagged.yml:12: o/r is not pinned by commit
+composite-tagged.yml:4: o/r@v1 is not pinned by commit
+docker-tagged.yml:3: docker://debian:13 is not pinned by digest"
+test_check tagged 1 "$want" '' "$script" pinned.yml tagged.yml \
+    composite-tagged.yml docker-tagged.yml
+
+# A file yq cannot read fails, named, and the rest are still checked.
+printf 'jobs: [\n' >invalid.yml
+yq_err=$(yq -p yaml -o yaml . invalid.yml 2>&1) || [ $? -eq 1 ]
+test_check invalid 1 'composite-tagged.yml:4: o/r@v1 is not pinned by commit' \
+    "$yq_err
+lint/uses-pins: invalid.yml: yq could not read it" \
+    "$script" invalid.yml composite-tagged.yml
+
+test_usage usage "lint/uses-pins FILE..." "$script"
+
+test_finish
