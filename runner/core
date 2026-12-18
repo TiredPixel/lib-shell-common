@@ -344,9 +344,10 @@ found_scripts() {
     } | LC_ALL=C sort -z
 }
 
-# The NUL-separated paths on stdin, less each that a set named after it prints,
-# where the repository defines that set, or that lies below a directory one
-# prints, so that no file is checked by two sets' rules at odds.
+# The NUL-separated paths on stdin, each named from the root without a leading
+# ./, less each that a set named after it prints, where the repository defines
+# that set, or that lies below a directory one prints, so that no file is
+# checked by two sets' rules at odds.
 less_named() {
     local -a named=() paths
     local set path n
@@ -358,6 +359,7 @@ less_named() {
         fi
     done
     while IFS= read -r -d '' path; do
+        path=${path#./}
         for n in "${named[@]}"; do
             if [ "$path" = "$n" ] || [[ $path == "${n%/}/"* ]]; then
                 continue 2
