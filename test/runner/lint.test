@@ -84,6 +84,7 @@ yaml_lint_files() { printf '%s\0' l.yml; }
 kube_files() { printf '%s\0' k.yaml; }
 json_files() { printf '%s\0' a.json; }
 json_ordered_files() { printf '%s\0' o.json; }
+jsonc_files() { printf '%s\0' tsconfig.json; }
 toml_files() { printf '%s\0' a.toml; }
 hcl_files() { printf '%s\0' a.tf .tflint.hcl; }
 md_files() { printf '%s\0' README.md; }
@@ -141,6 +142,8 @@ lint: checking 1 JSON file(s)
 
 lint: checking 1 ordered JSON file(s)
 
+lint: checking 1 JSON file(s) with comments
+
 lint: checking 1 TOML file(s)
 
 lint: checking 2 Terraform file(s)
@@ -167,9 +170,9 @@ lint: checking 1 Jinja template(s)'
 
 passes=(shellcheck shfmt shellcheck shfmt dockerfmt hadolint docker-compose
     docker-compose checkmake yq yq yq yamllint yq yq yq yamllint yamllint yq yq
-    yq yamllint actionlint kubeconform jq jq jq jq jq jq taplo taplo terraform
-    terraform mdformat dotenv-linter ruff ruff semistandard prettier prettier
-    xmlwf ansible-lint python3 extra)
+    yq yamllint actionlint kubeconform jq jq jq jq jq jq prettier taplo taplo
+    terraform terraform mdformat dotenv-linter ruff ruff semistandard prettier
+    prettier xmlwf ansible-lint python3 extra)
 
 test_check full 0 '' "$progress" env -C "$t" "$script"
 test_calls full order "${passes[@]}"
@@ -203,6 +206,7 @@ test_calls full ruff 'check --extend-select PERF\,RUF100\,E501 a.py' \
     'format --diff a.py'
 test_calls full semistandard a.js
 test_calls full prettier \
+    '--ignore-path /dev/null --with-node-modules --check tsconfig.json' \
     '--ignore-path /dev/null --with-node-modules --check a.css' \
     '--ignore-path /dev/null --with-node-modules --check a.html'
 test_calls full xmlwf '-n -k -- a.xml'
@@ -254,7 +258,7 @@ env -C "$t" FAKE_FAIL="${passes[*]}" "$script" </dev/null >/dev/null \
 last=$(tail -n 1 -- "$test_tmp/err")
 if [ "$rc" != 1 ]; then
     test_fail fails "exit $rc, not 1: $(<"$test_tmp/err")"
-elif [ "$last" != 'lint: failed: shellcheck shfmt dockerfmt hadolint compose checkmake repeat-keys misread-keys yaml-keys yamllint yaml-layout workflow-keys actionlint kubeconform json-values json-keys json-layout taplo-fmt taplo-lint terraform-fmt mdformat dotenv-linter ruff ruff-format semistandard prettier xmlwf ansible-lint jinja-parse extra' ]; then
+elif [ "$last" != 'lint: failed: shellcheck shfmt dockerfmt hadolint compose checkmake repeat-keys misread-keys yaml-keys yamllint yaml-layout workflow-keys actionlint kubeconform json-values json-keys json-layout prettier taplo-fmt taplo-lint terraform-fmt mdformat dotenv-linter ruff ruff-format semistandard xmlwf ansible-lint jinja-parse extra' ]; then
     test_fail fails "stderr ends: $last"
 fi
 test_calls fails order "${passes[@]}"

@@ -288,6 +288,27 @@ test_check found-yaml-named 0 $'compose.override.yml\nd/docker-compose.yml\ngrou
 mv -- "$test_tmp/kinds-settings" "$t/bin/settings"
 test_check found-json 0 $'a.json\nd/tsconfig-base.json' '' \
     env -C "$t" "$driver" json_found
+jsonc='.devcontainer/devcontainer.json
+.eslintrc.json
+.vscode/settings.json
+d/.devcontainer.json
+d/.vscode/launch.json
+d/biome.json
+d/jsconfig.json
+d/tsconfig.base.json
+d/turbo.json
+deno.json
+jsconfig.app.json
+tsconfig.json'
+test_check found-jsonc 0 "$jsonc" '' env -C "$t" "$driver" jsonc_found
+# JSON that a named jsonc_files takes is left out too.
+cp -- "$t/bin/settings" "$test_tmp/kinds-settings"
+cat >>"$t/bin/settings" <<'EOF'
+jsonc_files() { printf '%s\0' a.json; }
+EOF
+test_check found-json-jsonc 0 d/tsconfig-base.json '' \
+    env -C "$t" "$driver" json_found
+mv -- "$test_tmp/kinds-settings" "$t/bin/settings"
 test_check found-toml 0 a.toml '' env -C "$t" "$driver" toml_found
 # Terraform's files, as terraform fmt -recursive finds them, none below a dot
 # path.

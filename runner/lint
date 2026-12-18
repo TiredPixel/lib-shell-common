@@ -12,8 +12,8 @@ source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/core"
 
 # Filled by collect, through a nameref ShellCheck cannot follow.
 declare -a shell envrc docker compose make yaml yaml_unsorted yaml_lint \
-    workflow kube json json_ordered toml hcl md dotenv python js css html \
-    xml ansible vault jinja
+    workflow kube json json_ordered jsonc toml hcl md dotenv python js css \
+    html xml ansible vault jinja
 
 take shell 'checking %d shell file(s)'
 if [ ${#shell[@]} -gt 0 ]; then
@@ -186,6 +186,13 @@ if [ ${#json_ordered[@]} -gt 0 ]; then
     check json-values json_values "${json_ordered[@]}"
     check json-layout "$lib/lint/form-diff" jq "${jq_ordered_args[@]}" \
         < <(printf '%s\0' "${json_ordered[@]}")
+fi
+
+# Prettier, since jq refuses comments, picking a parser by each file's name.
+take jsonc 'checking %d JSON file(s) with comments'
+if [ ${#jsonc[@]} -gt 0 ]; then
+    check prettier prettier --ignore-path /dev/null --with-node-modules \
+        --check "${jsonc[@]}"
 fi
 
 take toml 'checking %d TOML file(s)'

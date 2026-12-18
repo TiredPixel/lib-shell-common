@@ -47,7 +47,7 @@ main() {
     [ $# -eq 0 ] || usage
     # Filled by collect, through a nameref ShellCheck cannot follow.
     local -a shell envrc docker yaml yaml_unsorted workflow json json_ordered \
-        toml hcl md dotenv python js css html ansible
+        jsonc toml hcl md dotenv python js css html ansible
 
     take shell 'formatting %d shell file(s)'
     if [ ${#shell[@]} -gt 0 ]; then
@@ -110,6 +110,13 @@ main() {
                 check jq rewrite "$f" jq "${jq_ordered_args[@]}"
             fi
         done
+    fi
+
+    # Prettier, since jq refuses comments, picking a parser by each file's name.
+    take jsonc 'formatting %d JSON file(s) with comments'
+    if [ ${#jsonc[@]} -gt 0 ]; then
+        check prettier prettier --ignore-path /dev/null --with-node-modules \
+            --write "${jsonc[@]}"
     fi
 
     take toml 'formatting %d TOML file(s)'

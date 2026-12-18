@@ -423,14 +423,20 @@ yaml_found() {
 }
 
 # Not package-lock.json, which npm writes whole, nor the JSON allowing comments,
-# which jq refuses, nor the JSON whose keys keep their own order.
+# which jsonc_found finds and jsonc_files names, nor the JSON whose keys keep
+# their own order.
 json_found() {
-    found -name '*.json' ! -name package-lock.json ! -name tsconfig.json \
-        ! -name 'tsconfig.*.json' ! -name jsconfig.json \
-        ! -name 'jsconfig.*.json' ! -name .eslintrc.json \
-        ! -name devcontainer.json ! -name .devcontainer.json ! -name deno.json \
-        ! -name biome.json ! -name turbo.json ! -path '*/.vscode/*.json' |
-        less_named json_ordered_files
+    found -name '*.json' ! -name package-lock.json |
+        less_named json_ordered_files jsonc_files jsonc_found
+}
+
+# The JSON whose tools allow comments in it, which jq refuses.
+jsonc_found() {
+    found -name tsconfig.json -o -name 'tsconfig.*.json' \
+        -o -name jsconfig.json -o -name 'jsconfig.*.json' \
+        -o -name .eslintrc.json -o -name devcontainer.json \
+        -o -name .devcontainer.json -o -name deno.json -o -name biome.json \
+        -o -name turbo.json -o -path '*/.vscode/*.json'
 }
 
 toml_found() {

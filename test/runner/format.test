@@ -52,6 +52,7 @@ yaml_files() { printf '%s\0' a.yml; }
 yaml_unsorted_files() { printf '%s\0' u.yml; }
 json_files() { printf '%s\0' a.json; }
 json_ordered_files() { printf '%s\0' o.json; }
+jsonc_files() { printf '%s\0' tsconfig.json; }
 toml_files() { printf '%s\0' a.toml; }
 hcl_files() { printf '%s\0' a.tf .tflint.hcl; }
 md_files() { printf '%s\0' README.md; }
@@ -87,6 +88,8 @@ format: formatting 1 JSON file(s)
 
 format: formatting 1 ordered JSON file(s)
 
+format: formatting 1 JSON file(s) with comments
+
 format: formatting 1 TOML file(s)
 
 format: formatting 2 Terraform file(s)
@@ -105,9 +108,9 @@ format: formatting 1 HTML file(s)
 
 format: formatting Ansible'
 
-passes=(shfmt shfmt dockerfmt yq yq yq yq yq yq yq yq yq jq jq jq jq taplo
-    terraform terraform mdformat dotenv-linter ruff ruff semistandard prettier
-    prettier ansible-lint extra)
+passes=(shfmt shfmt dockerfmt yq yq yq yq yq yq yq yq yq jq jq jq jq prettier
+    taplo terraform terraform mdformat dotenv-linter ruff ruff semistandard
+    prettier prettier ansible-lint extra)
 
 test_check full 0 '' "$progress" env -C "$t" "$script"
 test_calls full order "${passes[@]}"
@@ -126,6 +129,7 @@ test_calls full ruff \
     'check --fix-only --extend-select PERF\,RUF100\,E501 a.py' 'format a.py'
 test_calls full semistandard '--fix a.js'
 test_calls full prettier \
+    '--ignore-path /dev/null --with-node-modules --write tsconfig.json' \
     '--ignore-path /dev/null --with-node-modules --write a.css' \
     '--ignore-path /dev/null --with-node-modules --write a.html'
 test_calls full ansible "--fix=all $ansible_defaults -- play p\\ q" \
@@ -142,8 +146,8 @@ test_check repeat 1 $'a.yml: ["a"]\no.json: ["a"]' \
     "$progress_repeat"$'\n\nformat: failed: repeat-keys' \
     env -C "$t" FAKE_REWRITE=1 FAKE_REPEAT='a.yml o.json' "$script"
 test_calls repeat order shfmt shfmt dockerfmt yq yq yq yq yq yq yq jq jq jq \
-    taplo terraform terraform mdformat dotenv-linter ruff ruff semistandard \
-    prettier prettier ansible-lint extra
+    prettier taplo terraform terraform mdformat dotenv-linter ruff ruff \
+    semistandard prettier prettier ansible-lint extra
 test_calls repeat yq "$repeat_yaml a.yml" "$repeat_yaml u.yml" \
     "$misread_yaml u.yml" "$yq_unsorted" \
     "$repeat_yaml .github/workflows/build.yml" \
