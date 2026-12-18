@@ -87,9 +87,7 @@ main() {
         done
     fi
 
-    collect workflow --may-be-empty workflow_files
-    in_tree workflow workflow_files
-    say 'formatting %d workflow(s)' "${#workflow[@]}"
+    take workflow 'formatting %d workflow(s)'
     for f in "${workflow[@]}"; do
         if unrepeated yaml "$f" && unmisread "$f"; then
             check workflow-yq rewrite "$f" yq "${workflow_yq_args[@]}"

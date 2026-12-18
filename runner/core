@@ -247,7 +247,7 @@ files_shebang() {
     done
 }
 
-workflow_files_found() {
+workflow_found() {
     local dir
 
     for dir in .github/workflows.new .github/workflows; do
@@ -258,16 +258,10 @@ workflow_files_found() {
     done
 }
 
-# An override extends the default by calling workflow_files_found.
-workflow_files() {
-    workflow_files_found
-}
-
 # Each group_vars/*/*vault.yml, the vault files ansible_lint_args leaves out,
-# which bin/lint checks are encrypted, a linked group_vars/ or group directory
-# searched too, as the glob searches it; none where there is no group_vars/,
-# which find would fail on.
-vault_files() {
+# a linked group_vars/ or group directory searched too, as the glob searches it;
+# none where there is no group_vars/, which find would fail on.
+vault_found() {
     if [ -d group_vars ]; then
         files_sorted -L group_vars -mindepth 2 -maxdepth 2 -name '*vault.yml'
     fi
@@ -411,18 +405,21 @@ make_found() {
 
 # Less the workflows, which their own pass checks; the YAML of the sets that
 # keep its keys in their own order or check it with yamllint alone; the Ansible,
-# whose key order ansible-lint checks; and the vault files, which are encrypted.
-# None where ansible_files names nothing, which gives ansible-lint the whole
-# tree.
+# whose key order ansible-lint checks; and the vault files, which are encrypted,
+# those vault_found finds where vault_files goes unnamed, so that bin/format
+# never rewrites one. None where ansible_files names nothing, which gives
+# ansible-lint the whole tree.
 yaml_found() {
     local -a ansible
+    local vault=vault_files
 
     if defines ansible_files; then
         collect ansible --may-be-empty ansible_files
         [ ${#ansible[@]} -gt 0 ] || return 0
     fi
+    defines vault_files || vault=vault_found
     found -name '*.yml' -o -name '*.yaml' | less_named workflow_files \
-        yaml_unsorted_files yaml_lint_files ansible_files vault_files
+        yaml_unsorted_files yaml_lint_files ansible_files "$vault"
 }
 
 # Not package-lock.json, which npm writes whole, nor the JSON allowing comments,

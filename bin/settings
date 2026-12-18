@@ -35,7 +35,7 @@ yaml_files() {
 
 # Also github/review.yml, the template repositories copy, checked as a workflow.
 workflow_files() {
-    workflow_files_found
+    workflow_found
     printf '%s\0' github/review.yml
 }
 

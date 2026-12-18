@@ -99,9 +99,7 @@ actionlint_in() (
 )
 
 # A tool given no path fails or reads something else, so an empty list skips it.
-collect workflow --may-be-empty workflow_files
-in_tree workflow workflow_files
-say 'checking %d workflow(s)' "${#workflow[@]}"
+take workflow 'checking %d workflow(s)'
 if [ ${#workflow[@]} -gt 0 ]; then
     check repeat-keys "$lib/lint/repeat-keys" yaml \
         < <(printf '%s\0' "${workflow[@]}")
@@ -211,13 +209,29 @@ if defines ansible_files; then
         "${ansible_lint_args[@]}" -- "${ansible[@]}"
 fi
 
+# Fails, naming each, where vault_found finds a vault file the settings leave
+# unchecked by naming no vault_files, so a repository taking up vault files
+# cannot lose the check below unseen.
+vault_unnamed() {
+    local -a found
+    local path
+
+    collect found --may-be-empty vault_found
+    for path in "${found[@]}"; do
+        echo "$prog: $path: $settings names no vault_files;" \
+            'define vault_files() { vault_found; }' >&2
+    done
+    [ ${#found[@]} -eq 0 ]
+}
+
+if ! defines vault_files; then
+    check vault-unnamed vault_unnamed
+fi
+
 # ansible-lint leaves the vault files out, and make upgrade commits every
-# tracked change, so one left decrypted is caught here. The set may name none,
-# which skips the pass.
-collect vault --may-be-empty vault_files
-in_tree vault vault_files
+# tracked change, so one left decrypted is caught here.
+take vault 'checking %d vault file(s)'
 if [ ${#vault[@]} -gt 0 ]; then
-    say 'checking %d vault file(s)' "${#vault[@]}"
     check vault-encrypted "$lib/lint/vault-encrypted" \
         < <(printf '%s\0' "${vault[@]}")
 fi

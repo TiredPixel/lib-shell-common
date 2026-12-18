@@ -88,6 +88,7 @@ xml_files() { printf '%s\0' a.xml; }
 ansible_files() { printf '%s\0' play 'p q'; }
 ansible_env=(ANSIBLE_CONFIG=play/ansible.cfg)
 jinja_files() { printf '%s\0' t.j2; }
+vault_files() { vault_found; }
 lint_extra() {
     check extra extra
 }
@@ -437,19 +438,30 @@ lint/kubernetes: checked 1 file(s)' env -C "$t" "$script"
 test_calls kube-args kubeconform \
     "-schema-location k/\\{\\{.ResourceKind\\}\\}.json -"
 
-# With no workflow directory, no tool is run, and a YAML file at the top of the
-# tree is not taken for a workflow.
+# A named workflow set finding no workflow stops the run before any tool runs,
+# and a YAML file at the top of the tree is not taken for a workflow.
 : >"$test_tmp/order.calls"
 t=$(test_runner_tree no-workflow)
 rm -r -- "$t/.github"
 : >"$t/docker-compose.yml"
-test_check no-workflow 0 '' $'\nlint: checking 0 workflow(s)' \
-    env -C "$t" "$script"
+test_check no-workflow 1 '' \
+    'lint: bin/settings: workflow_files names nothing' env -C "$t" "$script"
 test_calls no-workflow order
+
+# With the set unnamed, the workflows get no workflow pass, but yaml_found takes
+# them as other YAML.
+: >"$test_tmp/order.calls"
+t=$(test_runner_tree workflow-unnamed)
+echo 'yaml_files() { yaml_found; }' >"$t/bin/settings"
+echo 'a: 1' >"$t/a.yml"
+test_check workflow-unnamed 0 '' $'\nlint: checking 2 YAML file(s)' \
+    env -C "$t" "$script"
+test_calls workflow-unnamed order yq yq yq yq yq yq yamllint
 
 # Each vault file left decrypted is named, nothing of it printed, under a pass
 # of its own.
 t=$(test_runner_tree vault)
+echo 'vault_files() { vault_found; }' >>"$t/bin/settings"
 mkdir -p -- "$t/group_vars/all" "$t/group_vars/prd"
 printf '%s\n' --- 'password: plaintext' >"$t/group_vars/all/vault.yml"
 printf '%s\n' "\$ANSIBLE_VAULT;1.1;AES256" 6162 >"$t/group_vars/prd/vault.yml"
@@ -464,6 +476,7 @@ lint: failed: vault-encrypted' env -C "$t" "$script"
 # The search follows a linked group directory, as the glob does, but one leading
 # out of the tree stops the run.
 t2=$(test_runner_tree vault-linked)
+echo 'vault_files() { vault_found; }' >>"$t2/bin/settings"
 mkdir -p -- "$t2/group_vars" "$t2/groups/prd" "$test_tmp/vault-elsewhere"
 ln -s -- ../groups/prd "$t2/group_vars/prd"
 ln -s -- "$test_tmp/vault-elsewhere" "$t2/group_vars/shared"
@@ -480,7 +493,7 @@ lint: checking 1 workflow(s)
 lint: checking 1 vault file(s)' env -C "$t2" "$script"
 
 # A vault_files of the repository's own picks the files, and one printing
-# nothing turns the pass off.
+# nothing stops the run.
 printf '%s\n' --- 'password: plaintext' >"$t/secrets.yml"
 cat >>"$t/bin/settings" <<'EOF'
 vault_files() { printf '%s\0' secrets.yml; }
@@ -493,8 +506,26 @@ lint/vault-encrypted: secrets.yml: not encrypted
 
 lint: failed: vault-encrypted' env -C "$t" "$script"
 echo 'vault_files() { :; }' >>"$t/bin/settings"
-test_check vault-off 0 '' '
-lint: checking 1 workflow(s)' env -C "$t" "$script"
+test_check vault-none 1 '' '
+lint: checking 1 workflow(s)
+lint: bin/settings: vault_files names nothing' env -C "$t" "$script"
+
+# With the set unnamed, a vault file fails the run, named, and with the check
+# skipped, the vault files are not checked, nor taken for other YAML.
+t=$(test_runner_tree vault-unnamed)
+rm -r -- "$t/.github"
+echo 'yaml_files() { yaml_found; }' >"$t/bin/settings"
+mkdir -p -- "$t/group_vars/all"
+printf '%s\n' --- 'password: plaintext' >"$t/group_vars/all/vault.yml"
+echo 'a: 1' >"$t/a.yml"
+test_check vault-unnamed 1 '' '
+lint: checking 1 YAML file(s)
+lint: group_vars/all/vault.yml: bin/settings names no vault_files; define vault_files() { vault_found; }
+
+lint: failed: vault-unnamed' env -C "$t" "$script"
+echo 'skip_checks=(vault-unnamed)' >>"$t/bin/settings"
+test_check vault-unnamed-skipped 0 '' $'\nlint: checking 1 YAML file(s)' \
+    env -C "$t" "$script"
 
 # xmlwf names, on stdout, each file not well-formed, a namespace prefix left
 # unbound included, and xmlwf_args is the repository's to change.
@@ -615,14 +646,11 @@ test_calls skip yq "$repeat_yaml a.yml" "$misread_yaml a.yml" \
 # named .json is in form, here with the real yq.
 test_runner_fake yq "exec $(printf %q "$yq") \"\$@\""
 t=$(test_runner_tree yaml-named-json)
-cat >>"$t/bin/settings" <<'EOF'
+cat >"$t/bin/settings" <<'EOF'
 yaml_files() { printf '%s\0' a.json; }
-workflow_files() { :; }
 EOF
 printf 'a: 1\nb: 2\n' >"$t/a.json"
-test_check yaml-named-json 0 '' '
-lint: checking 1 YAML file(s)
-
-lint: checking 0 workflow(s)' env -C "$t" "$script"
+test_check yaml-named-json 0 '' $'\nlint: checking 1 YAML file(s)' \
+    env -C "$t" "$script"
 
 test_finish

@@ -261,10 +261,17 @@ format: formatting Ansible' \
 test_calls bare order yq yq yq ansible-lint
 test_calls bare ansible "--fix=all $ansible_defaults --" ANSIBLE_CONFIG=
 
+# A named workflow set finding no workflow stops the run, and with the set
+# unnamed the workflows are left as they are.
 t=$(test_runner_tree no-workflow)
 rm -r -- "$t/.github"
-test_check no-workflow 0 '' $'\nformat: formatting 0 workflow(s)' \
+test_check no-workflow 1 '' 'format: bin/settings: workflow_files names nothing' \
     env -C "$t" "$script"
+: >"$test_tmp/order.calls"
+t=$(test_runner_tree workflow-unnamed)
+echo '# shellcheck shell=bash' >"$t/bin/settings"
+test_check workflow-unnamed 0 '' '' env -C "$t" "$script"
+test_calls workflow-unnamed order
 
 # A set naming a symbolic link, or a path whose real path lies outside the root,
 # stops the run before any tool runs, naming each, so nothing is written through

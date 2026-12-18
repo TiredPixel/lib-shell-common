@@ -129,21 +129,21 @@ mkdir -p -- "$t/.github/workflows"
 # Only *.yml and *.yaml directly in the workflow directories, the suffixes
 # GitHub runs a workflow under.
 test_check workflows 0 $'.github/workflows/b.yml\n.github/workflows/c.yaml' '' \
-    env -C "$t" "$driver" workflow_files
+    env -C "$t" "$driver" workflow_found
 
 mkdir -p -- "$t/.github/workflows.new/sub"
 : >"$t/.github/workflows.new/a.yml"
 : >"$t/.github/workflows.new/sub/d.yml"
 test_check workflows-new 0 \
     $'.github/workflows.new/a.yml\n.github/workflows/b.yml\n.github/workflows/c.yaml' \
-    '' env -C "$t" "$driver" workflow_files
+    '' env -C "$t" "$driver" workflow_found
 
-# vault_files finds each group_vars/*/*vault.yml, the files ansible_lint_args
+# vault_found finds each group_vars/*/*vault.yml, the files ansible_lint_args
 # leaves out, sorted, through a linked group directory or group_vars/ too, and
 # nothing where there is no group_vars/.
 t=$(tree vaults)
 echo '# shellcheck shell=bash' >"$t/bin/settings"
-test_check vaults-none 0 '' '' env -C "$t" "$driver" vault_files
+test_check vaults-none 0 '' '' env -C "$t" "$driver" vault_found
 mkdir -p -- "$t/group_vars/b/c" "$t/group_vars/a" "$test_tmp/shared"
 touch -- "$t/group_vars/b/vault.yml" "$t/group_vars/a/prd_vault.yml" \
     "$t/group_vars/a/vars.yml" "$t/group_vars/a/vault.yaml" \
@@ -153,11 +153,11 @@ ln -s -- "$test_tmp/shared" "$t/group_vars/c"
 vaults='group_vars/a/prd_vault.yml
 group_vars/b/vault.yml
 group_vars/c/vault.yml'
-test_check vaults 0 "$vaults" '' env -C "$t" "$driver" vault_files
+test_check vaults 0 "$vaults" '' env -C "$t" "$driver" vault_found
 t2=$(tree vaults-linked)
 cp -- "$t/bin/settings" "$t2/bin/settings"
 ln -s -- "$t/group_vars" "$t2/group_vars"
-test_check vaults-linked 0 "$vaults" '' env -C "$t2" "$driver" vault_files
+test_check vaults-linked 0 "$vaults" '' env -C "$t2" "$driver" vault_found
 
 # test_files finds every test/**/*.test at any depth, dot paths and links
 # included, a dangling one too, so that it fails, and nothing else.
@@ -264,7 +264,8 @@ test_check found-compose 0 $'compose.yaml\nd/docker-compose.yml' '' \
     env -C "$t" "$driver" compose_found
 test_check found-make 0 $'Makefile\nd/GNUmakefile\nmakefile\nup.mk' '' \
     env -C "$t" "$driver" make_found
-yaml='a.yml
+yaml='.github/workflows/w.yml
+a.yml
 compose.override.yml
 compose.yaml
 d/docker-compose.yml'
@@ -275,6 +276,15 @@ cat >>"$t/bin/settings" <<'EOF'
 found() { find . -type f \( "$@" \) -print0 | LC_ALL=C sort -z; }
 EOF
 test_check found-yaml-dot 0 "$yaml" '' env -C "$t" "$driver" yaml_found
+# A named workflow or vault set's own files are left out too, and a vault file
+# a named vault_files leaves out is YAML like any other.
+cp -- "$test_tmp/kinds-settings" "$t/bin/settings"
+cat >>"$t/bin/settings" <<'EOF'
+workflow_files() { workflow_found; printf '%s\0' a.yml; }
+vault_files() { printf '%s\0' compose.yaml; }
+EOF
+test_check found-yaml-named 0 $'compose.override.yml\nd/docker-compose.yml\ngroup_vars/all/vault.yml' \
+    '' env -C "$t" "$driver" yaml_found
 mv -- "$test_tmp/kinds-settings" "$t/bin/settings"
 test_check found-json 0 $'a.json\nd/tsconfig-base.json' '' \
     env -C "$t" "$driver" json_found
