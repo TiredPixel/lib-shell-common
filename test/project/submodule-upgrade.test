@@ -139,6 +139,64 @@ git -C "$w/app" submodule deinit -q other
 test_check refused 1 '' "$prog: other: not a checked-out submodule" \
     env -C "$w/app" "$upgrade" other
 
+# A checked-out submodule not initialised, with no URL in app's configuration,
+# is initialised, then moves.
+fixture
+git -C "$w/other.up" commit -q --allow-empty -m on
+git -C "$w/other.up" push -q
+git -C "$w/app" config --remove-section submodule.other
+upgrades uninit other
+moved uninit other main
+[ "$(git -C "$w/app" config submodule.other.url)" = "$w/other.git" ] ||
+    test_fail uninit "other's URL is not set"
+
+# Once initialised, its remote must still be at the URL .gitmodules names.
+fixture
+git clone -q --bare "$w/other.git" "$w/elsewhere.git"
+git -C "$w/app/other" remote set-url origin "$w/elsewhere.git"
+git -C "$w/app" config --remove-section submodule.other
+test_check uninit-remote 1 '' "$prog: $w/app/other: remote origin is not at \
+the URL .gitmodules names; set it there with git remote set-url origin URL or, \
+where the remote has another name, git remote rename NAME origin or git config \
+clone.defaultRemoteName NAME" \
+    env -C "$w/app" "$upgrade" other
+
+# One not initialised whose update is none, or that git counts inactive by
+# submodule.<name>.active, false or empty, or by submodule.active, is neither
+# initialised nor moved.
+for case in update active empty pathspec; do
+    fixture
+    git -C "$w/other.up" commit -q --allow-empty -m on
+    git -C "$w/other.up" push -q
+    git -C "$w/app" config --remove-section submodule.other
+    active=none
+    case $case in
+    update)
+        git -C "$w/app" config -f .gitmodules submodule.other.update none
+        ;;
+    active)
+        git -C "$w/app" config submodule.other.active false
+        active=false
+        ;;
+    empty)
+        git -C "$w/app" config submodule.other.active ''
+        active=
+        ;;
+    pathspec)
+        git -C "$w/app" config submodule.active ':(exclude)other'
+        ;;
+    esac
+    before=$(git -C "$w/app/other" rev-parse HEAD)
+    upgrades "left-$case" other
+    [ "$(git -C "$w/app/other" rev-parse HEAD)" = "$before" ] ||
+        test_fail "left-$case" "other moved"
+    url=$(git -C "$w/app" config --get --default none submodule.other.url)
+    [ "$url" = none ] || test_fail "left-$case" "other's URL is $url"
+    got=$(git -C "$w/app" config --get --default none submodule.other.active)
+    [ "$got" = "$active" ] ||
+        test_fail "left-$case" "other's active is $got, not $active"
+done
+
 # A submodule .gitmodules does not list is refused by name, and so is one where
 # .gitmodules is missing.
 fixture
