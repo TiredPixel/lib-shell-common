@@ -47,6 +47,36 @@ tagged:7: other is not pinned by digest
 tagged:8: empty is not pinned by digest'
 test_check tagged 1 "$want" '' "$script" pinned tagged
 
+# Parser directives in any case and spacing pass above every other line, a
+# leading #! line aside, and fail below one, a blank line included.
+cat >top <<EOF
+#!/usr/bin/env docker
+# syntax=docker/dockerfile:1@$digest
+#Check = error=true
+# ESCAPE=\`
+FROM scratch
+EOF
+test_check top 0 '' '' "$script" top
+cat >below <<EOF
+# check=error=true
+# TRACK FROM docker.io/library/debian:13
+# syntax=docker/dockerfile:1@$digest
+FROM scratch
+  #  Escape = \`
+
+# check=error=true
+EOF
+cat >blank <<'EOF'
+
+# check=error=true
+#!/usr/bin/env docker
+EOF
+want='below:3: # syntax= is below the top, where BuildKit reads it as a comment
+below:5: # escape= is below the top, where BuildKit reads it as a comment
+below:7: # check= is below the top, where BuildKit reads it as a comment
+blank:2: # check= is below the top, where BuildKit reads it as a comment'
+test_check below 1 "$want" '' "$script" top below blank
+
 test_usage usage "lint/dockerfile-pins FILE..." "$script"
 
 test_finish

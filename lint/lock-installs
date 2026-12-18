@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+#
+# Names, as FILE:LINE on stdout, each RUN of a Dockerfile with a Debian, Ubuntu
+# or Fedora lock that gives apt, apt-get, dpkg, rpm, dnf, dnf5 or yum a .deb or
+# .rpm file later in the same command but runs no sha256sum, through which the
+# README's patterns check each file against the lock, since apt-get checks no
+# hash of a file it is given; and each such RUN giving a .rpm file without
+# _pkgverify_level all, since Fedora's rpm otherwise only warns of a bad
+# signature. A heuristic over each RUN, its continued lines joined and split
+# into commands at ;, |, && and ||. Fails where it names any.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+if [ $# -eq 0 ]; then
+    echo "Usage: lint/lock-installs FILE..." >&2
+    exit 2
+fi
+
+awk '
+    BEGIN {
+        end = "([ \t\"\047;&|)]|$)"
+        tool = "(^|[ \t\"\047;&|(])(apt|apt-get|dpkg|rpm|dnf|dnf5|yum)" end
+        deb = "\\.deb" end
+        rpm = "\\.rpm" end
+        sha = "(^|[ \t;&|(])sha256sum" end
+    }
+    # Whether RUN s gives a tool a file matching pattern file later in one
+    # command.
+    function gives(s, file,    n, cmd, i) {
+        n = split(s, cmd, /&&|\|\||[;|]/)
+        for (i = 1; i <= n; i++)
+            if (match(cmd[i], tool) && \
+                substr(cmd[i], RSTART + RLENGTH - 1) ~ file) return 1
+        return 0
+    }
+    function report(    i, w, debs, rpms) {
+        if (text != "") {
+            instr[++m] = text
+            line[m] = start
+        }
+        for (i = 1; locked && i <= m; i++) {
+            split(instr[i], w)
+            if (toupper(w[1]) != "RUN") continue
+            debs = gives(instr[i], deb)
+            rpms = gives(instr[i], rpm)
+            if (!debs && !rpms) continue
+            if (instr[i] !~ sha) {
+                print file ":" line[i] ": RUN installs package files" \
+                    " without sha256sum checking them against the lock"
+                bad = 1
+            }
+            if (rpms && instr[i] !~ /_pkgverify_level[ \t]+all/) {
+                print file ":" line[i] ": RUN installs .rpm files" \
+                    " without _pkgverify_level all"
+                bad = 1
+            }
+        }
+        locked = m = 0
+        text = ""
+    }
+    FNR == 1 {
+        if (NR > 1) report()
+        file = FILENAME
+    }
+    /^# TRACK LOCK .*[ \t](debian|ubuntu|fedora):/ { locked = 1 }
+    /^[ \t]*#/ { next }
+    {
+        if (text == "") start = FNR
+        text = text " " $0
+        if ($0 !~ /\\$/) {
+            instr[++m] = text
+            line[m] = start
+            text = ""
+        }
+    }
+    END {
+        if (NR > 0) report()
+        exit bad
+    }
+' "$@"

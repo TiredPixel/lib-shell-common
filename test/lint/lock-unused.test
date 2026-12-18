@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+#
+# Runs lint/lock-unused on Dockerfiles in a scratch dir.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+root=$(readlink -f "$(dirname "$0")/../..")
+# shellcheck source=testing/harness
+source "$root/testing/harness"
+
+script=$root/lint/lock-unused
+cd -- "$test_tmp"
+mkdir docker
+
+# A lock passes mounted itself, by its default path or its dir=, or through the
+# directory above it with the target and its name, in a heredoc too; a file with
+# no lock passes.
+cat >docker/app.Dockerfile <<'EOF'
+# TRACK FROM docker.io/library/debian:13
+# TRACK LOCK tools debian:jq
+# TRACK LOCK mdformat pypi:mdformat
+# TRACK LOCK here pypi:ruff
+# TRACK LOCK js dir=../locks/./x/../js npm:semistandard
+# TRACK LOCK py dir=py-lock pypi:ruff
+FROM debian
+RUN --mount=type=bind,source=docker/app.Dockerfile.lock/tools,target=/lock \
+    cut -d ' ' -f 1 "/lock/$TARGETARCH"
+RUN --mount=type=bind,target=/l/,src=docker/app.Dockerfile.lock/ \
+    python3 -m pip download -r /l/mdformat/requirements.txt
+COPY locks/js /opt/js
+RUN --mount=type=bind,source=docker/py-lock,target=/lock true
+RUN --mount=type=bind,source=docker/app.Dockerfile.lock,target=/lock <<SH
+pip download -d /wheels -r /lock/here/requirements.txt
+SH
+EOF
+echo 'FROM scratch' >plain
+test_check used 0 '' '' "$script" docker/app.Dockerfile plain
+
+# One named only in a comment, by another lock's path, as a longer path or word,
+# or under a target other than its parent directory's mount, or in an
+# instruction after that mount's heredoc, fails, as does one after a renamed
+# lock, each file read alone.
+cat >Dockerfile <<'EOF'
+# TRACK LOCK dev debian:jq
+# TRACK LOCK wheels debian:python3-pip
+# TRACK LOCK tools debian:git
+# TRACK LOCK js dir=../locks/js npm:semistandard
+FROM debian
+# Dockerfile.lock/dev
+RUN --mount=type=bind,source=Dockerfile.lock,target=/lock \
+    --mount=type=bind,source=Dockerfile.lock/old-tools,target=/tools \
+    pip download -d /wheels -r /lock/mdformat/requirements.txt >/dev/null \
+    && ls /tools/x
+RUN --mount=type=bind,source=locks/jsx,target=/js ls other.lock/tools
+RUN --mount=type=bind,source=Dockerfile.lock,target=/x <<-'SH' <<EOF2
+	true
+	SH
+true
+EOF2
+RUN ls /x/dev
+EOF
+cat >other <<'EOF'
+# TRACK LOCK tools debian:git
+FROM scratch
+EOF
+want='Dockerfile:1: no instruction names lock dev
+Dockerfile:2: no instruction names lock wheels
+Dockerfile:3: no instruction names lock tools
+Dockerfile:4: no instruction names lock js
+other:1: no instruction names lock tools'
+test_check unused 1 "$want" '' "$script" Dockerfile docker/app.Dockerfile other
+
+test_usage usage "lint/lock-unused FILE..." "$script"
+
+test_finish

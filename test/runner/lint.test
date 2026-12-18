@@ -699,6 +699,22 @@ lint: checking 1 workflow(s)
 lint: failed: dockerfile-pins' \
     env -C "$t" "$script"
 
+# It also names each # TRACK LOCK line whose lock no instruction names, and each
+# RUN installing a locked package file without checking it.
+t=$(test_runner_tree locks)
+cat >>"$t/bin/settings" <<'EOF'
+docker_files() { printf '%s\0' Dockerfile; }
+EOF
+printf '%s\n' '# TRACK LOCK tools debian:jq' 'FROM scratch' \
+    'RUN dpkg -i /debs/*.deb' >"$t/Dockerfile"
+test_check locks 1 'Dockerfile:1: no instruction names lock tools
+Dockerfile:3: RUN installs package files without sha256sum checking them against the lock' '
+lint: checking 1 Dockerfile(s)
+
+lint: checking 1 workflow(s)
+
+lint: failed: lock-unused lock-installs' env -C "$t" "$script"
+
 # A set left undefined leaves its pass off, whatever files the tree holds, and
 # one calling its search checks what it finds.
 for f in order yamllint jq; do

@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+#
+# Runs lint/lock-installs on Dockerfiles in a scratch dir.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+root=$(readlink -f "$(dirname "$0")/../..")
+# shellcheck source=testing/harness
+source "$root/testing/harness"
+
+script=$root/lint/lock-installs
+cd -- "$test_tmp"
+
+# The README's installs pass, as does a RUN giving no package file to a tool,
+# however it names one, and any install in a file with no distribution lock.
+cat >patterns <<'EOF'
+# TRACK LOCK tools debian:git
+# TRACK LOCK rpms fedora:git
+FROM scratch
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -f /var/cache/apt/archives/*.deb; ls /rpms/*.rpm | wc -l
+RUN --network=none \
+    --mount=type=bind,from=debs,source=/debs,target=/debs \
+    --mount=type=bind,source=Dockerfile.lock/tools,target=/lock \
+    sha256sum /debs/*.deb | awk 'NR == FNR { want[$2]; n++; next } \
+        !($1 in want) || seen[$1]++ { print "not in the lock: " $2; bad = 1; next } \
+        { got++ } END { if (got != n) print n " locked, " got + 0 " here"; exit bad || got != n }' \
+        "/lock/$TARGETARCH" - \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        /debs/*.deb
+RUN --network=none \
+    --mount=type=bind,from=rpms,source=/rpms,target=/rpms \
+    --mount=type=bind,source=Dockerfile.lock/rpms,target=/lock \
+    sha256sum /rpms/*.rpm | awk 'NR == FNR { want[$2]; n++; next } \
+        !($1 in want) || seen[$1]++ { print "not in the lock: " $2; bad = 1; next } \
+        { got++ } END { if (got != n) print n " locked, " got + 0 " here"; exit bad || got != n }' \
+        "/lock/$TARGETARCH" - \
+    && rpm -Uvh --excludedocs --define '_pkgverify_level all' /rpms/*.rpm
+EOF
+cat >unlocked <<'EOF'
+# TRACK LOCK mdformat pypi:mdformat
+FROM scratch
+RUN dpkg -i /x.deb && rpm -i /y.rpm
+EOF
+test_check patterns 0 '' '' "$script" patterns unlocked
+
+# A RUN in any case giving a package file to a tool without sha256sum fails,
+# and one giving a .rpm without _pkgverify_level all, each file read alone.
+cat >Dockerfile <<'EOF'
+# TRACK LOCK tools ubuntu:git
+FROM scratch
+# sha256sum
+run apt-get install -y \
+    /debs/*.deb
+RUN dpkg -i "/x.deb"
+RUN sha256sum /rpms/*.rpm && rpm -Uvh /rpms/*.rpm
+RUN dnf install -y /rpms/a.rpm; ls
+RUN true && dnf5 install -y /rpms/*.rpm
+EOF
+cat >other <<'EOF'
+# TRACK LOCK tools fedora:git
+FROM scratch
+RUN dpkg -i /x.deb
+EOF
+want='Dockerfile:4: RUN installs package files without sha256sum checking them against the lock
+Dockerfile:6: RUN installs package files without sha256sum checking them against the lock
+Dockerfile:7: RUN installs .rpm files without _pkgverify_level all
+Dockerfile:8: RUN installs package files without sha256sum checking them against the lock
+Dockerfile:8: RUN installs .rpm files without _pkgverify_level all
+Dockerfile:9: RUN installs package files without sha256sum checking them against the lock
+Dockerfile:9: RUN installs .rpm files without _pkgverify_level all
+other:3: RUN installs package files without sha256sum checking them against the lock'
+test_check unchecked 1 "$want" '' "$script" Dockerfile unlocked other
+
+test_usage usage "lint/lock-installs FILE..." "$script"
+
+test_finish
