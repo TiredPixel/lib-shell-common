@@ -357,7 +357,7 @@ An upgrade never edits these files, so a repository brings them into line by han
 - `.dockerignore` lets `lib/shell-common` and `.github` into the image, since `make lint` and `make test` run in it, and keeps out every dot path at any depth and everything `.gitignore` excludes, those below a directory it lets in included (*Building and Pushing Images*)
 - the Compose service `bin/format` runs in mounts `.github` where the repository has workflows (*Linting and Formatting a Repository*)
 - a locked npm tool installs with no network from a stage that downloads it (*Installing a Locked npm Tool*)
-- `.github/workflows/review.yml` fails, running no gate, while a repository or organisation secret `REVIEW_APP_PRIVATE_KEY` exists, as `github/review.yml` does: copy the template again, delete that secret, and delete the key it held on the review app's settings page (*Setting a Repository Up*)
+- `.github/workflows/review.yml` fails, running no gate, while a repository or organisation secret `REVIEW_APP_PRIVATE_KEY` exists, as `github/review.yml` does: copy the template again, delete that secret, and delete the key it held on the review app's settings page once every repository the app serves holds a new one (*Setting a Repository Up*)
 - a workflow running `github/workflows-pending` as a step of its build job runs it in a job of its own instead, which the ruleset requiring the build job's check requires too (*Checking for Workflow Proposals in CI*)
 - each check a ruleset requires, such as `workflows` or `pins`, has a CI job reporting it (*Checking for Workflow Proposals in CI*, *Checking Pins Are Reachable*), since an upgrade adds no job, and until the repository adds one by hand its pull requests wait on a check that never arrives
 - the CI workflow is `.github/workflows/ci.yml`, its `build` job waits for its `cache` job, and jobs waiting on `build` test their own needs' results (*Building and Pushing Images*), unless the repository lays out its CI otherwise
@@ -851,7 +851,7 @@ gh secret set REVIEW_APP_PRIVATE_KEY --env review < PRIVATE_KEY.pem
 gh variable set REVIEW_APP_CLIENT_ID --body CLIENT_ID
 ```
 
-An environment's secret hides a repository or organisation secret of the same name, so a key left at either would work unseen while any branch's workflow could read it. So the workflow's `key` job, run with no environment, fails while either holds a `REVIEW_APP_PRIVATE_KEY`, and its `review` job waits on it: delete that secret, and delete the key it held on the app's settings page, storing a new one in the environment where that held the same.
+An environment's secret hides a repository or organisation secret of the same name, so a key left at either would work unseen while any branch's workflow could read it. So the workflow's `key` job, run with no environment, fails while either holds a `REVIEW_APP_PRIVATE_KEY`, and its `review` job waits on it: delete that secret, storing a new key in the environment where that held the same, and delete the old key on the app's settings page once every repository the app serves holds the new one.
 
 Connect the repository to Codex, whose GitHub app, `chatgpt-codex-connector`, then posts its reviews, and turn on code review for the repository in Codex's code review settings, at `https://chatgpt.com/settings/code-review`. The security check passes a clean review whether the merge gate Codex's security review reports is on or off, and whatever blocking severity threshold, `P0`--`P3`, it reports, since a pass needs no findings anyway.
 
