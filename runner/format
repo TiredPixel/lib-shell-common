@@ -133,6 +133,7 @@ main() {
 
     take md 'formatting %d Markdown file(s)'
     if [ ${#md[@]} -gt 0 ]; then
+        check mdformat-config mdformat_config "${md[@]}"
         check mdformat mdformat "${mdformat_args[@]}" "${md[@]}"
     fi
 

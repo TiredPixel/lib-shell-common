@@ -328,6 +328,25 @@ for f in .yamllint .yamllint.yaml .yamllint.yml; do
         "$actionlint_ignore .github/workflows/build.yml"
     rm -- "$t/$f"
 done
+# So is the config YAMLLINT_CONFIG_FILE names, unless it is empty.
+test_check yamllint-env 0 '' "$bare" \
+    env -C "$t" YAMLLINT_CONFIG_FILE=y.yaml "$script"
+test_calls yamllint-env yamllint '--strict -- .github/workflows/build.yml'
+test_check yamllint-env-empty 0 '' "$bare" \
+    env -C "$t" YAMLLINT_CONFIG_FILE= "$script"
+test_calls yamllint-env-empty yamllint \
+    "$yamllint_default -- .github/workflows/build.yml"
+# So is one the settings export, the default -d alone leaving yamllint_args.
+cp -- "$t/bin/settings" "$test_tmp/settings"
+cat >>"$t/bin/settings" <<'EOF'
+export YAMLLINT_CONFIG_FILE=y.yaml
+yamllint_args+=(-f parsable)
+EOF
+test_check yamllint-env-settings 0 '' "$bare" env -C "$t" "$script"
+test_calls yamllint-env-settings yamllint \
+    '--strict -f parsable -- .github/workflows/build.yml'
+mv -- "$test_tmp/settings" "$t/bin/settings"
+: >"$test_tmp/actionlint.calls"
 : >"$t/.github/actionlint.yml"
 test_check actionlint-yml 0 '' "$bare" env -C "$t" "$script"
 test_calls actionlint-yml actionlint \
@@ -447,17 +466,47 @@ test_calls overrides ruff 'check a.py' 'format --diff a.py'
 test_calls overrides ansible '--exclude lib/ --' ANSIBLE_CONFIG=
 
 # A .mdformat.toml at the tree's root is left to set the wrap, since an option
-# would override it.
+# would override it, and fails a pass of its own unless it sets it, since
+# mdformat's default, keep, passes any wrapping; one below the root fails it
+# where it sets the wrap that mdformat_args overrides for a file of the set, the
+# nearest config above each file being the one mdformat reads. mdformat still
+# runs.
 t=$(test_runner_tree md-config)
 cat >>"$t/bin/settings" <<'EOF'
 md_files() { printf '%s\0' README.md; }
 EOF
-: >"$t/.mdformat.toml"
-test_check md-config 0 '' '
+echo 'wrap = "no"' >"$t/.mdformat.toml"
+md_progress='
 lint: checking 1 workflow(s)
 
-lint: checking 1 Markdown file(s)' env -C "$t" "$script"
+lint: checking 1 Markdown file(s)'
+test_check md-config 0 '' "$md_progress" env -C "$t" "$script"
 test_calls md-config mdformat '--check README.md'
+echo 'number = true' >"$t/.mdformat.toml"
+test_check md-config-unset 1 '' "$md_progress
+lint: .mdformat.toml sets no wrap, so mdformat keeps any wrapping; set wrap = \"no\" or \"keep\"
+
+lint: failed: mdformat-config" env -C "$t" "$script"
+test_calls md-config-unset mdformat '--check README.md'
+rm -- "$t/.mdformat.toml"
+mkdir -p -- "$t/d/e" "$t/f"
+echo 'wrap = 80' >"$t/d/.mdformat.toml"
+echo '[' >"$t/f/.mdformat.toml"
+: >"$t/d/e/a.md"
+: >"$t/d/b.md"
+cat >>"$t/bin/settings" <<'EOF'
+md_files() { printf '%s\0' README.md d/e/a.md d/b.md; }
+EOF
+md_progress=${md_progress/1 Markdown/3 Markdown}
+test_check md-config-overridden 1 '' "$md_progress
+lint: d/.mdformat.toml sets wrap, which --wrap in mdformat_args overrides
+
+lint: failed: mdformat-config" env -C "$t" "$script"
+test_calls md-config-overridden mdformat \
+    '--wrap no --check README.md d/e/a.md d/b.md'
+echo 'mdformat_args=()' >>"$t/bin/settings"
+test_check md-config-below 0 '' "$md_progress" env -C "$t" "$script"
+test_calls md-config-below mdformat '--check README.md d/e/a.md d/b.md'
 
 # kubeconform's arguments are the repository's to change, replacing the
 # defaults.

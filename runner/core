@@ -9,6 +9,8 @@ prog=${0##*/}
 settings=$(dirname "$0")/settings
 lib=$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")
 failed=()
+# Set within the job check runs a command in.
+check_job=
 
 # shellcheck source=../shell/collect
 source "$lib/shell/collect"
@@ -72,11 +74,12 @@ yq_unsorted_args=("$yq_restyle")
 # shellcheck disable=SC2034 # Read by the scripts that source this file.
 yamllint_args=(--strict)
 # yamllint's defaults, save one space before an inline comment, as yq writes it;
-# given only where the repository keeps no config of its own at its root, since
-# -d makes yamllint ignore one.
+# given only where the repository keeps no config of its own at its root, and,
+# below, YAMLLINT_CONFIG_FILE names none, since -d makes yamllint ignore either.
+yamllint_default=(-d
+    '{extends: default, rules: {comments: {min-spaces-from-content: 1}}}')
 if [ ! -f .yamllint ] && [ ! -f .yamllint.yaml ] && [ ! -f .yamllint.yml ]; then
-    yamllint_args+=(-d
-        '{extends: default, rules: {comments: {min-spaces-from-content: 1}}}')
+    yamllint_args+=("${yamllint_default[@]}")
 fi
 # GitHub documents concurrency's queue key, which the review template
 # github/review.yml sets, but the actionlint the Dockerfile pins rejects it
@@ -192,12 +195,27 @@ skipped() {
 }
 
 # Records pass $1 as failed, once, where the command after it fails, so every
-# pass runs; runs nothing where skip_checks names it.
+# pass runs; runs nothing where skip_checks names it. The command runs as a
+# background job, since errexit is off in a command left of ||, so a function's
+# first failing step fails it; with SIGINT and SIGQUIT restored, which bash
+# ignores in such a job, so an interrupt still stops it; and on the caller's
+# stdin, which bash may swap for /dev/null. A check inside such a job would
+# record its failure in the job's subshell alone, so there it ends the job,
+# failing the check it runs in.
 check() {
     local name=$1
     shift
     skipped "$name" && return
-    "$@" || [[ " ${failed[*]} " == *" $name "* ]] || failed+=("$name")
+    {
+        trap - INT QUIT
+        # shellcheck disable=SC2030 # For a check within the job alone.
+        check_job=1
+        "$@"
+    } <&0 &
+    wait $! && return
+    # shellcheck disable=SC2031 # Set within a job, so it names one.
+    [ -z "$check_job" ] || exit 1
+    [[ " ${failed[*]} " == *" $name "* ]] || failed+=("$name")
 }
 
 finish() {
@@ -363,6 +381,45 @@ less_named() {
     done
 }
 
+# Fails, naming each, where the .mdformat.toml mdformat reads for a file given,
+# the nearest above it, sets wrap, which --wrap in mdformat_args overrides
+# unseen, or, where mdformat_args holds no --wrap, sets none, so mdformat takes
+# its own default, keep, passing any wrapping.
+mdformat_config() {
+    local -A seen=()
+    local arg path dir config set wrap='' bad=0
+
+    for arg in "${mdformat_args[@]}"; do
+        [[ $arg != --wrap && $arg != --wrap=* ]] || wrap=1
+    done
+    for path in "$@"; do
+        config=
+        dir=$path
+        while [ -z "$config" ] && [[ $dir == */* ]]; do
+            dir=${dir%/*}
+            [ ! -f "$dir/.mdformat.toml" ] || config=$dir/.mdformat.toml
+        done
+        [ -n "$config" ] || [ ! -f .mdformat.toml ] || config=.mdformat.toml
+        if [ -z "$config" ] || [ -n "${seen[$config]-}" ]; then
+            continue
+        fi
+        seen[$config]=1
+        set=$(python3 -P -W error -c 'import sys, tomllib
+with open(sys.argv[1], "rb") as f:
+    print("wrap" in tomllib.load(f))' "$config")
+        if [ -n "$wrap" ] && [ "$set" = True ]; then
+            echo "$prog: $config sets wrap, which --wrap in mdformat_args" \
+                'overrides' >&2
+            bad=1
+        elif [ -z "$wrap" ] && [ "$set" = False ]; then
+            echo "$prog: $config sets no wrap, so mdformat keeps any wrapping;" \
+                'set wrap = "no" or "keep"' >&2
+            bad=1
+        fi
+    done
+    return "$bad"
+}
+
 # The searches a set may call, as yaml_files() { yaml_found; }, finding its
 # files across the tree.
 
@@ -479,15 +536,43 @@ jinja_found() {
     found -name '*.j2'
 }
 
+# The yq arguments for workflow_files: a placeholder while the settings run,
+# which gives way below to yq_args as they leave it, so a change to yq_args
+# reaches the workflows too.
+workflow_yq_args=('<yq_args, once the settings have run>')
+
 # shellcheck source=/dev/null # An override would mark its default unreachable.
 source "$settings"
 
-# The yq arguments for workflow_files: where the settings leave them unset,
-# yq_args as the settings leave it, so a change to yq_args reaches the workflows
-# too.
-if ! declare -p workflow_yq_args >/dev/null 2>&1; then
+# Unset by the settings, it gives way to yq_args too.
+declare -p workflow_yq_args >/dev/null 2>&1 ||
+    workflow_yq_args=('<yq_args, once the settings have run>')
+if [ ${#workflow_yq_args[@]} -eq 1 ] &&
+    [ "${workflow_yq_args[0]}" = '<yq_args, once the settings have run>' ]; then
     # shellcheck disable=SC2034 # Read by the scripts that source this file.
     workflow_yq_args=("${yq_args[@]}")
+fi
+# The placeholder among other words: the settings added to it, which would drop
+# yq_args from the workflows unseen.
+for f in "${workflow_yq_args[@]}"; do
+    if [ "$f" = '<yq_args, once the settings have run>' ]; then
+        # shellcheck disable=SC2016 # Code for the settings, not expanded.
+        echo "$prog: $settings adds to workflow_yq_args, set only once it has" \
+            'run; set it whole, as workflow_yq_args=(... "${yq_args[@]}")' >&2
+        exit 1
+    fi
+done
+
+# The default -d gives way to the config YAMLLINT_CONFIG_FILE names, checked
+# here since the settings may export it.
+if [ -n "$(printenv YAMLLINT_CONFIG_FILE)" ]; then
+    for f in "${!yamllint_args[@]}"; do
+        if [ "${yamllint_args[f]-}" = -d ] &&
+            [ "${yamllint_args[f + 1]-}" = "${yamllint_default[1]}" ]; then
+            unset 'yamllint_args[f]' 'yamllint_args[f + 1]'
+        fi
+    done
+    yamllint_args=("${yamllint_args[@]}")
 fi
 
 # A repository defining either expects a link check or a hook the library does
@@ -495,6 +580,18 @@ fi
 for f in md_links_files format_before; do
     if defines "$f"; then
         echo "$prog: $settings defines $f, which nothing runs; remove it" >&2
+        exit 1
+    fi
+done
+
+# The functions the runners define after reading the settings, each replacing
+# one of the same name there unseen, so the run fails until the settings rename
+# it.
+for f in unrepeated unmisread terraform_fmt main misread_keys actionlint_in \
+    vault_unnamed semistandard_strict compose_config json_values; do
+    if defines "$f"; then
+        echo "$prog: $settings defines $f, which the runners define again;" \
+            'rename it' >&2
         exit 1
     fi
 done
