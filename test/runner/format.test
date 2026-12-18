@@ -43,7 +43,21 @@ fi
 '"$rewrite"
 done
 
-t=$(test_runner_tree full)
+# The sandbox checks passing, so that each case but the sandbox cases runs alike
+# wherever the test runs, whatever network devices and mounts it has.
+sandbox_passes='offline() { :; }
+makes_read_only() { :; }'
+
+# Makes a tree as test_runner_tree does, the sandbox checks passing.
+format_tree() {
+    local t
+
+    t=$(test_runner_tree "$1")
+    echo "$sandbox_passes" >>"$t/bin/settings"
+    echo "$t"
+}
+
+t=$(format_tree full)
 cat >>"$t/bin/settings" <<'EOF'
 shell_files() { printf '%s\0' s.sh; }
 envrc_files() { printf '%s\0' .envrc; }
@@ -202,7 +216,7 @@ test_usage usage format env -C "$t" "$script" x
 
 # The settings' arguments reach each pass, and an empty yaml_misread turns the
 # misread-keys pass off.
-t=$(test_runner_tree overrides)
+t=$(format_tree overrides)
 for f in u.yml o.json; do
     echo "$f" >"$t/$f"
 done
@@ -242,7 +256,7 @@ test_calls overrides ansible '--fix=all --exclude lib/ --' ANSIBLE_CONFIG=
 # A .mdformat.toml at the tree's root is left to set the wrap, since an option
 # would override it, and fails a pass of its own unless it sets it, since
 # mdformat's default, keep, passes any wrapping. mdformat still runs.
-t=$(test_runner_tree md-config)
+t=$(format_tree md-config)
 cat >>"$t/bin/settings" <<'EOF'
 md_files() { printf '%s\0' README.md; }
 EOF
@@ -264,7 +278,7 @@ test_calls md-config-unset mdformat README.md
 
 # With only an Ansible set, printing nothing, ansible-lint gets no path, and the
 # workflows are still formatted.
-t=$(test_runner_tree bare)
+t=$(format_tree bare)
 cat >>"$t/bin/settings" <<'EOF'
 ansible_files() { :; }
 EOF
@@ -278,20 +292,20 @@ test_calls bare ansible "--fix=all $ansible_defaults --" ANSIBLE_CONFIG=
 
 # A named workflow set finding no workflow stops the run, and with the set
 # unnamed the workflows are left as they are.
-t=$(test_runner_tree no-workflow)
+t=$(format_tree no-workflow)
 rm -r -- "$t/.github"
 test_check no-workflow 1 '' 'format: bin/settings: workflow_files names nothing' \
     env -C "$t" "$script"
 : >"$test_tmp/order.calls"
-t=$(test_runner_tree workflow-unnamed)
-echo '# shellcheck shell=bash' >"$t/bin/settings"
+t=$(format_tree workflow-unnamed)
+printf '%s\n' '# shellcheck shell=bash' "$sandbox_passes" >"$t/bin/settings"
 test_check workflow-unnamed 0 '' '' env -C "$t" "$script"
 test_calls workflow-unnamed order
 
 # A set naming a symbolic link, or a path whose real path lies outside the root,
 # stops the run before any tool runs, naming each, so nothing is written through
 # it.
-t=$(test_runner_tree outside)
+t=$(format_tree outside)
 mkdir -p -- "$test_tmp/elsewhere"
 echo a >"$t/a.yml"
 echo b >"$test_tmp/elsewhere/b.yml"
@@ -312,7 +326,7 @@ done
 # A set left undefined leaves its files alone, and one calling its search
 # formats what it finds.
 : >"$test_tmp/order.calls"
-t=$(test_runner_tree found)
+t=$(format_tree found)
 echo 'md_files() { md_found; }' >>"$t/bin/settings"
 echo '# Read me' >"$t/README.md"
 echo '{}' >"$t/a.json"
@@ -327,7 +341,7 @@ test_calls found mdformat '--wrap no README.md'
 # input <stdin>, and left as it was; terraform sees a CHECKPOINT_DISABLE the
 # caller sets, even empty.
 : >"$test_tmp/terraform.calls"
-t=$(test_runner_tree hcl)
+t=$(format_tree hcl)
 cat >>"$t/bin/settings" <<'EOF'
 hcl_files() { printf '%s\0' a.tf; }
 EOF
@@ -355,7 +369,7 @@ fi
 # A repeat-keys or misread-keys that skip_checks names holds back no rewrite,
 # and workflow_yq_args lays out the workflows apart from the other YAML.
 : >"$test_tmp/yq.calls"
-t=$(test_runner_tree skip)
+t=$(format_tree skip)
 cat >>"$t/bin/settings" <<'EOF'
 skip_checks=(repeat-keys misread-keys)
 workflow_yq_args=(-P .)
@@ -376,7 +390,7 @@ fi
 # YAML's, as yq.
 for skip in yq workflow-yq; do
     : >"$test_tmp/yq.calls"
-    t=$(test_runner_tree "skip-$skip")
+    t=$(format_tree "skip-$skip")
     cat >>"$t/bin/settings" <<EOF
 skip_checks=($skip)
 yaml_files() { printf '%s\0' a.yml; }
@@ -393,5 +407,35 @@ format: formatting 1 workflow(s)' env -C "$t" "$script"
     [ "$skip" = workflow-yq ] || calls+=("$yq_sorted")
     test_calls "skip-$skip" yq "${calls[@]}"
 done
+
+# Either sandbox check failing stops the run before any pass, so no formatter
+# runs, both running and named once, and skip_checks drops them, as outside a
+# container; each fails where FAKE_SANDBOX names it.
+: >"$test_tmp/order.calls"
+t=$(test_runner_tree sandbox)
+cat >>"$t/bin/settings" <<'EOF'
+offline() {
+    echo "offline $*" >&2
+    [[ " ${FAKE_SANDBOX-} " != *' offline '* ]]
+}
+makes_read_only() {
+    echo "makes_read_only $*" >&2
+    [[ " ${FAKE_SANDBOX-} " != *' makes_read_only '* ]]
+}
+EOF
+sandbox='offline /sys/class/net
+makes_read_only /proc/self/mountinfo
+
+format: failed: format-sandbox'
+for fail in 'offline makes_read_only' offline makes_read_only; do
+    test_check "sandbox-${fail// /-}" 1 '' "$sandbox" \
+        env -C "$t" FAKE_SANDBOX="$fail" "$script"
+    test_calls "sandbox-${fail// /-}" order
+done
+echo 'skip_checks=(format-sandbox)' >>"$t/bin/settings"
+test_check sandbox-skip 0 '' '
+format: formatting 1 workflow(s)' \
+    env -C "$t" FAKE_SANDBOX='offline makes_read_only' "$script"
+test_calls sandbox-skip order yq yq yq
 
 test_finish

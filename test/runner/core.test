@@ -203,6 +203,83 @@ if [ "$rc" != 1 ] ||
     test_fail no-tests "exit $rc: $(<"$test_tmp/err")"
 fi
 
+# bin/format's sandbox check passes a network directory listing lo alone, or
+# nothing, and fails one listing another device, naming each, or one missing.
+t=$(tree offline)
+cat >"$t/bin/settings" <<'EOF'
+# shellcheck shell=bash
+sandbox() {
+    check format-sandbox offline "$1"
+    finish
+}
+EOF
+mkdir -p -- "$t/lo/lo" "$t/net/eth0" "$t/net/lo" "$t/net/wlan0" "$t/none"
+test_check offline 0 '' '' env -C "$t" "$driver" sandbox lo
+test_check offline-empty 0 '' '' env -C "$t" "$driver" sandbox none
+device='give the Compose service network_mode: none'
+test_check offline-network 1 '' "lint: network device eth0 found; $device
+lint: network device wlan0 found; $device
+
+lint: failed: format-sandbox" env -C "$t" "$driver" sandbox net
+test_check offline-missing 1 '' 'lint: gone is missing, so no network is ruled out
+
+lint: failed: format-sandbox' env -C "$t" "$driver" sandbox gone
+
+# It fails each make file the searches find, and each in lib/ and each
+# submodule, whose deepest mount, the last of those on one point, is writable
+# and neither the root, a tmpfs, nor a Docker volume, naming the volume to add,
+# a mount point's escapes read; and a missing mountinfo file.
+t=$(tree makes)
+cat >"$t/bin/settings" <<'EOF'
+# shellcheck shell=bash
+skip_paths+=(src/out/)
+sandbox() {
+    check format-sandbox makes_read_only "$1"
+    finish
+}
+EOF
+mkdir -p -- "$t/src/sub" "$t/srcx" "$t/t" "$t/a b" "$t/.git" "$t/s" "$t/d" \
+    "$t/src/.terraform/m" "$t/src/x.lock" "$t/src/out" "$t/lib/x" "$t/m" "$t/v"
+touch -- "$t/Makefile" "$t/src/Makefile" "$t/src/ro.mk" \
+    "$t/src/sub/GNUmakefile" "$t/srcx/Makefile" "$t/t/Makefile" \
+    "$t/a b/makefile" "$t/.git/x.mk" "$t/s/up.mk" "$t/d/x.txt" \
+    "$t/src/.terraform/m/Makefile" "$t/src/x.lock/Makefile" \
+    "$t/src/out/Makefile" "$t/lib/x/upgrade.mk" "$t/m/Makefile" "$t/v/Makefile"
+printf '[submodule "m"]\n\tpath = m\n' >"$t/.gitmodules"
+r=$(cd "$t" && pwd -P)
+cat >"$test_tmp/mountinfo" <<EOF
+1 0 0:1 / / rw,relatime - overlay overlay rw
+2 1 0:2 /h/src $r/src rw,relatime master:1 - btrfs /dev/sda3 rw
+3 2 0:2 /h/src/ro.mk $r/src/ro.mk ro,relatime - btrfs /dev/sda3 rw
+4 1 0:3 / $r/t rw,nosuid - tmpfs tmpfs rw
+5 1 0:2 /h/a $r/a\\040b rw - btrfs /dev/sda3 rw
+6 1 0:2 /h/.git $r/.git rw - btrfs /dev/sda3 rw
+7 1 0:2 /h/s $r/s rw - btrfs /dev/sda3 rw
+8 7 0:2 /h/s $r/s ro - btrfs /dev/sda3 rw
+9 1 0:2 /h/d $r/d rw - btrfs /dev/sda3 rw
+10 1 0:2 /h/lib $r/lib rw - btrfs /dev/sda3 rw
+11 1 0:2 /h/m $r/m rw - btrfs /dev/sda3 rw
+12 1 0:2 /d/volumes/0f3a/_data $r/v rw master:2 - btrfs /dev/sda3 rw
+EOF
+ro='is writable through a host mount; mount it again read-only: -'
+test_check makes 1 '' "lint: make file a b/makefile $ro ./a b/makefile:$r/a b/makefile:ro
+lint: make file lib/x/upgrade.mk $ro ./lib/x/upgrade.mk:$r/lib/x/upgrade.mk:ro
+lint: make file m/Makefile $ro ./m/Makefile:$r/m/Makefile:ro
+lint: make file src/Makefile $ro ./src/Makefile:$r/src/Makefile:ro
+lint: make file src/sub/GNUmakefile $ro ./src/sub/GNUmakefile:$r/src/sub/GNUmakefile:ro
+
+lint: failed: format-sandbox" \
+    env -C "$t" "$driver" sandbox "$test_tmp/mountinfo"
+rc=0
+env -C "$t" "$driver" sandbox "$test_tmp/gone" 2>"$test_tmp/err" >/dev/null ||
+    rc=$?
+missing="$test_tmp/gone: No such file or directory
+
+lint: failed: format-sandbox"
+if [ "$rc" != 1 ] || [[ $(<"$test_tmp/err") != *"$missing" ]]; then
+    test_fail makes-missing "exit $rc: $(<"$test_tmp/err")"
+fi
+
 # The searches find regular files from the root, sorted and named from it,
 # leaving out links, .git, lib/, each submodule, each *.lock, each .terraform/,
 # and each path skip_paths gains, given with or without a trailing slash.

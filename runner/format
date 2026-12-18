@@ -49,6 +49,13 @@ main() {
     local -a shell envrc docker yaml yaml_unsorted workflow json json_ordered \
         jsonc toml hcl md dotenv python js css html ansible
 
+    # Before any pass, so that no formatter runs where it could send out what it
+    # reads or rewrite a make file the host runs next; finish ends the run where
+    # either check fails.
+    check format-sandbox offline /sys/class/net
+    check format-sandbox makes_read_only /proc/self/mountinfo
+    finish
+
     take shell 'formatting %d shell file(s)'
     if [ ${#shell[@]} -gt 0 ]; then
         for f in "${shell[@]}"; do

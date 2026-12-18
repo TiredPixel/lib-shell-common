@@ -182,6 +182,95 @@ in_tree() {
     [ -z "$bad" ] || exit 1
 }
 
+# Whether directory $1, /sys/class/net in bin/format, lists no network device
+# but lo, naming each other: a formatter can read anything mounted, so its
+# container has no network to send it out through. A missing $1 rules out no
+# network, so fails too.
+offline() {
+    local -a devices
+    local device bad=
+
+    if [ ! -d "$1" ]; then
+        echo "$prog: $1 is missing, so no network is ruled out" >&2
+        return 1
+    fi
+    collect devices --may-be-empty files_sorted "$1" -mindepth 1 -maxdepth 1
+    for device in "${devices[@]}"; do
+        device=${device##*/}
+        if [ "$device" != lo ]; then
+            echo "$prog: network device $device found;" \
+                'give the Compose service network_mode: none' >&2
+            bad=1
+        fi
+    done
+    [ -z "$bad" ]
+}
+
+# Whether each make file the searches find, and each in lib/ and each submodule,
+# since the host's make includes upgrade.mk from lib/, is read-only where a host
+# mount holds it, as mountinfo file $1, /proc/self/mountinfo in bin/format,
+# tells, naming each that is not with the Compose volume that mounts it so: a
+# formatter can write anything mounted, and the host's next make runs a make
+# file. A file whose deepest mount is the container's root, which holds the
+# image's copy, a tmpfs, or a Docker volume never reaches the host.
+makes_read_only() {
+    local root from point options rest path sub real i best bad=
+    local -a subs kept=() makes points=() host=()
+
+    root=$(pwd -P)
+    collect subs --may-be-empty submodules
+    for path in "${skip_paths[@]}"; do
+        path=${path%/}
+        for sub in lib "${subs[@]}"; do
+            [ "$path" != "${sub%/}" ] || continue 2
+        done
+        kept+=("$path")
+    done
+    # Local, so that found leaves out only the paths kept.
+    local -a skip_paths=("${kept[@]}")
+    collect makes --may-be-empty found -name GNUmakefile -o -name makefile \
+        -o -name Makefile -o -name '*.mk'
+    # The kernel writes a space, tab, newline, or backslash in a mount point as
+    # an octal escape, and ends the optional fields after the options with -.
+    while read -r _ _ _ from point options rest; do
+        point=${point//\\040/ }
+        point=${point//\\011/$'\t'}
+        point=${point//\\012/$'\n'}
+        point=${point//\\134/\\}
+        rest=" $rest"
+        rest=${rest#* - }
+        points+=("$point")
+        # Docker and Podman keep each volume, named or anonymous, in
+        # volumes/NAME/_data, which the mount's root in its filesystem names.
+        if [ "$point" != / ] && [[ ,$options, == *,rw,* ]] &&
+            [ "${rest%% *}" != tmpfs ] &&
+            [[ ! $from =~ /volumes/[^/]+/_data(/|$) ]]; then
+            host+=(1)
+        else
+            host+=('')
+        fi
+    done <"$1" || return
+    for path in "${makes[@]}"; do
+        real=$root/$path
+        best=
+        # The last of the deepest, since a later mount on a point hides one
+        # before it.
+        for i in "${!points[@]}"; do
+            point=${points[i]}
+            if { [ "$real" = "$point" ] || [[ $real == "${point%/}"/* ]]; } &&
+                { [ -z "$best" ] || [ ${#point} -ge ${#points[best]} ]; }; then
+                best=$i
+            fi
+        done
+        if [ -n "$best" ] && [ -n "${host[best]}" ]; then
+            echo "$prog: make file $path is writable through a host mount;" \
+                "mount it again read-only: - ./$path:$real:ro" >&2
+            bad=1
+        fi
+    done
+    [ -z "$bad" ]
+}
+
 # Prints a heading through the printf format $1 and the arguments after it,
 # after a blank line, so what the pass before it printed never runs into it.
 say() {
