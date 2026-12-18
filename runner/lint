@@ -135,14 +135,25 @@ fi
 # Runs actionlint in directory $1, with the arguments after it, under -verbose,
 # since actionlint turns its pyflakes or ShellCheck rule off where the command
 # is missing and says so only there; each such line fails the run, named on
-# stderr, and every other verbose line is dropped. A rule turned off by an empty
-# command name, such as -pyflakes '', passes.
+# stderr. A rule turned off by an empty command name, such as -pyflakes '',
+# passes. actionlint writes each verbose line's "verbose: " apart from its
+# message and lints files at once, so a line holds any number of the prefix
+# before its message. Where actionlint ran, exiting 0 or 1, the rest of its
+# stderr is dropped, -debug output and a bin/settings actionlint function's own
+# included; where it exits otherwise, its stderr is printed whole.
 actionlint_in() (
-    cd -- "$1" && { actionlint -verbose "${@:2}" 2>&1 >&3 | awk -v p="$prog" '
-        /^verbose: Rule "[^"]*" was disabled: / {
-            print p ": actionlint: " substr($0, 10); bad = 1; next }
-        !/^verbose: / { print }
-        END { exit bad }' >&2; } 3>&1
+    cd -- "$1"
+    exec 3>&1
+    status=0
+    log=$(actionlint -verbose "${@:2}" 2>&1 >&3) || status=$?
+    if [ "$status" -gt 1 ]; then
+        [ -z "$log" ] || printf '%s\n' "$log" >&2
+        exit "$status"
+    fi
+    awk -v p="$prog" -v s="$status" '
+        /^(verbose: )*Rule "[^"]*" was disabled: / {
+            sub(/^(verbose: )*/, ""); print p ": actionlint: " $0; s = 1 }
+        END { exit s }' <<<"$log" >&2
 )
 
 # A tool given no path fails or reads something else, so an empty list skips it.
