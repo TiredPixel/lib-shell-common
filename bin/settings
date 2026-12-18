@@ -35,8 +35,19 @@ yaml_files() {
 
 # Also github/review.yml, the template repositories copy, checked as a workflow.
 workflow_files() {
-    workflow_files_found
+    workflow_found
     printf '%s\0' github/review.yml
+}
+
+# Debian's pyflakes3 names its command so.
+actionlint_args+=(-pyflakes pyflakes3)
+
+toml_files() {
+    printf '%s\0' runner/taplo-lint.toml
+}
+
+action_files() {
+    action_found
 }
 
 md_files() {

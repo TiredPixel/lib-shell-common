@@ -5,6 +5,8 @@ shopt -s inherit_errexit failglob
 root=$(readlink -f "$(dirname "$0")/../..")
 # shellcheck source=testing/harness
 source "$root/testing/harness"
+# shellcheck source=test/helpers
+source "$root/test/helpers"
 
 script=$root/terraform/plan-cli
 init='init -lockfile=readonly'
@@ -15,7 +17,12 @@ init='init -lockfile=readonly'
 test_stub terraform \
     '[ "${CHECKPOINT_DISABLE-unset}" = "${FAKE_CHECKPOINT-1}" ] || exit 2
 [ "$1" != "${FAKE_FAIL-}" ] || exit 1'
-cd -- "$test_tmp"
+# A repository whose .gitignore ignores the plan where the script runs.
+# shellcheck disable=SC2119 # No key beyond its defaults.
+test_git_sandbox
+git init -q "$test_tmp/r"
+cd -- "$test_tmp/r"
+echo /.terraform.plan >.gitignore
 
 test_check plans 0 '' '' "$script"
 test_calls plans terraform "$init" 'plan -out .terraform.plan'
@@ -36,6 +43,17 @@ test_calls init-fails terraform "$init"
 echo stale >.terraform.plan
 test_usage argument terraform/plan-cli "$script" -target=x
 [ -e .terraform.plan ] || test_fail argument 'the earlier plan was removed'
+
+# A plan git would not ignore, as one in a subdirectory, which the root's
+# /.terraform.plan misses, is refused before terraform runs, an earlier plan
+# still removed.
+mkdir sub
+echo stale >sub/.terraform.plan
+test_check not-ignored 1 '' \
+    'terraform/plan-cli: git does not ignore .terraform.plan here' \
+    env -C sub "$script"
+test_calls not-ignored terraform
+[ ! -e sub/.terraform.plan ] || test_fail not-ignored '.terraform.plan is left'
 
 # A module source still unencrypted after init is refused before the plan.
 mkdir -p data/modules

@@ -64,4 +64,27 @@ test_check args 0 'fake kubeconform: good' 'lint/kubernetes: checked 1 file(s)' 
     bash -c "printf 'a.yaml\0' | $(printf %q "$script") -strict=false -schema-location 'k/{{.ResourceKind}}.json'"
 test_calls args kubeconform "$given"
 
+# Gives lint/kubernetes its arguments, and a.yaml on stdin.
+# shellcheck disable=SC2317 # Called through test_check.
+args() {
+    printf 'a.yaml\0' | "$script" "$@"
+}
+
+# Arguments must give both flags, in any form Go's flags take, so that leaving
+# one out is no silent opt-out.
+printf -v given '%q ' --strict --schema-location=k/x.json
+given+=-
+test_check flag-forms 0 'fake kubeconform: good' \
+    'lint/kubernetes: checked 1 file(s)' \
+    args --strict --schema-location=k/x.json
+test_calls flag-forms kubeconform "$given"
+test_check no-strict 1 '' "lint/kubernetes: no -strict among the arguments;\
+ give it, or -strict=false to pass a duplicated key" \
+    args -schema-location k/x.json
+test_calls no-strict kubeconform
+test_check no-schema-location 1 '' "lint/kubernetes: no -schema-location among\
+ the arguments; give it, or -schema-location default to fetch the schemas over\
+ the network" args -strict
+test_calls no-schema-location kubeconform
+
 test_finish

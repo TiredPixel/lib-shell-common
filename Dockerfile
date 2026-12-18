@@ -21,9 +21,10 @@
 # TRACK ARG YQ_SHA256_AMD64 sha256:https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_amd64 https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/checksums-bsd
 # TRACK ARG YQ_SHA256_ARM64 sha256:https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_arm64 https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/checksums-bsd
 # TRACK ARG YQ_VERSION github:mikefarah/yq
-# TRACK LOCK dev debian:ca-certificates debian:curl debian:diffutils debian:docker-compose debian:expat debian:git debian:git-lfs debian:jq debian:locales debian:make debian:python3-jinja2 debian:python3-venv debian:shellcheck debian:shfmt debian:yamllint
+# TRACK LOCK dev debian:ca-certificates debian:curl debian:diffutils debian:docker-compose debian:expat debian:git debian:git-lfs debian:jq debian:locales debian:make debian:pyflakes3 debian:python3-jinja2 debian:python3-venv debian:shellcheck debian:shfmt debian:yamllint
 # TRACK LOCK mdformat pypi:mdformat pypi:mdformat-frontmatter pypi:mdformat-gfm
 # TRACK LOCK wheels debian:python3-pip
+# TRACK LOCK zizmor pypi:zizmor
 #===============================================================================
 FROM docker.io/library/debian@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2 AS wheels-debs
 
@@ -88,7 +89,7 @@ RUN --network=none \
 RUN --mount=type=bind,source=Dockerfile.lock,target=/lock \
     python3 -m pip download --disable-pip-version-check --require-hashes \
     --no-deps --only-binary=:all: -d /wheels \
-    -r /lock/mdformat/requirements.txt
+    -r /lock/mdformat/requirements.txt -r /lock/zizmor/requirements.txt
 #===============================================================================
 FROM docker.io/library/debian@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2 AS dev
 
@@ -226,6 +227,15 @@ RUN --network=none \
     && /opt/mdformat/bin/python -m pip install --disable-pip-version-check \
         --no-index --find-links=/wheels -r /lock/mdformat/requirements.txt \
     && ln -s /opt/mdformat/bin/mdformat /usr/local/bin/
+
+# Debian 13 carries no zizmor (apt-cache policy zizmor, read 18 Dec 2026).
+RUN --network=none \
+    --mount=type=bind,from=wheels,source=/wheels,target=/wheels \
+    --mount=type=bind,source=Dockerfile.lock,target=/lock \
+    python3 -m venv /opt/zizmor \
+    && /opt/zizmor/bin/python -m pip install --disable-pip-version-check \
+        --no-index --find-links=/wheels -r /lock/zizmor/requirements.txt \
+    && ln -s /opt/zizmor/bin/zizmor /usr/local/bin/
 
 # -o: the host's ids may already be taken in the image; -l: a large uid would
 # grow lastlog and faillog.

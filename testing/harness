@@ -3,15 +3,20 @@
 # Sourced by a test after its shell options. Gives it a scratch directory,
 # $test_tmp, removed on exit, with $test_tmp/path first on PATH for the fakes
 # test_stub writes. The harness owns the EXIT trap, which first runs any
-# test_cleanup the test defines.
+# test_cleanup the test defines, then exits 1 in place of 0 where a case failed.
 
 test_exit() {
+    local status=$?
     if declare -F test_cleanup >/dev/null; then
         test_cleanup
+    fi
+    if [ "$status" = 0 ] && [ -s "$test_tmp/.failures" ]; then
+        status=1
     fi
     # A case may leave a directory unwritable, which rm alone cannot remove.
     chmod -R u+rwx -- "$test_tmp"
     rm -rf -- "$test_tmp"
+    exit "$status"
 }
 
 test_tmp=$(mktemp -d)
@@ -21,13 +26,15 @@ mkdir -- "$test_tmp/path"
 PATH=$test_tmp/path:$PATH
 
 # Reports a failure of case $1 at once, each line of $2 under the program and
-# the case, so a later abort cannot hide it.
+# the case, so a later abort cannot hide it. It records the case in a file, not
+# only in $test_failures, so a failure in a subshell or pipeline still counts.
 test_fail() {
     local line
     while IFS= read -r line; do
         echo "${0##*/}: $1: $line" >&2
     done <<<"$2"
     test_failures=$((test_failures + 1))
+    echo "$1" >>"$test_tmp/.failures"
 }
 
 # Writes a fake command $1 that logs each call's arguments, shell-quoted, as a
@@ -101,5 +108,8 @@ test_usage() {
 }
 
 test_finish() {
-    exit $((test_failures > 0))
+    if [ -s "$test_tmp/.failures" ]; then
+        exit 1
+    fi
+    exit 0
 }

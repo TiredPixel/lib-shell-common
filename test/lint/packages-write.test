@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+#
+# Runs lint/packages-write on workflows in a scratch dir.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+root=$(readlink -f "$(dirname "$0")/../..")
+# shellcheck source=testing/harness
+source "$root/testing/harness"
+
+script=$root/lint/packages-write
+cd -- "$test_tmp"
+
+# The fix lint/packages-write gives for file $1.
+hint() {
+    echo "lint/packages-write: $1: grant it only in a job whose if limits it by github.event_name, github.ref_type, or github.ref, such as to a push"
+}
+
+# A grant in a job limited by the event or ref passes, as does packages: read,
+# and any grant in a workflow pull requests do not run.
+cat >limited.yml <<'EOF'
+"on":
+  pull_request:
+  push:
+permissions:
+  contents: read
+jobs:
+  cache:
+    if: github.event_name == 'push' && github.ref_type == 'branch'
+    permissions:
+      packages: write
+  release:
+    if: ${{ startsWith(github.ref, 'refs/tags/') }}
+    permissions: write-all
+  build:
+    permissions:
+      packages: read
+EOF
+cat >push.yml <<'EOF'
+on: [push]
+permissions: write-all
+jobs:
+  a:
+    permissions:
+      packages: write
+EOF
+test_check limited 0 '' '' "$script" limited.yml push.yml
+
+# A grant at the top or in a job not so limited is named, write-all included,
+# where pull_request or pull_request_target runs the workflow, whichever form on
+# takes.
+cat >top.yml <<'EOF'
+on: pull_request
+permissions:
+  packages: write
+EOF
+cat >jobs.yml <<'EOF'
+on: [push, pull_request_target]
+jobs:
+  a:
+    if: github.actor == 'x'
+    permissions:
+      packages: write
+  b:
+    permissions: write-all
+EOF
+test_check granted 1 'top.yml:2: grants packages: write where pull requests run
+jobs.yml:5: grants packages: write where pull requests run
+jobs.yml:8: grants packages: write where pull requests run' \
+    "$(hint top.yml)
+$(hint jobs.yml)" "$script" limited.yml top.yml jobs.yml
+
+# A file yq cannot read fails, named, and the rest are still checked.
+printf 'jobs: [\n' >invalid.yml
+yq_err=$(yq -p yaml -o yaml . invalid.yml 2>&1) || [ $? -eq 1 ]
+test_check invalid 1 'top.yml:2: grants packages: write where pull requests run' \
+    "$yq_err
+lint/packages-write: invalid.yml: yq could not read it
+$(hint top.yml)" "$script" invalid.yml top.yml
+
+test_usage usage "lint/packages-write FILE..." "$script"
+
+test_finish

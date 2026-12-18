@@ -10,33 +10,79 @@ script=$root/terraform/test-cli
 fmt='fmt -recursive -check -diff'
 
 # Exits 2 unless CHECKPOINT_DISABLE is 1, or what FAKE_CHECKPOINT names, fails
-# where its first argument is FAKE_FAIL, and on init lists the refs at
-# FAKE_GIT_URL and fetches FAKE_HTTP_URL, each if set.
+# where its first argument is FAKE_FAIL, on validate -json counts FAKE_WARNINGS
+# warnings, 0 by default, on test prints FAKE_TEST_OUT, by default a test
+# passing, and on init lists the refs at FAKE_GIT_URL and fetches FAKE_HTTP_URL,
+# each if set.
 # shellcheck disable=SC2016 # The fake expands it.
 test_stub terraform \
     '[ "${CHECKPOINT_DISABLE-unset}" = "${FAKE_CHECKPOINT-1}" ] || exit 2
 [ "$1" != "${FAKE_FAIL-}" ] || exit 1
+if [ "$*" = "validate -json" ]; then
+    echo "{\"warning_count\": ${FAKE_WARNINGS-0}}"
+fi
+if [ "$*" = test ]; then
+    echo "$FAKE_TEST_OUT"
+fi
 if [ "$1" = init ] && [ -n "${FAKE_GIT_URL-}" ]; then
     git ls-remote "$FAKE_GIT_URL"
 fi
 if [ "$1" = init ] && [ -n "${FAKE_HTTP_URL-}" ]; then
     curl -s "$FAKE_HTTP_URL"
 fi'
+pass='Success! 1 passed, 0 failed.'
+export FAKE_TEST_OUT=$pass
 cd -- "$test_tmp"
 
-test_check order 0 '' '' "$script"
+test_check order 0 "$pass" '' "$script"
 test_calls order terraform "$fmt" \
-    'init -backend=false -input=false -lockfile=readonly' validate test
+    'init -backend=false -input=false -lockfile=readonly' validate \
+    'validate -json' test
 
 # A CHECKPOINT_DISABLE the caller sets, even empty, reaches terraform.
-test_check checkpoint 0 '' '' env CHECKPOINT_DISABLE= FAKE_CHECKPOINT= "$script"
+test_check checkpoint 0 "$pass" '' \
+    env CHECKPOINT_DISABLE= FAKE_CHECKPOINT= "$script"
 test_calls checkpoint terraform "$fmt" \
-    'init -backend=false -input=false -lockfile=readonly' validate test
+    'init -backend=false -input=false -lockfile=readonly' validate \
+    'validate -json' test
 
 # TERRAFORM_FMT_CHECK=0 skips the formatting check.
-test_check fmt-skipped 0 '' '' env TERRAFORM_FMT_CHECK=0 "$script"
+test_check fmt-skipped 0 "$pass" '' env TERRAFORM_FMT_CHECK=0 "$script"
 test_calls fmt-skipped terraform \
-    'init -backend=false -input=false -lockfile=readonly' validate test
+    'init -backend=false -input=false -lockfile=readonly' validate \
+    'validate -json' test
+
+# A validation warning fails the run before any test.
+test_check validate-warning 1 '' '' env FAKE_WARNINGS=1 "$script"
+test_calls validate-warning terraform "$fmt" \
+    'init -backend=false -input=false -lockfile=readonly' validate \
+    'validate -json'
+
+# A run that tests nothing fails, its output still shown, unless
+# TERRAFORM_TEST=0 skips the tests; one whose count of passes only ends in 0
+# does not.
+none='Success! 0 passed, 0 failed.'
+test_check no-tests 1 "$none" 'terraform/test-cli: terraform test ran no test' \
+    env FAKE_TEST_OUT="$none" "$script"
+test_calls no-tests terraform "$fmt" \
+    'init -backend=false -input=false -lockfile=readonly' validate \
+    'validate -json' test
+test_check tests-skipped 0 '' '' \
+    env FAKE_TEST_OUT="$none" TERRAFORM_TEST=0 "$script"
+test_calls tests-skipped terraform "$fmt" \
+    'init -backend=false -input=false -lockfile=readonly' validate \
+    'validate -json'
+test_check ten-tests 0 'Success! 10 passed, 0 failed.' '' \
+    env FAKE_TEST_OUT='Success! 10 passed, 0 failed.' "$script"
+test_calls ten-tests terraform "$fmt" \
+    'init -backend=false -input=false -lockfile=readonly' validate \
+    'validate -json' test
+
+# A failing test fails the run.
+test_check test-fails 1 '' '' env FAKE_FAIL=test "$script"
+test_calls test-fails terraform "$fmt" \
+    'init -backend=false -input=false -lockfile=readonly' validate \
+    'validate -json' test
 
 # An earlier plan is removed before terraform first runs, and a failing step
 # ends the run.

@@ -50,15 +50,20 @@ test_git_sandbox
 mkdir -- "$test_tmp/project"
 cd "$test_tmp/project"
 project=$(realpath .)
-mkdir -- a fallback lower new sub
+mkdir -- a dots fallback lower new sub
 echo r/x >.dockerrepo
-touch -- Dockerfile app.Dockerfile a/bx fallback/dockerfile lower/x \
-    sub/app.Dockerfile ignored.Dockerfile
+echo '**/.*' >.dockerignore
+cp -- .dockerignore sub/
+cp -- .dockerignore dots/app.Dockerfile.dockerignore
+touch -- Dockerfile app.Dockerfile a/bx dots/Dockerfile dots/app.Dockerfile \
+    fallback/dockerfile lower/x sub/app.Dockerfile ignored.Dockerfile
 "$real_git" init -q
 "$real_git" add -- .
 touch -- 'a/[b]x' fallback/Dockerfile.dockerignore \
     fallback/dockerfile.dockerignore ignored.Dockerfile.dockerignore \
     lower/dockerfile new/x sub/Dockerfile untracked.Dockerfile
+mkdir -- dots/.github dots/.github/workflows
+touch -- dots/.env.example
 ln -s -- new/x link
 "$real_git" add -- link
 
@@ -207,6 +212,49 @@ check link 1 "" "" "$refused/new/x" --file link dev --push
 check glob 1 "" "" "$refused/a/[b]x" --file 'a/[b]x' dev --push
 check missing 1 "" "" "realpath: nodir/x: No such file or directory" \
     --file nodir/x dev --push
+
+# A pushed image's ignore file, the FILE.dockerignore beside its Dockerfile,
+# else its context's .dockerignore, keeps out every dot path and, after each !
+# line naming a directory of the context, the dot paths below it or below a
+# directory holding it, each line read as docker reads it, checked before docker
+# is called.
+refused="docker/build: refusing to push, since the ignore file dots/.dockerignore"
+readme="(lib-shell-common README, Building and Pushing Images)"
+check ignore-missing 1 "" "" "$refused is missing $readme" --context dots \
+    dev --push
+echo /tmp/ >dots/.dockerignore
+check ignore-no-dots 1 "" "" "$refused has no **/.* line $readme" \
+    --context dots dev --push
+refused+=" lets /.github in with no /.github/**/.* line after $readme"
+printf '%s\n' '**/.*' '!/.github' '/.github/workflows/**/.*' \
+    >dots/.dockerignore
+check ignore-dir 1 "" "" "$refused" --context dots dev --push
+printf '%s\n' '**/.*' '/.github/**/.*' '!/.github' >dots/.dockerignore
+check ignore-dir-before 1 "" "" "$refused" --context dots dev --push
+refused=${refused% lets *}
+printf '%s\n' '**/.*' '!/.env.example' '!**/.env' >dots/.dockerignore
+check ignore-pattern 1 "" "" \
+    "$refused lets files in by the pattern !**/.env; let each in by name $readme" \
+    --context dots dev --push
+context=dots
+calls=$(build dev a-b.dev a-b.dev)$'\n'"push r/x:a-b.dev"
+pushed="fake docker: built"$'\n'"fake docker: pushed r/x:a-b.dev"
+printf '%s\r\n' '**/.*' '!/.env.example' ' ! /.github/ ' '.github/**/.*' \
+    >dots/.dockerignore
+check ignore-dir-after 0 "$calls" "$pushed" "fake docker: building" \
+    --context dots dev --push
+printf '%s\n' '**/.*' '!/.github/workflows' '/.github/**/.*' >dots/.dockerignore
+check ignore-parent-after 0 "$calls" "$pushed" "fake docker: building" \
+    --context dots dev --push
+printf '%s\n' '!/.github' '**/.*' >dots/.dockerignore
+check ignore-dots-after 0 "$calls" "$pushed" "fake docker: building" \
+    --context dots dev --push
+rm -- dots/.dockerignore
+file=dots/app.Dockerfile
+check ignore-beside-file 0 "$(build dev a-b.dev a-b.dev)"$'\n'"push r/x:a-b.dev" \
+    "$pushed" "fake docker: building" --file dots/app.Dockerfile \
+    --context dots dev --push
+file='' context=.
 
 # Options name the Dockerfile, context, image repository, cache stages and
 # IMAGE_SOURCE; without --file, docker finds the context's Dockerfile.

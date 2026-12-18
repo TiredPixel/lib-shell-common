@@ -5,8 +5,11 @@
 # ansible/ scripts running for real; yq and jq print the file they are given, so
 # it reads as already in form, but answer lint/repeat-keys's query with a repeat
 # only in each file FAKE_REPEAT names, and yq lint/misread-keys's with a key
-# only in each file FAKE_MISREAD names; python3 runs the real one, so
-# lint/jinja-parse parses each template, and xmlwf the real one, so its
+# only in each file FAKE_MISREAD names, yq runs the real one for
+# lint/uses-pins's, lint/needs-skipped's, and lint/packages-write's queries, and
+# jq the real one to count a file's values or read a taplo config's schema
+# setting, which taplo get, the real one, gives it; python3 runs the real one,
+# so lint/jinja-parse parses each template, and xmlwf the real one, so its
 # arguments are seen to fail what they should.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
@@ -19,26 +22,45 @@ source "$root/test/helpers"
 
 script=bin/lint
 
-# The real yq, for the last case, found before test_runner_args fakes it.
+# The real yq, jq, and taplo, for the last cases, found before they are faked.
 yq=$(command -v yq)
+jq=$(command -v jq)
+taplo=$(command -v taplo)
 test_runner_args
 test_runner_fakes shellcheck shfmt dockerfmt hadolint docker-compose checkmake \
-    yamllint taplo mdformat dotenv-linter ruff semistandard prettier extra
+    yamllint zizmor mdformat ruff semistandard prettier extra
+test_runner_fake taplo "[ \"\$1\" != get ] || exec $(printf %q "$taplo") \"\$@\""
+# Unset, as outside this library's image, which sets them. dotenv-linter fails
+# unless DOTENV_LINTER_SKIP_UPDATES is true, or what FAKE_SKIP_UPDATES names.
+unset DOTENV_LINTER_SKIP_UPDATES TAPLO_CONFIG
+# shellcheck disable=SC2016 # The fake expands it.
+test_runner_fake dotenv-linter \
+    '[ "${DOTENV_LINTER_SKIP_UPDATES-unset}" = "${FAKE_SKIP_UPDATES-true}" ]'
 # actionlint also logs the directory it runs in, what that holds and where its
-# last path leads.
+# last path leads, and prints FAKE_STDERR to stderr.
 # shellcheck disable=SC2016 # The fake expands it.
 test_runner_fake actionlint 'printf "%s\n" "$PWD" \
     "$(LC_ALL=C ls -A | paste -sd " ")" "$(readlink -f -- "${!#}")" \
-    >'"$(printf %q "$test_tmp/actionlint.where")"
+    >'"$(printf %q "$test_tmp/actionlint.where")"'
+printf "%s" "${FAKE_STDERR-}" >&2'
 # The fakes tell the queries by their arguments before the path, as logged,
 # since the form checks also start -p.
-export repeat_yaml repeat_json misread_yaml
+printf -v values_json ' %q' -n '[inputs] | length'
+values_json=${values_json# }
+# A taplo config's JSON comes on stdin, so its query comes last.
+schemas_json=-e
+export repeat_yaml repeat_json misread_yaml pins_yaml needs_yaml packages_yaml \
+    values_json schemas_json
 for tool in yq jq; do
     # shellcheck disable=SC2016 # The fake expands it.
     test_runner_fake "$tool" 'printf -v query " %q" "${@:1:$#-1}"
 case ${query# } in
 "$repeat_yaml" | "$repeat_json") named=${FAKE_REPEAT-} ;;
 "$misread_yaml") named=${FAKE_MISREAD-} ;;
+"$values_json" | "$schemas_json") exec '"$(printf %q "$jq")"' "$@" ;;
+"$pins_yaml" | "$needs_yaml" | "$packages_yaml")
+    exec '"$(printf %q "$yq")"' "$@"
+    ;;
 *) exec cat -- "${!#}" ;;
 esac
 [[ " $named " != *" ${!#} "* ]] || echo "[\"a\"]"'
@@ -55,8 +77,12 @@ tr -s " "'
 for tool in python3 xmlwf; do
     test_runner_fake "$tool" "exec $(printf %q "$(command -v "$tool")") \"\$@\""
 done
-# Passed to actionlint in every tree, as test_stub logs it.
-actionlint_ignore="-ignore $(printf %q '^unexpected key "queue" for "concurrency" section\.')"
+# Passed to actionlint in every tree, as test_stub logs it: runner/lint's
+# -verbose, then runner/core's ignore.
+actionlint_ignore="-verbose -ignore $(printf %q '^unexpected key "queue" for "concurrency" section\.')"
+# Passed to zizmor before the workflows, as test_stub logs it.
+zizmor_args='--offline -q --no-exit-codes --no-progress --strict-collection'
+zizmor_args+=' --format github --'
 # Passed to yamllint in every tree keeping no yamllint config of its own.
 yamllint_default="--strict -d $(printf %q \
     '{extends: default, rules: {comments: {min-spaces-from-content: 1}}}')"
@@ -73,9 +99,11 @@ make_files() { printf '%s\0' Makefile; }
 yaml_files() { printf '%s\0' a.yml; }
 yaml_unsorted_files() { printf '%s\0' u.yml; }
 yaml_lint_files() { printf '%s\0' l.yml; }
+action_files() { printf '%s\0' action.yml; }
 kube_files() { printf '%s\0' k.yaml; }
 json_files() { printf '%s\0' a.json; }
 json_ordered_files() { printf '%s\0' o.json; }
+jsonc_files() { printf '%s\0' tsconfig.json; }
 toml_files() { printf '%s\0' a.toml; }
 hcl_files() { printf '%s\0' a.tf .tflint.hcl; }
 md_files() { printf '%s\0' README.md; }
@@ -88,16 +116,19 @@ xml_files() { printf '%s\0' a.xml; }
 ansible_files() { printf '%s\0' play 'p q'; }
 ansible_env=(ANSIBLE_CONFIG=play/ansible.cfg)
 jinja_files() { printf '%s\0' t.j2; }
+vault_files() { vault_found; }
 lint_extra() {
     check extra extra
 }
 EOF
 echo 'FROM scratch' >"$t/Dockerfile"
+printf 'build:\n' >"$t/Makefile"
 echo '{{ x }}' >"$t/t.j2"
 for f in a.yml u.yml a.json o.json; do
     echo '{}' >"$t/$f"
 done
 echo 'kind: Pod' >"$t/k.yaml"
+echo 'name: a' >"$t/action.yml"
 echo '<a/>' >"$t/a.xml"
 echo '# Read me' >"$t/README.md"
 for f in a.tf .tflint.hcl; do
@@ -125,12 +156,16 @@ lint: checking 1 YAML file(s) with yamllint alone
 
 lint: checking 1 workflow(s)
 
+lint: checking 1 action(s)
+
 lint: checking 1 Kubernetes manifest(s)
 lint/kubernetes: checked 1 file(s)
 
 lint: checking 1 JSON file(s)
 
 lint: checking 1 ordered JSON file(s)
+
+lint: checking 1 JSON file(s) with comments
 
 lint: checking 1 TOML file(s)
 
@@ -158,9 +193,9 @@ lint: checking 1 Jinja template(s)'
 
 passes=(shellcheck shfmt shellcheck shfmt dockerfmt hadolint docker-compose
     docker-compose checkmake yq yq yq yamllint yq yq yq yamllint yamllint yq yq
-    yq yamllint actionlint kubeconform jq jq jq jq taplo taplo terraform
-    terraform mdformat dotenv-linter ruff ruff semistandard prettier prettier
-    xmlwf ansible-lint python3 extra)
+    yq yamllint actionlint yq yq zizmor yq yq kubeconform jq jq jq jq jq jq
+    prettier taplo taplo terraform terraform mdformat dotenv-linter ruff ruff
+    semistandard prettier prettier xmlwf ansible-lint python3 extra)
 
 test_check full 0 '' "$progress" env -C "$t" "$script"
 test_calls full order "${passes[@]}"
@@ -176,23 +211,32 @@ test_calls full yq "$repeat_yaml a.yml" "$misread_yaml a.yml" \
     "$yq_yaml $yq_sorted a.yml" "$repeat_yaml u.yml" "$misread_yaml u.yml" \
     "$yq_yaml $yq_unsorted u.yml" "$repeat_yaml .github/workflows/build.yml" \
     "$misread_yaml .github/workflows/build.yml" \
-    "$yq_yaml $yq_sorted .github/workflows/build.yml"
+    "$yq_yaml $yq_sorted .github/workflows/build.yml" \
+    "$pins_yaml .github/workflows/build.yml" \
+    "$needs_yaml .github/workflows/build.yml" \
+    "$packages_yaml .github/workflows/build.yml" "$pins_yaml action.yml"
 test_calls full yamllint "$yamllint_default -- a.yml" \
     "$yamllint_default -- u.yml" "$yamllint_default -- l.yml" \
     "$yamllint_default -- .github/workflows/build.yml"
 test_calls full actionlint "$actionlint_ignore .github/workflows/build.yml"
+test_calls full zizmor "$zizmor_args .github/workflows/build.yml"
 test_calls full kubeconform \
     "-strict -schema-location /opt/kube-schemas/\\{\\{.ResourceKind\\}\\}-\\{\\{.Group\\}\\}-\\{\\{.ResourceAPIVersion\\}\\}.json -schema-location /opt/kube-schemas/\\{\\{.ResourceKind\\}\\}\\{\\{.KindSuffix\\}\\}.json -"
-test_calls full jq "$repeat_json a.json" '--sort-keys . a.json' \
-    "$repeat_json o.json" '. o.json'
-test_calls full taplo 'fmt --check --diff a.toml' 'lint a.toml'
+test_calls full jq "$repeat_json a.json" "$values_json a.json" \
+    '--sort-keys . a.json' "$repeat_json o.json" "$values_json o.json" \
+    '. o.json'
+test_calls full taplo 'fmt --check --diff a.toml' \
+    "lint --config $(printf %q "$root/runner/taplo-lint.toml") a.toml"
 test_calls full terraform 'fmt -' 'fmt -'
 test_calls full mdformat '--wrap no --check README.md'
 test_calls full dotenv-linter 'check .env.example'
 test_calls full ruff 'check --extend-select PERF\,RUF100\,E501 a.py' \
     'format --diff a.py'
 test_calls full semistandard a.js
-test_calls full prettier '--check a.css' '--check a.html'
+test_calls full prettier \
+    '--ignore-path /dev/null --with-node-modules --check tsconfig.json' \
+    '--ignore-path /dev/null --with-node-modules --check a.css' \
+    '--ignore-path /dev/null --with-node-modules --check a.html'
 test_calls full xmlwf '-n -k -- a.xml'
 test_calls full ansible "$ansible_defaults -- play p\\ q" \
     ANSIBLE_CONFIG=play/ansible.cfg
@@ -215,9 +259,13 @@ test_calls repeat yq "$repeat_yaml a.yml" "$misread_yaml a.yml" \
     "$yq_yaml $yq_sorted a.yml" "$repeat_yaml u.yml" "$misread_yaml u.yml" \
     "$yq_yaml $yq_unsorted u.yml" "$repeat_yaml .github/workflows/build.yml" \
     "$misread_yaml .github/workflows/build.yml" \
-    "$yq_yaml $yq_sorted .github/workflows/build.yml"
-test_calls repeat jq "$repeat_json a.json" '--sort-keys . a.json' \
-    "$repeat_json o.json" '. o.json'
+    "$yq_yaml $yq_sorted .github/workflows/build.yml" \
+    "$pins_yaml .github/workflows/build.yml" \
+    "$needs_yaml .github/workflows/build.yml" \
+    "$packages_yaml .github/workflows/build.yml" "$pins_yaml action.yml"
+test_calls repeat jq "$repeat_json a.json" "$values_json a.json" \
+    '--sort-keys . a.json' "$repeat_json o.json" "$values_json o.json" \
+    '. o.json'
 
 # A YAML file holding a key yq writes plain that yaml_misread matches fails a
 # pass of its own, and is still checked for form.
@@ -231,7 +279,10 @@ test_calls misread yq "$repeat_yaml a.yml" "$misread_yaml a.yml" \
     "$yq_yaml $yq_sorted a.yml" "$repeat_yaml u.yml" "$misread_yaml u.yml" \
     "$yq_yaml $yq_unsorted u.yml" "$repeat_yaml .github/workflows/build.yml" \
     "$misread_yaml .github/workflows/build.yml" \
-    "$yq_yaml $yq_sorted .github/workflows/build.yml"
+    "$yq_yaml $yq_sorted .github/workflows/build.yml" \
+    "$pins_yaml .github/workflows/build.yml" \
+    "$needs_yaml .github/workflows/build.yml" \
+    "$packages_yaml .github/workflows/build.yml" "$pins_yaml action.yml"
 
 # With every tool failing, each pass is named once, however many of its calls
 # failed, in the order it first failed, and every pass still runs.
@@ -241,7 +292,7 @@ env -C "$t" FAKE_FAIL="${passes[*]}" "$script" </dev/null >/dev/null \
 last=$(tail -n 1 -- "$test_tmp/err")
 if [ "$rc" != 1 ]; then
     test_fail fails "exit $rc, not 1: $(<"$test_tmp/err")"
-elif [ "$last" != 'lint: failed: shellcheck shfmt dockerfmt hadolint compose checkmake repeat-keys misread-keys yaml-keys yamllint yaml-layout workflow-keys actionlint kubeconform json-keys json-layout taplo-fmt taplo-lint terraform-fmt mdformat dotenv-linter ruff ruff-format semistandard prettier xmlwf ansible-lint jinja-parse extra' ]; then
+elif [ "$last" != 'lint: failed: shellcheck shfmt dockerfmt hadolint compose checkmake repeat-keys misread-keys yaml-keys yamllint yaml-layout workflow-keys actionlint uses-pins needs-skipped artipacked packages-write kubeconform json-values json-keys json-layout prettier taplo-fmt taplo-lint terraform-fmt mdformat dotenv-linter ruff ruff-format semistandard xmlwf ansible-lint jinja-parse extra' ]; then
     test_fail fails "stderr ends: $last"
 fi
 test_calls fails order "${passes[@]}"
@@ -296,7 +347,8 @@ lint: checking 1 workflow(s)
 
 lint: checking Ansible'
 test_check bare 0 '' "$bare" env -C "$t" "$script"
-test_calls bare order yq yq yq yamllint actionlint ansible-lint
+test_calls bare order yq yq yq yamllint actionlint yq yq zizmor yq \
+    ansible-lint
 test_calls bare actionlint "$actionlint_ignore .github/workflows/build.yml"
 test_calls bare ansible "$ansible_defaults --" ANSIBLE_CONFIG=
 test_calls bare yamllint "$yamllint_default -- .github/workflows/build.yml"
@@ -311,6 +363,25 @@ for f in .yamllint .yamllint.yaml .yamllint.yml; do
         "$actionlint_ignore .github/workflows/build.yml"
     rm -- "$t/$f"
 done
+# So is the config YAMLLINT_CONFIG_FILE names, unless it is empty.
+test_check yamllint-env 0 '' "$bare" \
+    env -C "$t" YAMLLINT_CONFIG_FILE=y.yaml "$script"
+test_calls yamllint-env yamllint '--strict -- .github/workflows/build.yml'
+test_check yamllint-env-empty 0 '' "$bare" \
+    env -C "$t" YAMLLINT_CONFIG_FILE= "$script"
+test_calls yamllint-env-empty yamllint \
+    "$yamllint_default -- .github/workflows/build.yml"
+# So is one the settings export, the default -d alone leaving yamllint_args.
+cp -- "$t/bin/settings" "$test_tmp/settings"
+cat >>"$t/bin/settings" <<'EOF'
+export YAMLLINT_CONFIG_FILE=y.yaml
+yamllint_args+=(-f parsable)
+EOF
+test_check yamllint-env-settings 0 '' "$bare" env -C "$t" "$script"
+test_calls yamllint-env-settings yamllint \
+    '--strict -f parsable -- .github/workflows/build.yml'
+mv -- "$test_tmp/settings" "$t/bin/settings"
+: >"$test_tmp/actionlint.calls"
 : >"$t/.github/actionlint.yml"
 test_check actionlint-yml 0 '' "$bare" env -C "$t" "$script"
 test_calls actionlint-yml actionlint \
@@ -348,6 +419,26 @@ if [ -e "$t/gone" ]; then
     test_fail dangling-git 'wrote through the .git link'
 fi
 rm -- "$t/.git"
+
+# A rule actionlint turns off for a missing command fails the pass, named, and
+# one turned off by an empty command name passes; every other verbose line is
+# dropped, and any other line of stderr kept.
+verbose='verbose: Linting .github/workflows/build.yml
+verbose: Rule "shellcheck" was disabled since shellcheck command name was empty
+other
+'
+missing="Rule \"pyflakes\" was disabled: exec: \"pyflakes\": executable file not found in \$PATH"
+kept=${bare/'workflow(s)'/'workflow(s)
+other'}
+test_check rule-off 0 '' "$kept" env -C "$t" FAKE_STDERR="$verbose" "$script"
+test_calls rule-off actionlint \
+    "$actionlint_ignore -config-file .github/actionlint.yaml .github/workflows/build.yml"
+named=${kept/'other'/"other
+lint: actionlint: $missing"}
+test_check rule-missing 1 '' "$named"$'\n\nlint: failed: actionlint' \
+    env -C "$t" FAKE_STDERR="$verbose"$'verbose: '"$missing"$'\n' "$script"
+test_calls rule-missing actionlint \
+    "$actionlint_ignore -config-file .github/actionlint.yaml .github/workflows/build.yml"
 
 # The formatter's arguments reach the checks, so both enforce one layout, and
 # ShellCheck's, yamllint's, actionlint's, ruff's and ansible-lint's are the
@@ -398,35 +489,69 @@ lint: checking Ansible' env -C "$t" "$script"
 test_calls overrides shellcheck '-S error s'
 test_calls overrides yq "$repeat_yaml u.yml" "$yq_yaml -P -I4 . u.yml" \
     "$repeat_yaml .github/workflows/build.yml" \
-    "$yq_yaml -P -I4 sort_keys\\(..\\) .github/workflows/build.yml"
-test_calls overrides jq "$repeat_json a.json" \
-    '--indent 4 --sort-keys . a.json' "$repeat_json o.json" '--indent 4 . o.json'
+    "$yq_yaml -P -I4 sort_keys\\(..\\) .github/workflows/build.yml" \
+    "$pins_yaml .github/workflows/build.yml" \
+    "$needs_yaml .github/workflows/build.yml" \
+    "$packages_yaml .github/workflows/build.yml"
+test_calls overrides jq "$repeat_json a.json" "$values_json a.json" \
+    '--indent 4 --sort-keys . a.json' "$repeat_json o.json" \
+    "$values_json o.json" '--indent 4 . o.json'
 test_calls overrides yamllint '-c y.yaml -- u.yml' \
     '-c y.yaml -- .github/workflows/build.yml'
-test_calls overrides actionlint '-shellcheck= .github/workflows/build.yml'
+test_calls overrides actionlint '-verbose -shellcheck= .github/workflows/build.yml'
 test_calls overrides mdformat '--wrap 80 --check README.md'
 test_calls overrides ruff 'check a.py' 'format --diff a.py'
 test_calls overrides ansible '--exclude lib/ --' ANSIBLE_CONFIG=
 
 # A .mdformat.toml at the tree's root is left to set the wrap, since an option
-# would override it.
+# would override it, and fails a pass of its own unless it sets it, since
+# mdformat's default, keep, passes any wrapping; one below the root fails it
+# where it sets the wrap that mdformat_args overrides for a file of the set, the
+# nearest config above each file being the one mdformat reads. mdformat still
+# runs.
 t=$(test_runner_tree md-config)
 cat >>"$t/bin/settings" <<'EOF'
 md_files() { printf '%s\0' README.md; }
 EOF
-: >"$t/.mdformat.toml"
-test_check md-config 0 '' '
+echo 'wrap = "no"' >"$t/.mdformat.toml"
+md_progress='
 lint: checking 1 workflow(s)
 
-lint: checking 1 Markdown file(s)' env -C "$t" "$script"
+lint: checking 1 Markdown file(s)'
+test_check md-config 0 '' "$md_progress" env -C "$t" "$script"
 test_calls md-config mdformat '--check README.md'
+echo 'number = true' >"$t/.mdformat.toml"
+test_check md-config-unset 1 '' "$md_progress
+lint: .mdformat.toml sets no wrap, so mdformat keeps any wrapping; set wrap = \"no\" or \"keep\"
+
+lint: failed: mdformat-config" env -C "$t" "$script"
+test_calls md-config-unset mdformat '--check README.md'
+rm -- "$t/.mdformat.toml"
+mkdir -p -- "$t/d/e" "$t/f"
+echo 'wrap = 80' >"$t/d/.mdformat.toml"
+echo '[' >"$t/f/.mdformat.toml"
+: >"$t/d/e/a.md"
+: >"$t/d/b.md"
+cat >>"$t/bin/settings" <<'EOF'
+md_files() { printf '%s\0' README.md d/e/a.md d/b.md; }
+EOF
+md_progress=${md_progress/1 Markdown/3 Markdown}
+test_check md-config-overridden 1 '' "$md_progress
+lint: d/.mdformat.toml sets wrap, which --wrap in mdformat_args overrides
+
+lint: failed: mdformat-config" env -C "$t" "$script"
+test_calls md-config-overridden mdformat \
+    '--wrap no --check README.md d/e/a.md d/b.md'
+echo 'mdformat_args=()' >>"$t/bin/settings"
+test_check md-config-below 0 '' "$md_progress" env -C "$t" "$script"
+test_calls md-config-below mdformat '--check README.md d/e/a.md d/b.md'
 
 # kubeconform's arguments are the repository's to change, replacing the
 # defaults.
 t=$(test_runner_tree kube-args)
 echo 'kind: Pod' >"$t/k.yaml"
 cat >>"$t/bin/settings" <<'EOF'
-kubeconform_args=(-schema-location 'k/{{.ResourceKind}}.json')
+kubeconform_args=(-strict -schema-location 'k/{{.ResourceKind}}.json')
 kube_files() { printf '%s\0' k.yaml; }
 EOF
 test_check kube-args 0 '' '
@@ -435,21 +560,32 @@ lint: checking 1 workflow(s)
 lint: checking 1 Kubernetes manifest(s)
 lint/kubernetes: checked 1 file(s)' env -C "$t" "$script"
 test_calls kube-args kubeconform \
-    "-schema-location k/\\{\\{.ResourceKind\\}\\}.json -"
+    "-strict -schema-location k/\\{\\{.ResourceKind\\}\\}.json -"
 
-# With no workflow directory, no tool is run, and a YAML file at the top of the
-# tree is not taken for a workflow.
+# A named workflow set finding no workflow stops the run before any tool runs,
+# and a YAML file at the top of the tree is not taken for a workflow.
 : >"$test_tmp/order.calls"
 t=$(test_runner_tree no-workflow)
 rm -r -- "$t/.github"
 : >"$t/docker-compose.yml"
-test_check no-workflow 0 '' $'\nlint: checking 0 workflow(s)' \
-    env -C "$t" "$script"
+test_check no-workflow 1 '' \
+    'lint: bin/settings: workflow_files names nothing' env -C "$t" "$script"
 test_calls no-workflow order
+
+# With the set unnamed, the workflows get no workflow pass, but yaml_found takes
+# them as other YAML.
+: >"$test_tmp/order.calls"
+t=$(test_runner_tree workflow-unnamed)
+echo 'yaml_files() { yaml_found; }' >"$t/bin/settings"
+echo 'a: 1' >"$t/a.yml"
+test_check workflow-unnamed 0 '' $'\nlint: checking 2 YAML file(s)' \
+    env -C "$t" "$script"
+test_calls workflow-unnamed order yq yq yq yq yq yq yamllint
 
 # Each vault file left decrypted is named, nothing of it printed, under a pass
 # of its own.
 t=$(test_runner_tree vault)
+echo 'vault_files() { vault_found; }' >>"$t/bin/settings"
 mkdir -p -- "$t/group_vars/all" "$t/group_vars/prd"
 printf '%s\n' --- 'password: plaintext' >"$t/group_vars/all/vault.yml"
 printf '%s\n' "\$ANSIBLE_VAULT;1.1;AES256" 6162 >"$t/group_vars/prd/vault.yml"
@@ -464,6 +600,7 @@ lint: failed: vault-encrypted' env -C "$t" "$script"
 # The search follows a linked group directory, as the glob does, but one leading
 # out of the tree stops the run.
 t2=$(test_runner_tree vault-linked)
+echo 'vault_files() { vault_found; }' >>"$t2/bin/settings"
 mkdir -p -- "$t2/group_vars" "$t2/groups/prd" "$test_tmp/vault-elsewhere"
 ln -s -- ../groups/prd "$t2/group_vars/prd"
 ln -s -- "$test_tmp/vault-elsewhere" "$t2/group_vars/shared"
@@ -480,7 +617,7 @@ lint: checking 1 workflow(s)
 lint: checking 1 vault file(s)' env -C "$t2" "$script"
 
 # A vault_files of the repository's own picks the files, and one printing
-# nothing turns the pass off.
+# nothing stops the run.
 printf '%s\n' --- 'password: plaintext' >"$t/secrets.yml"
 cat >>"$t/bin/settings" <<'EOF'
 vault_files() { printf '%s\0' secrets.yml; }
@@ -493,8 +630,49 @@ lint/vault-encrypted: secrets.yml: not encrypted
 
 lint: failed: vault-encrypted' env -C "$t" "$script"
 echo 'vault_files() { :; }' >>"$t/bin/settings"
-test_check vault-off 0 '' '
-lint: checking 1 workflow(s)' env -C "$t" "$script"
+test_check vault-none 1 '' '
+lint: checking 1 workflow(s)
+lint: bin/settings: vault_files names nothing' env -C "$t" "$script"
+
+# With the set unnamed, a vault file fails the run, named, and with the check
+# skipped, the vault files are not checked, nor taken for other YAML.
+t=$(test_runner_tree vault-unnamed)
+rm -r -- "$t/.github"
+echo 'yaml_files() { yaml_found; }' >"$t/bin/settings"
+mkdir -p -- "$t/group_vars/all"
+printf '%s\n' --- 'password: plaintext' >"$t/group_vars/all/vault.yml"
+echo 'a: 1' >"$t/a.yml"
+test_check vault-unnamed 1 '' '
+lint: checking 1 YAML file(s)
+lint: group_vars/all/vault.yml: bin/settings names no vault_files; define vault_files() { vault_found; }
+
+lint: failed: vault-unnamed' env -C "$t" "$script"
+echo 'skip_checks=(vault-unnamed)' >>"$t/bin/settings"
+test_check vault-unnamed-skipped 0 '' $'\nlint: checking 1 YAML file(s)' \
+    env -C "$t" "$script"
+
+# A make file defining an upgrade target, alone or beside others, fails the run,
+# named, where none includes upgrade.mk, but not one defining only another
+# target or variable starting so; the check may be skipped.
+t=$(test_runner_tree upgrade-include)
+rm -r -- "$t/.github"
+echo 'make_files() { make_found; }' >"$t/bin/settings"
+printf '%s\n' 'build:' 'upgrade: build' $'\tgit pull' >"$t/Makefile"
+echo 'x upgrade :' >"$t/db.mk"
+printf '%s\n' 'upgrade-pre:' 'UPGRADE := upgrade:' '.PHONY: upgrade' \
+    $'\tupgrade: x' >"$t/old.mk"
+make_progress=$'\nlint: checking 3 Makefile(s)'
+test_check upgrade-include 1 '' "$make_progress
+lint: Makefile: defines upgrade: but no make file includes upgrade.mk; replace its upgrade targets with the block the README's Upgrading the Library shows
+lint: db.mk: defines upgrade: but no make file includes upgrade.mk; replace its upgrade targets with the block the README's Upgrading the Library shows
+
+lint: failed: upgrade-include" env -C "$t" "$script"
+echo 'skip_checks=(upgrade-include)' >>"$t/bin/settings"
+test_check upgrade-include-skipped 0 '' "$make_progress" env -C "$t" "$script"
+echo 'skip_checks=()' >>"$t/bin/settings"
+echo '-include lib/shell-common/upgrade.mk' >>"$t/old.mk"
+test_check upgrade-include-included 0 '' "$make_progress" \
+    env -C "$t" "$script"
 
 # xmlwf names, on stdout, each file not well-formed, a namespace prefix left
 # unbound included, and xmlwf_args is the repository's to change.
@@ -543,6 +721,56 @@ test_check hcl-checkpoint 0 '' "$hcl_progress" \
     env -C "$t" CHECKPOINT_DISABLE= FAKE_CHECKPOINT= "$script"
 test_calls hcl-checkpoint terraform 'fmt -'
 
+# dotenv-linter sees a DOTENV_LINTER_SKIP_UPDATES the caller sets, even empty.
+t=$(test_runner_tree dotenv)
+cat >>"$t/bin/settings" <<'EOF'
+dotenv_files() { printf '%s\0' .env.example; }
+EOF
+test_check dotenv-updates 0 '' '
+lint: checking 1 workflow(s)
+
+lint: checking 1 dotenv file(s)' \
+    env -C "$t" DOTENV_LINTER_SKIP_UPDATES= FAKE_SKIP_UPDATES= "$script"
+test_calls dotenv-updates dotenv-linter 'check .env.example'
+
+# taplo lint runs under the repository's taplo config, the file TAPLO_CONFIG
+# names or else each in the nearest directory up holding one, only where each
+# turns schemas off, since it fetches a schema otherwise, or where skip_checks
+# names taplo-schemas; where it names taplo-lint, neither runs.
+t=$(test_runner_tree toml/r)
+cat >>"$t/bin/settings" <<'EOF'
+toml_files() { printf '%s\0' a.toml; }
+EOF
+echo 'a = 1' >"$t/a.toml"
+printf '[schema]\nenabled = false\n' >"$test_tmp/toml/.taplo.toml"
+toml_progress='
+lint: checking 1 workflow(s)
+
+lint: checking 1 TOML file(s)'
+up=$(cd -- "$test_tmp/toml" && pwd -P)/.taplo.toml
+test_check toml-up 0 '' "$toml_progress" env -C "$t" "$script"
+test_calls toml-up taplo 'fmt --check --diff a.toml' \
+    "get -o json -f $(printf %q "$up")" 'lint a.toml'
+printf '[formatting]\nalign_entries = true\n' >"$t/taplo.toml"
+cp -- "$test_tmp/toml/.taplo.toml" "$t/off.toml"
+test_check toml-on 1 '' "$toml_progress
+lint: taplo.toml: schemas are not off, so taplo lint may fetch one; set enabled\
+ = false under [schema]
+
+lint: failed: taplo-schemas" env -C "$t" "$script"
+test_calls toml-on taplo 'fmt --check --diff a.toml' \
+    'get -o json -f taplo.toml'
+test_check toml-env 0 '' "$toml_progress" \
+    env -C "$t" TAPLO_CONFIG=off.toml "$script"
+test_calls toml-env taplo 'fmt --check --diff a.toml' \
+    'get -o json -f off.toml' 'lint a.toml'
+echo 'skip_checks=(taplo-schemas)' >>"$t/bin/settings"
+test_check toml-skip 0 '' "$toml_progress" env -C "$t" "$script"
+test_calls toml-skip taplo 'fmt --check --diff a.toml' 'lint a.toml'
+echo 'skip_checks=(taplo-lint)' >>"$t/bin/settings"
+test_check toml-skip-lint 0 '' "$toml_progress" env -C "$t" "$script"
+test_calls toml-skip-lint taplo 'fmt --check --diff a.toml'
+
 # The Dockerfile pass also names each image taken by tag alone, on stdout.
 t=$(test_runner_tree tagged)
 cat >>"$t/bin/settings" <<'EOF'
@@ -557,6 +785,90 @@ lint: checking 1 workflow(s)
 
 lint: failed: dockerfile-pins' \
     env -C "$t" "$script"
+
+# It also names each # TRACK LOCK line whose lock no instruction names, and each
+# RUN installing a locked package file without checking it.
+t=$(test_runner_tree locks)
+cat >>"$t/bin/settings" <<'EOF'
+docker_files() { printf '%s\0' Dockerfile; }
+EOF
+printf '%s\n' '# TRACK LOCK tools debian:jq' 'FROM scratch' \
+    'RUN dpkg -i /debs/*.deb' >"$t/Dockerfile"
+test_check locks 1 'Dockerfile:1: no instruction names lock tools
+Dockerfile:3: RUN installs package files without sha256sum checking them against the lock' '
+lint: checking 1 Dockerfile(s)
+
+lint: checking 1 workflow(s)
+
+lint: failed: lock-unused lock-installs' env -C "$t" "$script"
+
+# The workflow and action passes also name each action taken other than by
+# commit, on stdout.
+t=$(test_runner_tree uses-tagged)
+echo 'action_files() { action_found; }' >>"$t/bin/settings"
+cat >"$t/.github/workflows/build.yml" <<'EOF'
+on: push
+jobs:
+  a:
+    uses: o/r/.github/workflows/w.yml@v1
+EOF
+cat >"$t/action.yml" <<'EOF'
+runs:
+  using: composite
+  steps:
+    - uses: o/r@main
+EOF
+test_check uses-tagged 1 '.github/workflows/build.yml:4: o/r/.github/workflows/w.yml@v1 is not pinned by commit
+action.yml:4: o/r@main is not pinned by commit' '
+lint: checking 1 workflow(s)
+
+lint: checking 1 action(s)
+
+lint: failed: uses-pins' env -C "$t" "$script"
+
+# The workflow pass also names each job skipped wherever a job it waits on is.
+t=$(test_runner_tree needs-skipped)
+cat >"$t/.github/workflows/build.yml" <<'EOF'
+on: push
+jobs:
+  a:
+    if: github.event_name == 'push'
+  b:
+    needs: a
+EOF
+test_check needs-skipped 1 \
+    '.github/workflows/build.yml:5: job b is skipped wherever a, which it waits on, is skipped' \
+    "
+lint: checking 1 workflow(s)
+lint/needs-skipped: .github/workflows/build.yml: give each job named an if testing its needs' results, as !cancelled() && needs.X.result == 'success', or, where X may be skipped, !cancelled() && (needs.X.result == 'success' || needs.X.result == 'skipped'); or write success() where being skipped with it is meant
+
+lint: failed: needs-skipped" env -C "$t" "$script"
+
+# The workflow pass also names each checkout zizmor's artipacked audit finds
+# leaving its token behind, and no other audit's finding.
+t=$(test_runner_tree artipacked)
+# shellcheck disable=SC2016 # The fake expands it.
+test_runner_fake zizmor 'echo "::warning file=${!#},line=7,title=artipacked::build.yml:7: m"
+echo "::error file=${!#},line=9,title=template-injection::build.yml:9: m"'
+test_check artipacked 1 '.github/workflows/build.yml:7: m' '
+lint: checking 1 workflow(s)
+lint/artipacked: set persist-credentials: false on each checkout named, or, where a later step needs its token, put # zizmor: ignore[artipacked] on its uses: line
+
+lint: failed: artipacked' env -C "$t" "$script"
+test_runner_fake zizmor
+
+# The workflow pass also names each grant of packages: write where pull requests
+# run.
+t=$(test_runner_tree packages-write)
+printf '%s\n' 'on: pull_request' 'permissions: write-all' \
+    >"$t/.github/workflows/build.yml"
+test_check packages-write 1 \
+    '.github/workflows/build.yml:2: grants packages: write where pull requests run' \
+    '
+lint: checking 1 workflow(s)
+lint/packages-write: .github/workflows/build.yml: grant it only in a job whose if limits it by github.event_name, github.ref_type, or github.ref, such as to a push
+
+lint: failed: packages-write' env -C "$t" "$script"
 
 # A set left undefined leaves its pass off, whatever files the tree holds, and
 # one calling its search checks what it finds.
@@ -579,10 +891,12 @@ lint: checking 1 YAML file(s)
 lint: checking 1 workflow(s)
 
 lint: checking 1 JSON file(s)' env -C "$t" "$script"
-test_calls found order yq yq yq yamllint yq yq yq yamllint actionlint jq jq
+test_calls found order yq yq yq yamllint yq yq yq yamllint actionlint yq yq \
+    zizmor yq jq jq jq
 test_calls found yamllint "$yamllint_default -- a.yml" \
     "$yamllint_default -- .github/workflows/build.yml"
-test_calls found jq "$repeat_json a.json" '--sort-keys . a.json'
+test_calls found jq "$repeat_json a.json" "$values_json a.json" \
+    '--sort-keys . a.json'
 
 # A check skip_checks names is skipped, the rest of its pass still running, so
 # yaml-keys leaves the workflows' workflow-keys running, and workflow_yq_args
@@ -605,24 +919,109 @@ lint: checking 1 Dockerfile(s)
 lint: checking 1 YAML file(s)
 
 lint: checking 1 workflow(s)' env -C "$t" "$script"
-test_calls skip order dockerfmt yq yq yamllint yq yq yq yamllint actionlint
+test_calls skip order dockerfmt yq yq yamllint yq yq yq yamllint actionlint yq \
+    yq zizmor yq
 test_calls skip yq "$repeat_yaml a.yml" "$misread_yaml a.yml" \
     "$repeat_yaml .github/workflows/build.yml" \
     "$misread_yaml .github/workflows/build.yml" \
-    "$yq_yaml -P . .github/workflows/build.yml"
+    "$yq_yaml -P . .github/workflows/build.yml" \
+    "$pins_yaml .github/workflows/build.yml" \
+    "$needs_yaml .github/workflows/build.yml" \
+    "$packages_yaml .github/workflows/build.yml"
+
+# A JSON file holding no value or several fails a pass of its own, in either
+# JSON set, though jq reads each as a stream of values.
+t=$(test_runner_tree json-values)
+cat >>"$t/bin/settings" <<'EOF'
+json_files() { printf '%s\0' a.json b.json; }
+json_ordered_files() { printf '%s\0' o.json; }
+EOF
+: >"$t/a.json"
+printf '%s\n' '{}' '{}' >"$t/b.json"
+printf '%s\n' '[]' '[]' >"$t/o.json"
+test_check json-values 1 '' '
+lint: checking 1 workflow(s)
+
+lint: checking 2 JSON file(s)
+lint: a.json: holds 0 JSON values, not one
+lint: b.json: holds 2 JSON values, not one
+
+lint: checking 1 ordered JSON file(s)
+lint: o.json: holds 2 JSON values, not one
+
+lint: failed: json-values' env -C "$t" "$script"
+
+# A warning semistandard reports fails its pass, though semistandard passes it,
+# a named file it ignores unlinted included.
+t=$(test_runner_tree js)
+cat >>"$t/bin/settings" <<'EOF'
+js_files() { printf '%s\0' a.js vendor/b.js; }
+EOF
+warnings='  a.js:1:1: Unexpected var, use let or const instead. (no-var) (warning)
+  vendor/b.js:0:0: File ignored because of a matching ignore pattern. Use "--no-ignore" to override. (null) (warning)'
+test_runner_fake semistandard "echo $(printf %q "$warnings")"
+test_check js-warning 1 "$warnings" '
+lint: checking 1 workflow(s)
+
+lint: checking 2 JavaScript file(s)
+
+lint: failed: semistandard' env -C "$t" "$script"
+test_calls js-warning semistandard 'a.js vendor/b.js'
+
+# A warning Compose writes to stderr fails the pass for its file, though Compose
+# passes it, and the files after it are still checked.
+t=$(test_runner_tree compose)
+cat >>"$t/bin/settings" <<'EOF'
+compose_files() { printf '%s\0' c1.yml c2.yml; }
+EOF
+# shellcheck disable=SC2016 # The fake expands it.
+test_runner_fake docker-compose '[ "$2" != c1.yml ] ||
+    echo "WARN[0000] The TAG variable is not set." >&2'
+test_check compose-warning 1 '' '
+lint: checking 2 Compose file(s)
+WARN[0000] The TAG variable is not set.
+
+lint: checking 1 workflow(s)
+
+lint: failed: compose' env -C "$t" "$script"
+test_calls compose-warning docker-compose \
+    "-f c1.yml --profile \\* config -q" "-f c2.yml --profile \\* config -q"
 
 # A YAML file is read as YAML whatever its name, as bin/format reads it, so one
 # named .json is in form, here with the real yq.
 test_runner_fake yq "exec $(printf %q "$yq") \"\$@\""
 t=$(test_runner_tree yaml-named-json)
-cat >>"$t/bin/settings" <<'EOF'
+cat >"$t/bin/settings" <<'EOF'
 yaml_files() { printf '%s\0' a.json; }
-workflow_files() { :; }
 EOF
 printf 'a: 1\nb: 2\n' >"$t/a.json"
-test_check yaml-named-json 0 '' '
-lint: checking 1 YAML file(s)
+test_check yaml-named-json 0 '' $'\nlint: checking 1 YAML file(s)' \
+    env -C "$t" "$script"
 
-lint: checking 0 workflow(s)' env -C "$t" "$script"
+# A copy of the review gate's workflow passes where it differs from the
+# template in its commit pins alone, here with the real jq too.
+test_runner_fake jq "exec $(printf %q "$jq") \"\$@\""
+t=$(test_runner_tree review-copy)
+: >"$t/bin/settings"
+sed 's/@[0-9a-f]\{40\}/@0123456789abcdef0123456789abcdef01234567/' \
+    "$root/github/review.yml" >"$t/.github/workflows/review.yml"
+review_progress=$'\nlint: checking the copy of github/review.yml'
+test_check review-copy 0 '' "$review_progress" env -C "$t" "$script"
+# A copy differing otherwise fails, the difference shown, unless skipped.
+sed -i '/^      - closed$/d' "$t/.github/workflows/review.yml"
+rc=0
+env -C "$t" "$script" </dev/null >"$test_tmp/out" 2>"$test_tmp/err" || rc=$?
+if [ "$rc" != 1 ]; then
+    test_fail review-stale "exit $rc, not 1: $(<"$test_tmp/err")"
+elif ! grep -qxF -- '-        "closed",' "$test_tmp/out"; then
+    test_fail review-stale "stdout is: $(<"$test_tmp/out")"
+elif [ "$(<"$test_tmp/err")" != "$review_progress
+lint: .github/workflows/review.yml differs from the library's github/review.yml: copy it again (lib-shell-common README, Setting a Repository Up), or, where the difference is meant, set skip_checks+=(review-copy)
+
+lint: failed: review-copy" ]; then
+    test_fail review-stale "stderr is: $(<"$test_tmp/err")"
+fi
+echo 'skip_checks=(review-copy)' >"$t/bin/settings"
+test_check review-skipped 0 '' "$review_progress" env -C "$t" "$script"
 
 test_finish

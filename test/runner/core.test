@@ -60,6 +60,22 @@ apart() {
     check c sh -c 'echo out; exit 1'
     finish
 }
+steps() {
+    false
+    echo unreached
+}
+inner() {
+    check inner true
+    echo reached
+    check inner false
+    echo unreached
+}
+strict() {
+    check a steps
+    check b inner
+    check c cat < <(echo in)
+    finish
+}
 EOF
 
 # Every check runs, and each failed name is given once, in the order it first
@@ -81,6 +97,12 @@ err
 lint: heading 2
 
 lint: failed: b c' env -C "$t" "$driver" apart
+
+# A checked function fails at its first failing step, and a check inside one
+# that fails fails it, since its own record would be lost; the command reads
+# the check's stdin.
+test_check check-strict 1 $'reached\nin' $'\nlint: failed: a b' \
+    env -C "$t" "$driver" strict
 
 t=$(tree shebang)
 echo '# shellcheck shell=bash' >"$t/bin/settings"
@@ -129,21 +151,21 @@ mkdir -p -- "$t/.github/workflows"
 # Only *.yml and *.yaml directly in the workflow directories, the suffixes
 # GitHub runs a workflow under.
 test_check workflows 0 $'.github/workflows/b.yml\n.github/workflows/c.yaml' '' \
-    env -C "$t" "$driver" workflow_files
+    env -C "$t" "$driver" workflow_found
 
 mkdir -p -- "$t/.github/workflows.new/sub"
 : >"$t/.github/workflows.new/a.yml"
 : >"$t/.github/workflows.new/sub/d.yml"
 test_check workflows-new 0 \
     $'.github/workflows.new/a.yml\n.github/workflows/b.yml\n.github/workflows/c.yaml' \
-    '' env -C "$t" "$driver" workflow_files
+    '' env -C "$t" "$driver" workflow_found
 
-# vault_files finds each group_vars/*/*vault.yml, the files ansible_lint_args
+# vault_found finds each group_vars/*/*vault.yml, the files ansible_lint_args
 # leaves out, sorted, through a linked group directory or group_vars/ too, and
 # nothing where there is no group_vars/.
 t=$(tree vaults)
 echo '# shellcheck shell=bash' >"$t/bin/settings"
-test_check vaults-none 0 '' '' env -C "$t" "$driver" vault_files
+test_check vaults-none 0 '' '' env -C "$t" "$driver" vault_found
 mkdir -p -- "$t/group_vars/b/c" "$t/group_vars/a" "$test_tmp/shared"
 touch -- "$t/group_vars/b/vault.yml" "$t/group_vars/a/prd_vault.yml" \
     "$t/group_vars/a/vars.yml" "$t/group_vars/a/vault.yaml" \
@@ -153,11 +175,11 @@ ln -s -- "$test_tmp/shared" "$t/group_vars/c"
 vaults='group_vars/a/prd_vault.yml
 group_vars/b/vault.yml
 group_vars/c/vault.yml'
-test_check vaults 0 "$vaults" '' env -C "$t" "$driver" vault_files
+test_check vaults 0 "$vaults" '' env -C "$t" "$driver" vault_found
 t2=$(tree vaults-linked)
 cp -- "$t/bin/settings" "$t2/bin/settings"
 ln -s -- "$t/group_vars" "$t2/group_vars"
-test_check vaults-linked 0 "$vaults" '' env -C "$t2" "$driver" vault_files
+test_check vaults-linked 0 "$vaults" '' env -C "$t2" "$driver" vault_found
 
 # test_files finds every test/**/*.test at any depth, dot paths and links
 # included, a dangling one too, so that it fails, and nothing else.
@@ -179,6 +201,83 @@ env -C "$t" "$driver" test_files 2>"$test_tmp/err" >/dev/null || rc=$?
 if [ "$rc" != 1 ] ||
     [[ $(<"$test_tmp/err") != *': no match: test/**/*.test' ]]; then
     test_fail no-tests "exit $rc: $(<"$test_tmp/err")"
+fi
+
+# bin/format's sandbox check passes a network directory listing lo alone, or
+# nothing, and fails one listing another device, naming each, or one missing.
+t=$(tree offline)
+cat >"$t/bin/settings" <<'EOF'
+# shellcheck shell=bash
+sandbox() {
+    check format-sandbox offline "$1"
+    finish
+}
+EOF
+mkdir -p -- "$t/lo/lo" "$t/net/eth0" "$t/net/lo" "$t/net/wlan0" "$t/none"
+test_check offline 0 '' '' env -C "$t" "$driver" sandbox lo
+test_check offline-empty 0 '' '' env -C "$t" "$driver" sandbox none
+device='give the Compose service network_mode: none'
+test_check offline-network 1 '' "lint: network device eth0 found; $device
+lint: network device wlan0 found; $device
+
+lint: failed: format-sandbox" env -C "$t" "$driver" sandbox net
+test_check offline-missing 1 '' 'lint: gone is missing, so no network is ruled out
+
+lint: failed: format-sandbox' env -C "$t" "$driver" sandbox gone
+
+# It fails each make file the searches find, and each in lib/ and each
+# submodule, whose deepest mount, the last of those on one point, is writable
+# and neither the root, a tmpfs, nor a Docker volume, naming the volume to add,
+# a mount point's escapes read; and a missing mountinfo file.
+t=$(tree makes)
+cat >"$t/bin/settings" <<'EOF'
+# shellcheck shell=bash
+skip_paths+=(src/out/)
+sandbox() {
+    check format-sandbox makes_read_only "$1"
+    finish
+}
+EOF
+mkdir -p -- "$t/src/sub" "$t/srcx" "$t/t" "$t/a b" "$t/.git" "$t/s" "$t/d" \
+    "$t/src/.terraform/m" "$t/src/x.lock" "$t/src/out" "$t/lib/x" "$t/m" "$t/v"
+touch -- "$t/Makefile" "$t/src/Makefile" "$t/src/ro.mk" \
+    "$t/src/sub/GNUmakefile" "$t/srcx/Makefile" "$t/t/Makefile" \
+    "$t/a b/makefile" "$t/.git/x.mk" "$t/s/up.mk" "$t/d/x.txt" \
+    "$t/src/.terraform/m/Makefile" "$t/src/x.lock/Makefile" \
+    "$t/src/out/Makefile" "$t/lib/x/upgrade.mk" "$t/m/Makefile" "$t/v/Makefile"
+printf '[submodule "m"]\n\tpath = m\n' >"$t/.gitmodules"
+r=$(cd "$t" && pwd -P)
+cat >"$test_tmp/mountinfo" <<EOF
+1 0 0:1 / / rw,relatime - overlay overlay rw
+2 1 0:2 /h/src $r/src rw,relatime master:1 - btrfs /dev/sda3 rw
+3 2 0:2 /h/src/ro.mk $r/src/ro.mk ro,relatime - btrfs /dev/sda3 rw
+4 1 0:3 / $r/t rw,nosuid - tmpfs tmpfs rw
+5 1 0:2 /h/a $r/a\\040b rw - btrfs /dev/sda3 rw
+6 1 0:2 /h/.git $r/.git rw - btrfs /dev/sda3 rw
+7 1 0:2 /h/s $r/s rw - btrfs /dev/sda3 rw
+8 7 0:2 /h/s $r/s ro - btrfs /dev/sda3 rw
+9 1 0:2 /h/d $r/d rw - btrfs /dev/sda3 rw
+10 1 0:2 /h/lib $r/lib rw - btrfs /dev/sda3 rw
+11 1 0:2 /h/m $r/m rw - btrfs /dev/sda3 rw
+12 1 0:2 /d/volumes/0f3a/_data $r/v rw master:2 - btrfs /dev/sda3 rw
+EOF
+ro='is writable through a host mount; mount it again read-only: -'
+test_check makes 1 '' "lint: make file a b/makefile $ro ./a b/makefile:$r/a b/makefile:ro
+lint: make file lib/x/upgrade.mk $ro ./lib/x/upgrade.mk:$r/lib/x/upgrade.mk:ro
+lint: make file m/Makefile $ro ./m/Makefile:$r/m/Makefile:ro
+lint: make file src/Makefile $ro ./src/Makefile:$r/src/Makefile:ro
+lint: make file src/sub/GNUmakefile $ro ./src/sub/GNUmakefile:$r/src/sub/GNUmakefile:ro
+
+lint: failed: format-sandbox" \
+    env -C "$t" "$driver" sandbox "$test_tmp/mountinfo"
+rc=0
+env -C "$t" "$driver" sandbox "$test_tmp/gone" 2>"$test_tmp/err" >/dev/null ||
+    rc=$?
+missing="$test_tmp/gone: No such file or directory
+
+lint: failed: format-sandbox"
+if [ "$rc" != 1 ] || [[ $(<"$test_tmp/err") != *"$missing" ]]; then
+    test_fail makes-missing "exit $rc: $(<"$test_tmp/err")"
 fi
 
 # The searches find regular files from the root, sorted and named from it,
@@ -246,9 +345,10 @@ touch -- "$t/.envrc" "$t/d/.envrc.example" "$t/.envrc.local" \
     "$t/Dockerfile" "$t/Dockerfile.dev" "$t/d/app.Dockerfile" \
     "$t/Dockerfile.dockerignore" "$t/compose.yaml" "$t/d/docker-compose.yml" \
     "$t/compose.override.yml" "$t/Makefile" "$t/d/GNUmakefile" "$t/makefile" \
-    "$t/up.mk" "$t/a.yml" "$t/u.yml" "$t/l.yaml" "$t/p.yml" "$t/play/t.yml" \
-    "$t/.github/workflows/w.yml" "$t/group_vars/all/vault.yml" "$t/a.json" \
-    "$t/o.json" "$t/d/package-lock.json" "$t/a.toml" "$t/.env.example" \
+    "$t/up.mk" "$t/a.yml" "$t/action.yml" "$t/d/action.yaml" "$t/u.yml" \
+    "$t/l.yaml" "$t/p.yml" "$t/play/t.yml" "$t/.github/workflows/w.yml" \
+    "$t/group_vars/all/vault.yml" "$t/a.json" "$t/o.json" \
+    "$t/d/package-lock.json" "$t/a.toml" "$t/.env.example" \
     "$t/d/app.env.example" "$t/.env" "$t/a.js" "$t/a.mjs" "$t/a.css" \
     "$t/a.html" "$t/a.j2" "$t/tsconfig.json" "$t/d/jsconfig.json" \
     "$t/.eslintrc.json" "$t/.devcontainer/devcontainer.json" \
@@ -264,9 +364,14 @@ test_check found-compose 0 $'compose.yaml\nd/docker-compose.yml' '' \
     env -C "$t" "$driver" compose_found
 test_check found-make 0 $'Makefile\nd/GNUmakefile\nmakefile\nup.mk' '' \
     env -C "$t" "$driver" make_found
-yaml='a.yml
+test_check found-action 0 $'action.yml\nd/action.yaml' '' \
+    env -C "$t" "$driver" action_found
+yaml='.github/workflows/w.yml
+a.yml
+action.yml
 compose.override.yml
 compose.yaml
+d/action.yaml
 d/docker-compose.yml'
 test_check found-yaml 0 "$yaml" '' env -C "$t" "$driver" yaml_found
 # So does a search of the repository's own naming each path from ./.
@@ -275,9 +380,39 @@ cat >>"$t/bin/settings" <<'EOF'
 found() { find . -type f \( "$@" \) -print0 | LC_ALL=C sort -z; }
 EOF
 test_check found-yaml-dot 0 "$yaml" '' env -C "$t" "$driver" yaml_found
+# A named workflow or vault set's own files are left out too, and a vault file
+# a named vault_files leaves out is YAML like any other.
+cp -- "$test_tmp/kinds-settings" "$t/bin/settings"
+cat >>"$t/bin/settings" <<'EOF'
+workflow_files() { workflow_found; printf '%s\0' a.yml; }
+vault_files() { printf '%s\0' compose.yaml; }
+EOF
+test_check found-yaml-named 0 $'action.yml\ncompose.override.yml\nd/action.yaml\nd/docker-compose.yml\ngroup_vars/all/vault.yml' \
+    '' env -C "$t" "$driver" yaml_found
 mv -- "$test_tmp/kinds-settings" "$t/bin/settings"
 test_check found-json 0 $'a.json\nd/tsconfig-base.json' '' \
     env -C "$t" "$driver" json_found
+jsonc='.devcontainer/devcontainer.json
+.eslintrc.json
+.vscode/settings.json
+d/.devcontainer.json
+d/.vscode/launch.json
+d/biome.json
+d/jsconfig.json
+d/tsconfig.base.json
+d/turbo.json
+deno.json
+jsconfig.app.json
+tsconfig.json'
+test_check found-jsonc 0 "$jsonc" '' env -C "$t" "$driver" jsonc_found
+# JSON that a named jsonc_files takes is left out too.
+cp -- "$t/bin/settings" "$test_tmp/kinds-settings"
+cat >>"$t/bin/settings" <<'EOF'
+jsonc_files() { printf '%s\0' a.json; }
+EOF
+test_check found-json-jsonc 0 d/tsconfig-base.json '' \
+    env -C "$t" "$driver" json_found
+mv -- "$test_tmp/kinds-settings" "$t/bin/settings"
 test_check found-toml 0 a.toml '' env -C "$t" "$driver" toml_found
 # Terraform's files, as terraform fmt -recursive finds them, none below a dot
 # path.
@@ -378,6 +513,38 @@ for f in md_links_files format_before; do
     printf '# shellcheck shell=bash\n%s() { :; }\n' "$f" >"$t/bin/settings"
     test_check "$f" 1 '' \
         "lint: bin/settings defines $f, which nothing runs; remove it" \
+        env -C "$t" "$driver" echo ran
+done
+
+# A function a runner defines after reading the settings fails the run, naming
+# it, before the caller's own work runs, since it would replace the settings'
+# own unseen.
+for f in main json_values; do
+    t=$(tree "$f")
+    printf '# shellcheck shell=bash\n%s() { :; }\n' "$f" >"$t/bin/settings"
+    test_check "$f" 1 '' \
+        "lint: bin/settings defines $f, which the runners define again; rename it" \
+        env -C "$t" "$driver" echo ran
+done
+
+# workflow_yq_args is yq_args as the settings leave it or unset it, unless they
+# set it, and a setting adding to it fails the run, since it would drop yq_args
+# unseen.
+t=$(tree workflow-yq)
+cat >"$t/bin/settings" <<'EOF'
+# shellcheck shell=bash
+yq_args=(-I4 .)
+args() { printf '%s\0' "${workflow_yq_args[@]}"; }
+EOF
+test_check workflow-yq 0 $'-I4\n.' '' env -C "$t" "$driver" args
+echo 'unset workflow_yq_args' >>"$t/bin/settings"
+test_check workflow-yq-unset 0 $'-I4\n.' '' env -C "$t" "$driver" args
+# shellcheck disable=SC2016 # Code for the settings, not expanded.
+for add in 'workflow_yq_args+=(-I4)' \
+    'workflow_yq_args=(-I4 "${workflow_yq_args[@]}")'; do
+    printf '# shellcheck shell=bash\n%s\n' "$add" >"$t/bin/settings"
+    test_check "workflow-yq $add" 1 '' \
+        'lint: bin/settings adds to workflow_yq_args, set only once it has run; set it whole, as workflow_yq_args=(... "${yq_args[@]}")' \
         env -C "$t" "$driver" echo ran
 done
 

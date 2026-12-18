@@ -106,7 +106,7 @@ Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
 SOURCES
         return
     fi
-    k=$(sed -n 's/^Signed-By: //p' /etc/apt/sources.list.d/debian.sources | head -n 1)
+    k=$(sed -n '/^Signed-By: /{s///p;q;}' /etc/apt/sources.list.d/debian.sources)
     main="" sec=""
     for s in $suites; do
         case $s in
@@ -163,23 +163,28 @@ o="-o APT::Architecture=$arch -o APT::Architectures= -o APT::Architectures::=$ar
 # --error-on=any, since apt otherwise only warns of an index it fails to fetch
 # for a moment, such as the security suite's, and resolves without it.
 apt-get -q --error-on=any $o update >&2
-apt-get -q $o install -s "$@" |
-    sed -n 's/^Inst \([^ ]*\) [^(]*(\([^ ]*\) .*/\1=\2/p' >$d/inst
+# Each tool's output goes to a file before it is parsed, since sh has no
+# pipefail to stop at a tool's failure inside a pipeline.
+apt-get -q $o install -s "$@" >$d/plan
+sed -n 's/^Inst \([^ ]*\) [^(]*(\([^ ]*\) .*/\1=\2/p' $d/plan >$d/inst
 [ -s $d/inst ] || { echo "nothing to install" >&2; exit 1; }
 # A version in two suites is one file, its record repeated.
-apt-cache $o show $(cat $d/inst) | awk '/^Package: / { p = $2 }
-    /^Version: / { v = $2 } /^SHA256: / && !seen[p "=" v]++ { print p "=" v, $2 }' |
-    sort >$d/lock
+apt-cache $o show $(cat $d/inst) >$d/records
+awk '/^Package: / { p = $2 } /^Version: / { v = $2 }
+    /^SHA256: / && !seen[p "=" v]++ { print p "=" v, $2 }' $d/records >$d/pairs
+sort $d/pairs >$d/lock
 [ "$(wc -l <$d/lock)" -eq "$(wc -l <$d/inst)" ] || {
     echo "apt-cache gives no SHA256 for some of: $(cat $d/inst)" >&2
     exit 1
 }
 cat $d/lock
 # Each run a file comes from, apt taking the first source to list a version.
-apt-get -qq $o install --print-uris "$@" | sed -n \
+apt-get -qq $o install --print-uris "$@" >$d/uris
+sed -n \
     -e "s|^'https://snapshot\.debian\.org/archive/\([a-z-]*\)/\([0-9TZ]*\)/.*|run \1 \2|p" \
-    -e "s|^'https://snapshot\.ubuntu\.com/\(ubuntu\)/\([0-9TZ]*\)/.*|run \1 \2|p" |
-    sort -u
+    -e "s|^'https://snapshot\.ubuntu\.com/\(ubuntu\)/\([0-9TZ]*\)/.*|run \1 \2|p" \
+    $d/uris >$d/runs
+sort -u $d/runs
 EOF
 )
 # Run as root in a Fedora image, with ARCH REPOS IDS SPEC... and the rpmdb of
@@ -200,19 +205,28 @@ shift 3
 r=/tmp/root
 mkdir -p $r/usr/lib/sysimage/rpm
 cat >$r/usr/lib/sysimage/rpm/rpmdb.sqlite
+# Each tool's output goes to a variable or file before it is used, since sh
+# has no pipefail, and a failure inside a command's arguments stops nothing.
+release=$(rpm -E %fedora)
 dnf install -y -q --installroot=$r --use-host-config --forcearch="$arch" \
-    --releasever="$(rpm -E %fedora)" --setopt=reposdir=/tmp/repos $repo \
+    --releasever="$release" --setopt=reposdir=/tmp/repos $repo \
     --setopt=install_weak_deps=False --store=/tmp/st \
     "$@" >&2
 cd /tmp/st/packages
-# A key the image does not trust reads "SIGNATURES NOT OK".
-rpm -K -- *.rpm | awk '!/: digests signatures OK$/ { print > "/dev/stderr"; bad = 1 }
-    END { exit bad }'
+# A key the image does not trust reads "SIGNATURES NOT OK", shown before rpm's
+# failure stops the run.
+checked=0
+rpm -K -- *.rpm >/tmp/checked || checked=$?
+awk '!/: digests signatures OK$/ { print > "/dev/stderr"; bad = 1 }
+    END { exit bad }' /tmp/checked
+[ $checked -eq 0 ] || exit $checked
 for f in *.rpm; do
-    printf '%s %s\n' "$(rpm -qp --qf \
-        '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}' -- "$f")" \
-        "$(sha256sum <"$f" | cut -d ' ' -f 1)"
-done | sort
+    nevra=$(rpm -qp --qf \
+        '%{NAME}-%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}' -- "$f")
+    sum=$(sha256sum <"$f")
+    printf '%s %s\n' "$nevra" "${sum%% *}"
+done >/tmp/lock
+sort /tmp/lock
 EOF
 )
 

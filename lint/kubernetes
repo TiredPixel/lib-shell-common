@@ -16,6 +16,22 @@ builtin='/opt/kube-schemas/{{.ResourceKind}}{{.KindSuffix}}.json'
 if [ $# -eq 0 ]; then
     set -- -strict -schema-location "$custom" -schema-location "$builtin"
 fi
+
+# Fails unless an argument after $2 gives flag -$1, in any form Go's flags take,
+# such as --strict or -strict=false, naming $2 as the opt-out: each ARG replaces
+# every default, so ARGs without -strict pass a duplicated key, and without
+# -schema-location fetch the schemas over the network, either unseen.
+need() {
+    local arg
+    for arg in "${@:3}"; do
+        [[ $arg =~ ^--?$1(=|$) ]] && return
+    done
+    echo "$prog: no -$1 among the arguments; give it, or $2" >&2
+    exit 1
+}
+need strict '-strict=false to pass a duplicated key' "$@"
+need schema-location \
+    '-schema-location default to fetch the schemas over the network' "$@"
 invalid=0
 
 mapfile -d '' paths

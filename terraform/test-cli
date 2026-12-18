@@ -20,4 +20,21 @@ fi
 # moves a provider.
 module_init -backend=false -input=false -lockfile=readonly
 terraform validate
-terraform test
+# Validate passes a configuration whose only diagnostics are warnings, such as a
+# provider's deprecations, which the run above shows.
+terraform validate -json | jq -e '.warning_count == 0' >/dev/null
+if [ "${TERRAFORM_TEST-1}" != 0 ]; then
+    # Terraform passes a run that tests nothing, finding no test file wherever
+    # TF_CLI_ARGS_test points -test-directory, or only files with no run block,
+    # so its output, passed on whole, fails the run where it sums up 0 passed,
+    # 0 failed.
+    terraform test | awk '{ print; fflush() }
+        /(^|[^0-9])0 passed, 0 failed/ { none = 1 }
+        END {
+            if (none) {
+                print "terraform/test-cli: terraform test ran no test" \
+                    > "/dev/stderr"
+                exit 1
+            }
+        }'
+fi

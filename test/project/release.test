@@ -124,6 +124,25 @@ git -C "$w/app" tag 1.1
 run --check latest
 expect_refused released-check 'project/release --check latest 1.1'
 
+# With no TAG, each project's tags are fetched from its own remote first, so a
+# HEAD released from another clone is refused, and the tag chosen follows a
+# release this clone lacks, here a project's.
+fixture
+git -C "$w/app" tag 2.0
+git -C "$w/app" push -q origin 2.0
+git -C "$w/app" tag -d 2.0 >/dev/null
+run latest
+expect_refused released-elsewhere 'project/release latest 2.0'
+
+fixture
+git -C "$w/app" tag 1.1 HEAD~
+git -C "$w/lib.up" tag 1.5 HEAD~
+git -C "$w/lib.up" push -q origin 1.5
+run --check latest
+expect fetched-next status "$rc" 0
+grep -qxF 'project/release: checking 1.6' "$w/err" ||
+    test_fail fetched-next "stderr lacks the tag: $(output)"
+
 # A release stopped part-way, here by a lock on lib's 1.2, has tagged app first,
 # so one given no TAG names the tag, and running again with it finishes.
 fixture

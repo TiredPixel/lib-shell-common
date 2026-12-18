@@ -27,7 +27,8 @@ esac'
 # 1a2b3c4, with status FAKE_STATUS, or the real git's where REAL_STATUS is set,
 # and described as FAKE_DESCRIBE, its latest annotated tag being FAKE_RELEASE;
 # where that is empty, both fail as with no annotated tag. Its tags are the
-# lines of FAKE_TAGS. Every path but FAKE_UNTRACKED is tracked.
+# lines of FAKE_TAGS. Every path but FAKE_UNTRACKED is tracked. The clone is not
+# shallow.
 # shellcheck disable=SC2016 # The fake expands it.
 test_stub git 'case $* in
 *status*)
@@ -43,6 +44,7 @@ test_stub git 'case $* in
     done
     ;;
 "rev-parse --abbrev-ref HEAD") echo "$FAKE_BRANCH" ;;
+"rev-parse --is-shallow-repository") echo false ;;
 "rev-parse --short HEAD" | "describe --always") echo 1a2b3c4 ;;
 describe*)
     if [ -z "$FAKE_RELEASE" ]; then
@@ -62,6 +64,8 @@ esac'
 
 mkdir -- "$test_tmp/project" "$test_tmp/project/sub"
 echo r/x >"$test_tmp/project/.dockerrepo"
+echo '**/.*' >"$test_tmp/project/.dockerignore"
+cp -- "$test_tmp/project/.dockerignore" "$test_tmp/project/sub/"
 : >"$test_tmp/project/Dockerfile"
 : >"$test_tmp/project/sub/Dockerfile"
 : >"$test_tmp/project/sub/app.Dockerfile"
@@ -218,6 +222,13 @@ check untracked-file 1 a/b 1.2 1.2 "" FAKE_UNTRACKED="$project/sub/app.Dockerfil
 opts=(--context sub)
 want_err="docker/build-tags: refusing to push, since git tracks nothing at $project/sub"
 check untracked-context 1 a/b 1.2 1.2 "" FAKE_UNTRACKED="$project/sub"
+
+# Its ignore file keeps out every dot path, as docker/build's test checks in
+# full.
+echo /tmp/ >sub/.dockerignore
+want_err="docker/build-tags: refusing to push, since the ignore file sub/.dockerignore has no **/.* line (lib-shell-common README, Building and Pushing Images)"
+check ignore-no-dots 1 a/b 1.2 1.2 ""
+echo '**/.*' >sub/.dockerignore
 
 # Options name the Dockerfile, context, image repository, cache stages and
 # IMAGE_SOURCE; without --file, docker finds the context's Dockerfile.

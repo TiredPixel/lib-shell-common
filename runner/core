@@ -9,6 +9,8 @@ prog=${0##*/}
 settings=$(dirname "$0")/settings
 lib=$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")
 failed=()
+# Set within the job check runs a command in.
+check_job=
 
 # shellcheck source=../shell/collect
 source "$lib/shell/collect"
@@ -72,11 +74,12 @@ yq_unsorted_args=("$yq_restyle")
 # shellcheck disable=SC2034 # Read by the scripts that source this file.
 yamllint_args=(--strict)
 # yamllint's defaults, save one space before an inline comment, as yq writes it;
-# given only where the repository keeps no config of its own at its root, since
-# -d makes yamllint ignore one.
+# given only where the repository keeps no config of its own at its root, and,
+# below, YAMLLINT_CONFIG_FILE names none, since -d makes yamllint ignore either.
+yamllint_default=(-d
+    '{extends: default, rules: {comments: {min-spaces-from-content: 1}}}')
 if [ ! -f .yamllint ] && [ ! -f .yamllint.yaml ] && [ ! -f .yamllint.yml ]; then
-    yamllint_args+=(-d
-        '{extends: default, rules: {comments: {min-spaces-from-content: 1}}}')
+    yamllint_args+=("${yamllint_default[@]}")
 fi
 # GitHub documents concurrency's queue key, which the review template
 # github/review.yml sets, but the actionlint the Dockerfile pins rejects it
@@ -119,8 +122,8 @@ kubeconform_args=()
 # shellcheck disable=SC2034 # Read by the scripts that source this file.
 ansible_lint_args=(--strict --exclude lib/ --exclude 'group_vars/*/*vault.yml')
 # An unbound namespace prefix fails, and every file not well-formed is reported,
-# not only the first. xmlwf, since Debian's xmllint --noout exits 0 on a
-# namespace error.
+# not only the first. xmlwf, since xmllint --noout exits 0 on a namespace
+# error.
 # shellcheck disable=SC2034 # Read by the scripts that source this file.
 xmlwf_args=(-n -k)
 # The checks that check skips, each word the name of one, such as hadolint.
@@ -179,6 +182,95 @@ in_tree() {
     [ -z "$bad" ] || exit 1
 }
 
+# Whether directory $1, /sys/class/net in bin/format, lists no network device
+# but lo, naming each other: a formatter can read anything mounted, so its
+# container has no network to send it out through. A missing $1 rules out no
+# network, so fails too.
+offline() {
+    local -a devices
+    local device bad=
+
+    if [ ! -d "$1" ]; then
+        echo "$prog: $1 is missing, so no network is ruled out" >&2
+        return 1
+    fi
+    collect devices --may-be-empty files_sorted "$1" -mindepth 1 -maxdepth 1
+    for device in "${devices[@]}"; do
+        device=${device##*/}
+        if [ "$device" != lo ]; then
+            echo "$prog: network device $device found;" \
+                'give the Compose service network_mode: none' >&2
+            bad=1
+        fi
+    done
+    [ -z "$bad" ]
+}
+
+# Whether each make file the searches find, and each in lib/ and each submodule,
+# since the host's make includes upgrade.mk from lib/, is read-only where a host
+# mount holds it, as mountinfo file $1, /proc/self/mountinfo in bin/format,
+# tells, naming each that is not with the Compose volume that mounts it so: a
+# formatter can write anything mounted, and the host's next make runs a make
+# file. A file whose deepest mount is the container's root, which holds the
+# image's copy, a tmpfs, or a Docker volume never reaches the host.
+makes_read_only() {
+    local root from point options rest path sub real i best bad=
+    local -a subs kept=() makes points=() host=()
+
+    root=$(pwd -P)
+    collect subs --may-be-empty submodules
+    for path in "${skip_paths[@]}"; do
+        path=${path%/}
+        for sub in lib "${subs[@]}"; do
+            [ "$path" != "${sub%/}" ] || continue 2
+        done
+        kept+=("$path")
+    done
+    # Local, so that found leaves out only the paths kept.
+    local -a skip_paths=("${kept[@]}")
+    collect makes --may-be-empty found -name GNUmakefile -o -name makefile \
+        -o -name Makefile -o -name '*.mk'
+    # The kernel writes a space, tab, newline, or backslash in a mount point as
+    # an octal escape, and ends the optional fields after the options with -.
+    while read -r _ _ _ from point options rest; do
+        point=${point//\\040/ }
+        point=${point//\\011/$'\t'}
+        point=${point//\\012/$'\n'}
+        point=${point//\\134/\\}
+        rest=" $rest"
+        rest=${rest#* - }
+        points+=("$point")
+        # Docker and Podman keep each volume, named or anonymous, in
+        # volumes/NAME/_data, which the mount's root in its filesystem names.
+        if [ "$point" != / ] && [[ ,$options, == *,rw,* ]] &&
+            [ "${rest%% *}" != tmpfs ] &&
+            [[ ! $from =~ /volumes/[^/]+/_data(/|$) ]]; then
+            host+=(1)
+        else
+            host+=('')
+        fi
+    done <"$1" || return
+    for path in "${makes[@]}"; do
+        real=$root/$path
+        best=
+        # The last of the deepest, since a later mount on a point hides one
+        # before it.
+        for i in "${!points[@]}"; do
+            point=${points[i]}
+            if { [ "$real" = "$point" ] || [[ $real == "${point%/}"/* ]]; } &&
+                { [ -z "$best" ] || [ ${#point} -ge ${#points[best]} ]; }; then
+                best=$i
+            fi
+        done
+        if [ -n "$best" ] && [ -n "${host[best]}" ]; then
+            echo "$prog: make file $path is writable through a host mount;" \
+                "mount it again read-only: - ./$path:$real:ro" >&2
+            bad=1
+        fi
+    done
+    [ -z "$bad" ]
+}
+
 # Prints a heading through the printf format $1 and the arguments after it,
 # after a blank line, so what the pass before it printed never runs into it.
 say() {
@@ -192,12 +284,27 @@ skipped() {
 }
 
 # Records pass $1 as failed, once, where the command after it fails, so every
-# pass runs; runs nothing where skip_checks names it.
+# pass runs; runs nothing where skip_checks names it. The command runs as a
+# background job, since errexit is off in a command left of ||, so a function's
+# first failing step fails it; with SIGINT and SIGQUIT restored, which bash
+# ignores in such a job, so an interrupt still stops it; and on the caller's
+# stdin, which bash may swap for /dev/null. A check inside such a job would
+# record its failure in the job's subshell alone, so there it ends the job,
+# failing the check it runs in.
 check() {
     local name=$1
     shift
     skipped "$name" && return
-    "$@" || [[ " ${failed[*]} " == *" $name "* ]] || failed+=("$name")
+    {
+        trap - INT QUIT
+        # shellcheck disable=SC2030 # For a check within the job alone.
+        check_job=1
+        "$@"
+    } <&0 &
+    wait $! && return
+    # shellcheck disable=SC2031 # Set within a job, so it names one.
+    [ -z "$check_job" ] || exit 1
+    [[ " ${failed[*]} " == *" $name "* ]] || failed+=("$name")
 }
 
 finish() {
@@ -247,7 +354,7 @@ files_shebang() {
     done
 }
 
-workflow_files_found() {
+workflow_found() {
     local dir
 
     for dir in .github/workflows.new .github/workflows; do
@@ -258,16 +365,10 @@ workflow_files_found() {
     done
 }
 
-# An override extends the default by calling workflow_files_found.
-workflow_files() {
-    workflow_files_found
-}
-
 # Each group_vars/*/*vault.yml, the vault files ansible_lint_args leaves out,
-# which bin/lint checks are encrypted, a linked group_vars/ or group directory
-# searched too, as the glob searches it; none where there is no group_vars/,
-# which find would fail on.
-vault_files() {
+# a linked group_vars/ or group directory searched too, as the glob searches it;
+# none where there is no group_vars/, which find would fail on.
+vault_found() {
     if [ -d group_vars ]; then
         files_sorted -L group_vars -mindepth 2 -maxdepth 2 -name '*vault.yml'
     fi
@@ -369,6 +470,45 @@ less_named() {
     done
 }
 
+# Fails, naming each, where the .mdformat.toml mdformat reads for a file given,
+# the nearest above it, sets wrap, which --wrap in mdformat_args overrides
+# unseen, or, where mdformat_args holds no --wrap, sets none, so mdformat takes
+# its own default, keep, passing any wrapping.
+mdformat_config() {
+    local -A seen=()
+    local arg path dir config set wrap='' bad=0
+
+    for arg in "${mdformat_args[@]}"; do
+        [[ $arg != --wrap && $arg != --wrap=* ]] || wrap=1
+    done
+    for path in "$@"; do
+        config=
+        dir=$path
+        while [ -z "$config" ] && [[ $dir == */* ]]; do
+            dir=${dir%/*}
+            [ ! -f "$dir/.mdformat.toml" ] || config=$dir/.mdformat.toml
+        done
+        [ -n "$config" ] || [ ! -f .mdformat.toml ] || config=.mdformat.toml
+        if [ -z "$config" ] || [ -n "${seen[$config]-}" ]; then
+            continue
+        fi
+        seen[$config]=1
+        set=$(python3 -P -W error -c 'import sys, tomllib
+with open(sys.argv[1], "rb") as f:
+    print("wrap" in tomllib.load(f))' "$config")
+        if [ -n "$wrap" ] && [ "$set" = True ]; then
+            echo "$prog: $config sets wrap, which --wrap in mdformat_args" \
+                'overrides' >&2
+            bad=1
+        elif [ -z "$wrap" ] && [ "$set" = False ]; then
+            echo "$prog: $config sets no wrap, so mdformat keeps any wrapping;" \
+                'set wrap = "no" or "keep"' >&2
+            bad=1
+        fi
+    done
+    return "$bad"
+}
+
 # The searches a set may call, as yaml_files() { yaml_found; }, finding its
 # files across the tree.
 
@@ -411,29 +551,43 @@ make_found() {
 
 # Less the workflows, which their own pass checks; the YAML of the sets that
 # keep its keys in their own order or check it with yamllint alone; the Ansible,
-# whose key order ansible-lint checks; and the vault files, which are encrypted.
-# None where ansible_files names nothing, which gives ansible-lint the whole
-# tree.
+# whose key order ansible-lint checks; and the vault files, which are encrypted,
+# those vault_found finds where vault_files goes unnamed, so that bin/format
+# never rewrites one. None where ansible_files names nothing, which gives
+# ansible-lint the whole tree.
 yaml_found() {
     local -a ansible
+    local vault=vault_files
 
     if defines ansible_files; then
         collect ansible --may-be-empty ansible_files
         [ ${#ansible[@]} -gt 0 ] || return 0
     fi
+    defines vault_files || vault=vault_found
     found -name '*.yml' -o -name '*.yaml' | less_named workflow_files \
-        yaml_unsorted_files yaml_lint_files ansible_files vault_files
+        yaml_unsorted_files yaml_lint_files ansible_files "$vault"
+}
+
+# The names GitHub reads an action's metadata from.
+action_found() {
+    found -name action.yml -o -name action.yaml
 }
 
 # Not package-lock.json, which npm writes whole, nor the JSON allowing comments,
-# which jq refuses, nor the JSON whose keys keep their own order.
+# which jsonc_found finds and jsonc_files names, nor the JSON whose keys keep
+# their own order.
 json_found() {
-    found -name '*.json' ! -name package-lock.json ! -name tsconfig.json \
-        ! -name 'tsconfig.*.json' ! -name jsconfig.json \
-        ! -name 'jsconfig.*.json' ! -name .eslintrc.json \
-        ! -name devcontainer.json ! -name .devcontainer.json ! -name deno.json \
-        ! -name biome.json ! -name turbo.json ! -path '*/.vscode/*.json' |
-        less_named json_ordered_files
+    found -name '*.json' ! -name package-lock.json |
+        less_named json_ordered_files jsonc_files jsonc_found
+}
+
+# The JSON whose tools allow comments in it, which jq refuses.
+jsonc_found() {
+    found -name tsconfig.json -o -name 'tsconfig.*.json' \
+        -o -name jsconfig.json -o -name 'jsconfig.*.json' \
+        -o -name .eslintrc.json -o -name devcontainer.json \
+        -o -name .devcontainer.json -o -name deno.json -o -name biome.json \
+        -o -name turbo.json -o -path '*/.vscode/*.json'
 }
 
 toml_found() {
@@ -476,15 +630,43 @@ jinja_found() {
     found -name '*.j2'
 }
 
+# The yq arguments for workflow_files: a placeholder while the settings run,
+# which gives way below to yq_args as they leave it, so a change to yq_args
+# reaches the workflows too.
+workflow_yq_args=('<yq_args, once the settings have run>')
+
 # shellcheck source=/dev/null # An override would mark its default unreachable.
 source "$settings"
 
-# The yq arguments for workflow_files: where the settings leave them unset,
-# yq_args as the settings leave it, so a change to yq_args reaches the workflows
-# too.
-if ! declare -p workflow_yq_args >/dev/null 2>&1; then
+# Unset by the settings, it gives way to yq_args too.
+declare -p workflow_yq_args >/dev/null 2>&1 ||
+    workflow_yq_args=('<yq_args, once the settings have run>')
+if [ ${#workflow_yq_args[@]} -eq 1 ] &&
+    [ "${workflow_yq_args[0]}" = '<yq_args, once the settings have run>' ]; then
     # shellcheck disable=SC2034 # Read by the scripts that source this file.
     workflow_yq_args=("${yq_args[@]}")
+fi
+# The placeholder among other words: the settings added to it, which would drop
+# yq_args from the workflows unseen.
+for f in "${workflow_yq_args[@]}"; do
+    if [ "$f" = '<yq_args, once the settings have run>' ]; then
+        # shellcheck disable=SC2016 # Code for the settings, not expanded.
+        echo "$prog: $settings adds to workflow_yq_args, set only once it has" \
+            'run; set it whole, as workflow_yq_args=(... "${yq_args[@]}")' >&2
+        exit 1
+    fi
+done
+
+# The default -d gives way to the config YAMLLINT_CONFIG_FILE names, checked
+# here since the settings may export it.
+if [ -n "$(printenv YAMLLINT_CONFIG_FILE)" ]; then
+    for f in "${!yamllint_args[@]}"; do
+        if [ "${yamllint_args[f]-}" = -d ] &&
+            [ "${yamllint_args[f + 1]-}" = "${yamllint_default[1]}" ]; then
+            unset 'yamllint_args[f]' 'yamllint_args[f + 1]'
+        fi
+    done
+    yamllint_args=("${yamllint_args[@]}")
 fi
 
 # A repository defining either expects a link check or a hook the library does
@@ -492,6 +674,19 @@ fi
 for f in md_links_files format_before; do
     if defines "$f"; then
         echo "$prog: $settings defines $f, which nothing runs; remove it" >&2
+        exit 1
+    fi
+done
+
+# The functions the runners define after reading the settings, each replacing
+# one of the same name there unseen, so the run fails until the settings rename
+# it.
+for f in unrepeated unmisread terraform_fmt main misread_keys actionlint_in \
+    vault_unnamed semistandard_strict compose_config json_values \
+    upgrade_include taplo_lint review_form review_copy; do
+    if defines "$f"; then
+        echo "$prog: $settings defines $f, which the runners define again;" \
+            'rename it' >&2
         exit 1
     fi
 done

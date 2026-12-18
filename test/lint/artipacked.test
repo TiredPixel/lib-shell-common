@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+#
+# Runs lint/artipacked, and the real zizmor, on workflows in a scratch dir.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+root=$(readlink -f "$(dirname "$0")/../..")
+# shellcheck source=testing/harness
+source "$root/testing/harness"
+
+script=$root/lint/artipacked
+cd -- "$test_tmp"
+checkout=actions/checkout@$(printf '%040d' 0)
+
+# A checkout keeping no credential passes, as does one suppressing the audit
+# with zizmor's comment; a finding of another audit is no concern of this one.
+cat >kept.yml <<EOF
+on: push
+permissions: {}
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: $checkout
+        with:
+          persist-credentials: false
+      - uses: $checkout # zizmor: ignore[artipacked]
+      - run: echo \${{ github.event.head_commit.message }}
+EOF
+test_check kept 0 '' '' "$script" kept.yml
+
+# Each checkout leaving its token behind is named, in every file, in zizmor's
+# order.
+cat >left.yml <<EOF
+on: push
+permissions: {}
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: $checkout
+EOF
+cp left.yml 'left too.yml'
+found=': credential persistence through GitHub Actions artifacts: does not set persist-credentials: false'
+test_check left 1 "left too.yml:7$found
+left.yml:7$found" \
+    "lint/artipacked: set persist-credentials: false on each checkout named, or, where a later step needs its token, put # zizmor: ignore[artipacked] on its uses: line" \
+    "$script" kept.yml left.yml 'left too.yml'
+
+# A file zizmor cannot read fails the run, unlike zizmor's own default.
+printf 'on: push\njobs: 3\n' >invalid.yml
+rc=0
+"$script" invalid.yml left.yml >"$test_tmp/out" 2>"$test_tmp/err" || rc=$?
+if [ "$rc" != 1 ] || [ -s "$test_tmp/out" ]; then
+    test_fail invalid "exit $rc: $(<"$test_tmp/out") $(<"$test_tmp/err")"
+fi
+
+test_usage usage "lint/artipacked FILE..." "$script"
+
+test_finish

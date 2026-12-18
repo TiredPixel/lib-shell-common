@@ -85,6 +85,10 @@ mklib() {
             >"$w/lib.up/$fake"
         chmod +x "$w/lib.up/$fake"
     done
+    # upgrade-pull also logs the holds upgrade.mk passes it.
+    # shellcheck disable=SC2016 # The fake expands it.
+    printf '#!/bin/sh\necho project/upgrade-pull "$@" "upgrade_hold=$upgrade_hold" >>%s\n' \
+        "$w/calls" >"$w/lib.up/project/upgrade-pull"
     : >"$w/calls"
     mkdir "$w/lib.up/terraform"
     printf '#!/bin/sh\necho lock >.terraform.lock.hcl\n' \
@@ -118,6 +122,22 @@ for url in http://127.0.0.1:9/lib git://127.0.0.1:9/lib ftp://127.0.0.1:9/lib; d
     grep -qF "transport '${url%%:*}' not allowed" "$test_tmp/out" ||
         test_fail "fresh $url" "not refused: $(<"$test_tmp/out")"
 done
+
+# make refuses the README's block, or its include alone, placed before the
+# Makefile's first target, running nothing.
+cp "$w/app/Makefile" "$test_tmp/Makefile"
+: >"$w/calls"
+for first in lib/shell-common/upgrade.mk: 'include lib/shell-common/upgrade.mk'; do
+    awk -v first="$first" '$0 == first { found = 1 } found' "$test_tmp/Makefile" \
+        >"$w/app/Makefile"
+    if make -s -C "$w/app" >"$test_tmp/out" 2>&1; then
+        test_fail "first $first" "make passed"
+    fi
+    grep -qF "*** Included before the Makefile's first target" \
+        "$test_tmp/out" || test_fail "first $first" "printed $(<"$test_tmp/out")"
+    called "first $first"
+done
+cp "$test_tmp/Makefile" "$w/app/Makefile"
 
 # upgrade-pre passes over a submodule a sweep has moved, then moves the library.
 upcommit lib on
@@ -173,6 +193,25 @@ ok step "$w/app" upgrade
 called step 'project/submodule-upgrade lib/shell-common' \
     'docker/upgrade Dockerfile'
 
+# upgrade-post refuses, before building, a build, format, or test target that
+# is not phony where a path of that name is at the root, which make would take
+# as up to date, keeping the mark, but takes one declared phony.
+mkdir "$w/app/test"
+ok not-phony "$w/app" upgrade-pre
+if make -s -C "$w/app" upgrade-post >"$test_tmp/out" 2>&1; then
+    test_fail not-phony "upgrade-post passed"
+fi
+grep -qxF "upgrade-post: test: a path of that name is at the root and the \
+target is not phony, so make would take it as up to date; add test to .PHONY" \
+    "$test_tmp/out" || test_fail not-phony "printed $(<"$test_tmp/out")"
+[ -e "$w/app/.git/lib-shell-common/upgrading" ] ||
+    test_fail not-phony "the mark is gone"
+echo '.PHONY: build format test' >>"$w/app/Makefile"
+ok not-phony "$w/app" upgrade-post
+called not-phony 'project/submodule-upgrade lib/shell-common'
+git -C "$w/app" reset -q --hard HEAD~
+rmdir "$w/app/test"
+
 # upgrade-pin re-pins Dockerfile and each workflow by default, and nothing where
 # UPGRADE_PIN_ARGS is empty.
 mkdir -p "$w/app/.github/workflows"
@@ -183,6 +222,39 @@ called pin \
 ok no-pin "$w/app" upgrade-pin UPGRADE_PIN_ARGS=
 called no-pin
 rm -r "$w/app/.github"
+
+# upgrade-pin refuses, before re-pinning anything, a tracked file holding a
+# # TRACK line that neither UPGRADE_PIN_ARGS nor UPGRADE_PIN_SKIP names, but
+# takes one either names, with or without a leading ./, and checks nothing
+# where UPGRADE_PIN_ARGS is empty.
+echo '# TRACK FROM docker.io/library/debian:13' >"$w/app/app.Dockerfile"
+git -C "$w/app" add app.Dockerfile
+git -C "$w/app" commit -q -m app.Dockerfile
+if make -s -C "$w/app" upgrade-pin >"$test_tmp/out" 2>&1; then
+    test_fail pin-unnamed "upgrade-pin passed"
+fi
+grep -qF 'upgrade-pin: app.Dockerfile: holds a # TRACK line' "$test_tmp/out" ||
+    test_fail pin-unnamed "printed $(<"$test_tmp/out")"
+called pin-unnamed
+ok pin-skipped "$w/app" upgrade-pin UPGRADE_PIN_SKIP=./app.Dockerfile
+called pin-skipped 'docker/upgrade Dockerfile'
+ok pin-named "$w/app" upgrade-pin 'UPGRADE_PIN_ARGS=Dockerfile app.Dockerfile'
+called pin-named 'docker/upgrade Dockerfile app.Dockerfile'
+ok no-pin-unnamed "$w/app" upgrade-pin UPGRADE_PIN_ARGS=
+called no-pin-unnamed
+git -C "$w/app" rm -q app.Dockerfile
+git -C "$w/app" commit -q -m 'no app.Dockerfile'
+
+# It checks no file a submodule tracks, even where the user sets
+# submodule.recurse.
+echo '# TRACK FROM docker.io/library/debian:13' \
+    >"$w/app/lib/shell-common/Dockerfile"
+git -C "$w/app/lib/shell-common" add Dockerfile
+git -C "$w/app/lib/shell-common" commit -q -m Dockerfile
+GIT_CONFIG_COUNT=6 GIT_CONFIG_KEY_5=submodule.recurse GIT_CONFIG_VALUE_5=true \
+    ok pin-submodule "$w/app" upgrade-pin
+called pin-submodule 'docker/upgrade Dockerfile'
+git -C "$w/app/lib/shell-common" reset -q --hard HEAD~
 
 # upgrade-workflows-propose moves a workflow's change into a proposal, which
 # upgrade-post commits, leaving the workflow as it was.
@@ -219,7 +291,8 @@ makefile "$w/multi" 'include lib/shell-common/upgrade.mk' 'projects-upgrade:'
 # upgrade-pre and before the re-pinning.
 : >"$w/calls"
 ok sweep "$w/multi" upgrade UPGRADE_HOLD=lib/shell-common
-called sweep 'project/upgrade-pull --hold lib/shell-common' \
+called sweep \
+    'project/upgrade-pull --hold lib/shell-common upgrade_hold=lib/shell-common' \
     'project/each-without-project make upgrade' \
     'project/each-without-project make build' 'project/start --pull' \
     'project/stop' 'docker/upgrade Dockerfile'
@@ -310,12 +383,26 @@ ok moved-sub "$w/app" upgrade-discard
 git -C "$w/app" submodule update -q --recursive
 git -C "$w/app/ext/deep/core" commit -q --allow-empty -m moved
 refused moved-nested "$w/app"
-# ext is named as git takes it, with a leading ./ and trailing /.
-spelt=('UPGRADE_SUBMODULES=lib/shell-common ./ext/' UPGRADE_HOLD=./ext/)
+# ext is named as git takes it, with a leading ./ and trailing /, and held as
+# git spells it.
+spelt=('UPGRADE_SUBMODULES=lib/shell-common ./ext/' UPGRADE_HOLD=ext)
+: >"$w/calls"
 ok moved-nested-named "$w/app" upgrade-pre "${spelt[@]}"
 [ "$(head_of "$w/app/ext/deep/core")" = "$(recorded "$w/app/ext/deep" core)" ] ||
     test_fail moved-nested-named "core is not checked out"
+called moved-nested-named 'project/submodule-upgrade lib/shell-common'
 ok moved-nested-named "$w/app" upgrade-discard "${spelt[@]}"
+
+# upgrade-pre refuses a hold that is not a checked-out submodule's root, written
+# exactly from the top, so a mistyped one holds nothing back unseen, but takes a
+# nested one.
+for hold in ./ext ext/ . ext/f missing; do
+    refused "hold-$hold" "$w/app" "UPGRADE_HOLD=$hold"
+    grep -qF "upgrade-pre: $hold: not a checked-out submodule" \
+        "$test_tmp/out" || test_fail "hold-$hold" "printed $(<"$test_tmp/out")"
+done
+ok hold-nested "$w/app" upgrade-pre UPGRADE_HOLD=ext/deep/core
+ok hold-nested "$w/app" upgrade-discard
 # Inside ext, named, git status passes over core's commit, so git diff --cached
 # alone refuses the staged pointer.
 git -C "$w/app/ext/deep/core" commit -q --allow-empty -m moved

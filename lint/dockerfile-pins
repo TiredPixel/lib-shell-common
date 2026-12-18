@@ -4,7 +4,10 @@
 # which its registry can change under it: a FROM, COPY --from= or RUN
 # --mount=...from= naming neither scratch, an earlier stage nor an image by
 # @sha256: digest. Also names each # syntax= line naming its frontend image,
-# which runs the build, other than by digest. Fails where it names any.
+# which runs the build, other than by digest, and each # syntax=, # check= or
+# # escape= parser directive below a line other than one, a leading #! line
+# aside, since BuildKit reads it there as a plain comment. Fails where it names
+# any.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -21,7 +24,19 @@ awk '
             bad = 1
         }
     }
-    FNR == 1 { split("", stage) }
+    FNR == 1 { split("", stage); top = 1 }
+    {
+        directive = tolower($0)
+        if (!match(directive, /^[ \t]*#[ \t]*(syntax|check|escape)[ \t]*=/)) {
+            if (FNR > 1 || $0 !~ /^#!/) top = 0
+        } else if (!top) {
+            directive = substr(directive, RSTART, RLENGTH)
+            gsub(/[ \t#=]/, "", directive)
+            print FILENAME ":" FNR ": # " directive "= is below the top," \
+                " where BuildKit reads it as a comment"
+            bad = 1
+        }
+    }
     tolower($0) ~ /^[ \t]*#[ \t]*syntax[ \t]*=/ && $0 !~ /@sha256:/ {
         print FILENAME ":" FNR ": # syntax= runs a frontend image" \
             " not pinned by digest"

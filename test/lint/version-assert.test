@@ -26,6 +26,11 @@ check parts-2 14.655 --parts 2
 check parts-3 14.655.4 --parts 3
 check placeholder refused 0.0
 check placeholder-3 refused 0.0.0 --parts 3
+# Every spelling of the placeholder derives build number 0.
+check placeholder-zeros refused 00.000
+check placeholder-zeros-3 refused 0.00.000 --parts 3
+check zero-major 0.1
+check zero-major-3 00.0.01 --parts 3
 check describe refused 14.654.4-gdd8f39ac
 check two-of-3 refused 14.655 --parts 3
 check largest 209999.9999

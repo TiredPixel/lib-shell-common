@@ -18,8 +18,13 @@ source "$root/test/helpers"
 script=bin/format
 
 test_runner_args
-test_runner_fakes dockerfmt taplo mdformat dotenv-linter ruff semistandard \
-    prettier extra
+test_runner_fakes dockerfmt taplo mdformat ruff semistandard prettier extra
+# Unset, as outside this library's image, which sets it. dotenv-linter fails
+# unless it is true, or what FAKE_SKIP_UPDATES names.
+unset DOTENV_LINTER_SKIP_UPDATES
+# shellcheck disable=SC2016 # The fake expands it.
+test_runner_fake dotenv-linter \
+    '[ "${DOTENV_LINTER_SKIP_UPDATES-unset}" = "${FAKE_SKIP_UPDATES-true}" ]'
 # Passed to ansible-lint in every tree but one setting ansible_lint_args.
 ansible_defaults='--strict --exclude lib/ --exclude group_vars/\*/\*vault.yml'
 # shellcheck disable=SC2016 # The fake expands it.
@@ -43,7 +48,21 @@ fi
 '"$rewrite"
 done
 
-t=$(test_runner_tree full)
+# The sandbox checks passing, so that each case but the sandbox cases runs alike
+# wherever the test runs, whatever network devices and mounts it has.
+sandbox_passes='offline() { :; }
+makes_read_only() { :; }'
+
+# Makes a tree as test_runner_tree does, the sandbox checks passing.
+format_tree() {
+    local t
+
+    t=$(test_runner_tree "$1")
+    echo "$sandbox_passes" >>"$t/bin/settings"
+    echo "$t"
+}
+
+t=$(format_tree full)
 cat >>"$t/bin/settings" <<'EOF'
 shell_files() { printf '%s\0' s.sh; }
 envrc_files() { printf '%s\0' .envrc; }
@@ -52,6 +71,7 @@ yaml_files() { printf '%s\0' a.yml; }
 yaml_unsorted_files() { printf '%s\0' u.yml; }
 json_files() { printf '%s\0' a.json; }
 json_ordered_files() { printf '%s\0' o.json; }
+jsonc_files() { printf '%s\0' tsconfig.json; }
 toml_files() { printf '%s\0' a.toml; }
 hcl_files() { printf '%s\0' a.tf .tflint.hcl; }
 md_files() { printf '%s\0' README.md; }
@@ -87,6 +107,8 @@ format: formatting 1 JSON file(s)
 
 format: formatting 1 ordered JSON file(s)
 
+format: formatting 1 JSON file(s) with comments
+
 format: formatting 1 TOML file(s)
 
 format: formatting 2 Terraform file(s)
@@ -105,9 +127,9 @@ format: formatting 1 HTML file(s)
 
 format: formatting Ansible'
 
-passes=(shfmt shfmt dockerfmt yq yq yq yq yq yq yq yq yq jq jq jq jq taplo
-    terraform terraform mdformat dotenv-linter ruff ruff semistandard prettier
-    prettier ansible-lint extra)
+passes=(shfmt shfmt dockerfmt yq yq yq yq yq yq yq yq yq jq jq jq jq prettier
+    taplo terraform terraform mdformat dotenv-linter ruff ruff semistandard
+    prettier prettier ansible-lint extra)
 
 test_check full 0 '' "$progress" env -C "$t" "$script"
 test_calls full order "${passes[@]}"
@@ -125,7 +147,10 @@ test_calls full dotenv-linter 'fix --no-backup .env.example'
 test_calls full ruff \
     'check --fix-only --extend-select PERF\,RUF100\,E501 a.py' 'format a.py'
 test_calls full semistandard '--fix a.js'
-test_calls full prettier '--write a.css' '--write a.html'
+test_calls full prettier \
+    '--ignore-path /dev/null --with-node-modules --write tsconfig.json' \
+    '--ignore-path /dev/null --with-node-modules --write a.css' \
+    '--ignore-path /dev/null --with-node-modules --write a.html'
 test_calls full ansible "--fix=all $ansible_defaults -- play p\\ q" \
     ANSIBLE_CONFIG=play/ansible.cfg
 test_calls full extra ''
@@ -140,8 +165,8 @@ test_check repeat 1 $'a.yml: ["a"]\no.json: ["a"]' \
     "$progress_repeat"$'\n\nformat: failed: repeat-keys' \
     env -C "$t" FAKE_REWRITE=1 FAKE_REPEAT='a.yml o.json' "$script"
 test_calls repeat order shfmt shfmt dockerfmt yq yq yq yq yq yq yq jq jq jq \
-    taplo terraform terraform mdformat dotenv-linter ruff ruff semistandard \
-    prettier prettier ansible-lint extra
+    prettier taplo terraform terraform mdformat dotenv-linter ruff ruff \
+    semistandard prettier prettier ansible-lint extra
 test_calls repeat yq "$repeat_yaml a.yml" "$repeat_yaml u.yml" \
     "$misread_yaml u.yml" "$yq_unsorted" \
     "$repeat_yaml .github/workflows/build.yml" \
@@ -196,7 +221,7 @@ test_usage usage format env -C "$t" "$script" x
 
 # The settings' arguments reach each pass, and an empty yaml_misread turns the
 # misread-keys pass off.
-t=$(test_runner_tree overrides)
+t=$(format_tree overrides)
 for f in u.yml o.json; do
     echo "$f" >"$t/$f"
 done
@@ -234,22 +259,31 @@ test_calls overrides ruff 'check --fix-only --select E a.py' 'format a.py'
 test_calls overrides ansible '--fix=all --exclude lib/ --' ANSIBLE_CONFIG=
 
 # A .mdformat.toml at the tree's root is left to set the wrap, since an option
-# would override it.
-t=$(test_runner_tree md-config)
+# would override it, and fails a pass of its own unless it sets it, since
+# mdformat's default, keep, passes any wrapping. mdformat still runs.
+t=$(format_tree md-config)
 cat >>"$t/bin/settings" <<'EOF'
 md_files() { printf '%s\0' README.md; }
 EOF
-: >"$t/.mdformat.toml"
-test_check md-config 0 '' '
+echo 'wrap = "keep"' >"$t/.mdformat.toml"
+md_progress='
 format: formatting 1 workflow(s)
 
-format: formatting 1 Markdown file(s)' env -C "$t" "$script"
+format: formatting 1 Markdown file(s)'
+test_check md-config 0 '' "$md_progress" env -C "$t" "$script"
 test_calls md-config order yq yq yq mdformat
 test_calls md-config mdformat README.md
+: >"$t/.mdformat.toml"
+test_check md-config-unset 1 '' "$md_progress
+format: .mdformat.toml sets no wrap, so mdformat keeps any wrapping; set wrap = \"no\" or \"keep\"
+
+format: failed: mdformat-config" env -C "$t" "$script"
+test_calls md-config-unset order yq yq yq mdformat
+test_calls md-config-unset mdformat README.md
 
 # With only an Ansible set, printing nothing, ansible-lint gets no path, and the
 # workflows are still formatted.
-t=$(test_runner_tree bare)
+t=$(format_tree bare)
 cat >>"$t/bin/settings" <<'EOF'
 ansible_files() { :; }
 EOF
@@ -261,15 +295,22 @@ format: formatting Ansible' \
 test_calls bare order yq yq yq ansible-lint
 test_calls bare ansible "--fix=all $ansible_defaults --" ANSIBLE_CONFIG=
 
-t=$(test_runner_tree no-workflow)
+# A named workflow set finding no workflow stops the run, and with the set
+# unnamed the workflows are left as they are.
+t=$(format_tree no-workflow)
 rm -r -- "$t/.github"
-test_check no-workflow 0 '' $'\nformat: formatting 0 workflow(s)' \
+test_check no-workflow 1 '' 'format: bin/settings: workflow_files names nothing' \
     env -C "$t" "$script"
+: >"$test_tmp/order.calls"
+t=$(format_tree workflow-unnamed)
+printf '%s\n' '# shellcheck shell=bash' "$sandbox_passes" >"$t/bin/settings"
+test_check workflow-unnamed 0 '' '' env -C "$t" "$script"
+test_calls workflow-unnamed order
 
 # A set naming a symbolic link, or a path whose real path lies outside the root,
 # stops the run before any tool runs, naming each, so nothing is written through
 # it.
-t=$(test_runner_tree outside)
+t=$(format_tree outside)
 mkdir -p -- "$test_tmp/elsewhere"
 echo a >"$t/a.yml"
 echo b >"$test_tmp/elsewhere/b.yml"
@@ -290,7 +331,7 @@ done
 # A set left undefined leaves its files alone, and one calling its search
 # formats what it finds.
 : >"$test_tmp/order.calls"
-t=$(test_runner_tree found)
+t=$(format_tree found)
 echo 'md_files() { md_found; }' >>"$t/bin/settings"
 echo '# Read me' >"$t/README.md"
 echo '{}' >"$t/a.json"
@@ -301,11 +342,23 @@ format: formatting 1 Markdown file(s)' env -C "$t" "$script"
 test_calls found order yq yq yq mdformat
 test_calls found mdformat '--wrap no README.md'
 
+# dotenv-linter sees a DOTENV_LINTER_SKIP_UPDATES the caller sets, even empty.
+t=$(test_runner_tree dotenv)
+cat >>"$t/bin/settings" <<'EOF'
+dotenv_files() { printf '%s\0' .env.example; }
+EOF
+test_check dotenv-updates 0 '' '
+format: formatting 1 workflow(s)
+
+format: formatting 1 dotenv file(s)' \
+    env -C "$t" DOTENV_LINTER_SKIP_UPDATES= FAKE_SKIP_UPDATES= "$script"
+test_calls dotenv-updates dotenv-linter 'fix --no-backup .env.example'
+
 # A Terraform file terraform cannot read is named, since terraform names its
 # input <stdin>, and left as it was; terraform sees a CHECKPOINT_DISABLE the
 # caller sets, even empty.
 : >"$test_tmp/terraform.calls"
-t=$(test_runner_tree hcl)
+t=$(format_tree hcl)
 cat >>"$t/bin/settings" <<'EOF'
 hcl_files() { printf '%s\0' a.tf; }
 EOF
@@ -333,7 +386,7 @@ fi
 # A repeat-keys or misread-keys that skip_checks names holds back no rewrite,
 # and workflow_yq_args lays out the workflows apart from the other YAML.
 : >"$test_tmp/yq.calls"
-t=$(test_runner_tree skip)
+t=$(format_tree skip)
 cat >>"$t/bin/settings" <<'EOF'
 skip_checks=(repeat-keys misread-keys)
 workflow_yq_args=(-P .)
@@ -354,7 +407,7 @@ fi
 # YAML's, as yq.
 for skip in yq workflow-yq; do
     : >"$test_tmp/yq.calls"
-    t=$(test_runner_tree "skip-$skip")
+    t=$(format_tree "skip-$skip")
     cat >>"$t/bin/settings" <<EOF
 skip_checks=($skip)
 yaml_files() { printf '%s\0' a.yml; }
@@ -371,5 +424,35 @@ format: formatting 1 workflow(s)' env -C "$t" "$script"
     [ "$skip" = workflow-yq ] || calls+=("$yq_sorted")
     test_calls "skip-$skip" yq "${calls[@]}"
 done
+
+# Either sandbox check failing stops the run before any pass, so no formatter
+# runs, both running and named once, and skip_checks drops them, as outside a
+# container; each fails where FAKE_SANDBOX names it.
+: >"$test_tmp/order.calls"
+t=$(test_runner_tree sandbox)
+cat >>"$t/bin/settings" <<'EOF'
+offline() {
+    echo "offline $*" >&2
+    [[ " ${FAKE_SANDBOX-} " != *' offline '* ]]
+}
+makes_read_only() {
+    echo "makes_read_only $*" >&2
+    [[ " ${FAKE_SANDBOX-} " != *' makes_read_only '* ]]
+}
+EOF
+sandbox='offline /sys/class/net
+makes_read_only /proc/self/mountinfo
+
+format: failed: format-sandbox'
+for fail in 'offline makes_read_only' offline makes_read_only; do
+    test_check "sandbox-${fail// /-}" 1 '' "$sandbox" \
+        env -C "$t" FAKE_SANDBOX="$fail" "$script"
+    test_calls "sandbox-${fail// /-}" order
+done
+echo 'skip_checks=(format-sandbox)' >>"$t/bin/settings"
+test_check sandbox-skip 0 '' '
+format: formatting 1 workflow(s)' \
+    env -C "$t" FAKE_SANDBOX='offline makes_read_only' "$script"
+test_calls sandbox-skip order yq yq yq
 
 test_finish

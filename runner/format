@@ -47,7 +47,14 @@ main() {
     [ $# -eq 0 ] || usage
     # Filled by collect, through a nameref ShellCheck cannot follow.
     local -a shell envrc docker yaml yaml_unsorted workflow json json_ordered \
-        toml hcl md dotenv python js css html ansible
+        jsonc toml hcl md dotenv python js css html ansible
+
+    # Before any pass, so that no formatter runs where it could send out what it
+    # reads or rewrite a make file the host runs next; finish ends the run where
+    # either check fails.
+    check format-sandbox offline /sys/class/net
+    check format-sandbox makes_read_only /proc/self/mountinfo
+    finish
 
     take shell 'formatting %d shell file(s)'
     if [ ${#shell[@]} -gt 0 ]; then
@@ -87,9 +94,7 @@ main() {
         done
     fi
 
-    collect workflow --may-be-empty workflow_files
-    in_tree workflow workflow_files
-    say 'formatting %d workflow(s)' "${#workflow[@]}"
+    take workflow 'formatting %d workflow(s)'
     for f in "${workflow[@]}"; do
         if unrepeated yaml "$f" && unmisread "$f"; then
             check workflow-yq rewrite "$f" yq "${workflow_yq_args[@]}"
@@ -114,6 +119,13 @@ main() {
         done
     fi
 
+    # Prettier, since jq refuses comments, picking a parser by each file's name.
+    take jsonc 'formatting %d JSON file(s) with comments'
+    if [ ${#jsonc[@]} -gt 0 ]; then
+        check prettier prettier --ignore-path /dev/null --with-node-modules \
+            --write "${jsonc[@]}"
+    fi
+
     take toml 'formatting %d TOML file(s)'
     if [ ${#toml[@]} -gt 0 ]; then
         check taplo env RUST_LOG=warn taplo fmt "${toml[@]}"
@@ -128,12 +140,16 @@ main() {
 
     take md 'formatting %d Markdown file(s)'
     if [ ${#md[@]} -gt 0 ]; then
+        check mdformat-config mdformat_config "${md[@]}"
         check mdformat mdformat "${mdformat_args[@]}" "${md[@]}"
     fi
 
+    # DOTENV_LINTER_SKIP_UPDATES, unless the caller sets it, stops dotenv-linter
+    # asking crates.io for a newer release; true, since it refuses 1.
     take dotenv 'formatting %d dotenv file(s)'
     if [ ${#dotenv[@]} -gt 0 ]; then
-        check dotenv-linter dotenv-linter fix --no-backup "${dotenv[@]}"
+        DOTENV_LINTER_SKIP_UPDATES=${DOTENV_LINTER_SKIP_UPDATES-true} \
+            check dotenv-linter dotenv-linter fix --no-backup "${dotenv[@]}"
     fi
 
     take python 'formatting %d Python file(s)'
@@ -148,14 +164,18 @@ main() {
         check semistandard semistandard --fix "${js[@]}"
     fi
 
+    # The set alone picks the files, since Prettier skips a named file that
+    # .gitignore or .prettierignore matches, or that lies under node_modules/.
     take css 'formatting %d CSS file(s)'
     if [ ${#css[@]} -gt 0 ]; then
-        check prettier prettier --write "${css[@]}"
+        check prettier prettier --ignore-path /dev/null --with-node-modules \
+            --write "${css[@]}"
     fi
 
     take html 'formatting %d HTML file(s)'
     if [ ${#html[@]} -gt 0 ]; then
-        check prettier prettier --write "${html[@]}"
+        check prettier prettier --ignore-path /dev/null --with-node-modules \
+            --write "${html[@]}"
     fi
 
     # Empty where the tree is the Ansible project: no path for ansible-lint.

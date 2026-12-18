@@ -146,12 +146,64 @@ for p in http git ftp; do
         "fatal: transport '$p' not allowed"
 done
 
+# A submodule .gitmodules does not name fails beside one it names, unless held.
+pin s "file://$w/o/s.git" "$s"
+git -C "$w/app.up" update-index --add --cacheinfo "160000,$s,n/s"
+git -C "$w/app.up" commit -q -m 'add n/s'
+check unlisted 1 'n/s: .gitmodules has no entry for it' ''
+test_check unlisted-hold 0 '' '' env -C "$w/app.up" "$script" --hold n/s
+git -C "$w/app.up" rm -q --cached n/s
+git -C "$w/app.up" commit -q -m 'drop n/s'
+
 # A .gitmodules emptied of its last submodule pins nothing.
 git -C "$w/app.up" rm -q --cached s
 : >"$w/app.up/.gitmodules"
 git -C "$w/app.up" add .gitmodules
 git -C "$w/app.up" commit -q -m 'drop s'
 check emptied 0 '' ''
+
+# A submodule .gitmodules does not name fails with no .gitmodules too.
+git -C "$w/app.up" rm -q .gitmodules
+git -C "$w/app.up" update-index --add --cacheinfo "160000,$s,n/s"
+git -C "$w/app.up" commit -q -m 'add n/s'
+check unlisted-bare 1 'n/s: .gitmodules has no entry for it' ''
+git -C "$w/app.up" rm -q --cached n/s
+git -C "$w/app.up" commit -q -m 'drop n/s'
+
+# With no FILE, each workflow HEAD records is checked, named from the top, and
+# neither one the worktree alone holds nor one in a subdirectory, which GitHub
+# does not run; given FILEs, each such workflow must be among them.
+mkdir -p "$w/app.up/.github/workflows/sub"
+for f in a.yml b.yaml sub/c.yml new.yml; do
+    printf '%s\n' '# TRACK USES o/a@v1' "- uses: o/a@$fork" \
+        >"$w/app.up/.github/workflows/$f"
+done
+git -C "$w/app.up" add .github/workflows/{a.yml,b.yaml,sub}
+git -C "$w/app.up" commit -q -m workflows
+forks=$(printf '.github/workflows/%s:2: '"$fork"' is not on o/a@v1\n' \
+    a.yml b.yaml)
+test_check workflows 1 "$forks" '' env -C "$w/app.up/.github" "$script"
+test_check workflows-given 1 "$forks" '' env -C "$w/app.up" "$script" \
+    .github/workflows/a.yml .github/workflows/b.yaml
+test_check workflows-left-out 1 '' \
+    'github/pins-reachable: .github/workflows/b.yaml: a workflow left out of the files given' \
+    env -C "$w/app.up" "$script" .github/workflows/a.yml wf.yml
+
+# One the worktree lacks is not left out of FILEs given, and fails with bash's
+# message, which carries a line number, where taken by default.
+rm "$w/app.up/.github/workflows/a.yml"
+test_check workflow-deleted-left-out 1 \
+    ".github/workflows/b.yaml:2: $fork is not on o/a@v1" '' \
+    env -C "$w/app.up" "$script" .github/workflows/b.yaml
+rc=0
+env -C "$w/app.up" "$script" >"$test_tmp/out" 2>"$test_tmp/err" || rc=$?
+err=': .github/workflows/a.yml: No such file or directory'
+if [ "$rc" != 1 ] || [ -s "$test_tmp/out" ] ||
+    [[ $(<"$test_tmp/err") != *"$err" ]]; then
+    test_fail workflow-deleted "exit $rc: $(<"$test_tmp/err")"
+fi
+git -C "$w/app.up" rm -rq .github
+git -C "$w/app.up" commit -q -m 'drop workflows'
 
 # With GH_TOKEN, a git@github.com: URL is fetched from https://github.com/, each
 # fetch given the token's header after the caller's own configuration.

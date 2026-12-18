@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+#
+# Names, as FILE:LINE on stdout, each # TRACK LOCK line of a Dockerfile whose
+# lock no instruction names, since the image then installs another lock, or
+# whatever the distribution serves that day, while each upgrade rewrites this
+# one unread. An instruction, its heredocs included, names a lock where it holds
+# the last two parts of the lock's path, such as Dockerfile.lock/tools, or those
+# of its dir=, or mounts the directory above it, such as Dockerfile.lock, and
+# holds the mount's target and the lock's last part, such as /lock/mdformat.
+# Fails where it names any.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+if [ $# -eq 0 ]; then
+    echo "Usage: lint/lock-unused FILE..." >&2
+    exit 2
+fi
+
+awk '
+    BEGIN { q = "\047"; before = "=/ \t\"" q; after = "/, \t\"" q }
+    # Whether s holds path p whole, not as part of a longer path or word.
+    function holds(s, p,    at, i, c) {
+        at = 0
+        while ((i = index(substr(s, at + 1), p)) > 0) {
+            at += i
+            c = at > 1 ? substr(s, at - 1, 1) : ""
+            if (c != "" && !index(before, c)) continue
+            c = substr(s, at + length(p), 1)
+            if (c == "" || index(after, c)) return 1
+        }
+        return 0
+    }
+    # Whether instruction s mounts directory parent and holds the mount target
+    # followed by /last.
+    function mounts(s, parent, last,    rest, n, opt, i, kv, src, dst) {
+        rest = s
+        while (match(rest, /--mount=[^ \t]+/)) {
+            n = split(substr(rest, RSTART + 8, RLENGTH - 8), opt, ",")
+            rest = substr(rest, RSTART + RLENGTH)
+            src = dst = ""
+            for (i = 1; i <= n; i++) {
+                split(opt[i], kv, "=")
+                if (kv[1] == "source" || kv[1] == "src") src = kv[2]
+                if (kv[1] == "target" || kv[1] == "dst" ||
+                    kv[1] == "destination") dst = kv[2]
+            }
+            sub(/\/+$/, "", src)
+            sub(/\/+$/, "", dst)
+            if ((src == parent || substr(src, length(src) - length(parent)) \
+                == "/" parent) && dst != "" && holds(s, dst "/" last))
+                return 1
+        }
+        return 0
+    }
+    function report(    i, j, found) {
+        if (text != "") instr[++m] = text
+        for (i = 1; i <= n; i++) {
+            found = 0
+            for (j = 1; j <= m && !found; j++)
+                found = holds(instr[j], parent[i] == "" ? last[i] : \
+                    parent[i] "/" last[i]) || parent[i] != "" && \
+                    mounts(instr[j], parent[i], last[i])
+            if (!found) {
+                print file ":" line[i] ": no instruction names lock " name[i]
+                bad = 1
+            }
+        }
+        n = m = nh = hd = 0
+        text = ""
+    }
+    FNR == 1 {
+        if (NR > 1) report()
+        file = FILENAME
+        base = FILENAME
+        sub(/.*\//, "", base)
+    }
+    /^# TRACK LOCK / {
+        name[++n] = $4
+        line[n] = FNR
+        parent[n] = base ".lock"
+        last[n] = $4
+        for (i = 5; i <= NF; i++) {
+            if ($i !~ /^dir=/) continue
+            # The last two parts of the path, once . and .. are resolved; the
+            # second empty where the lock lies beside the file or above it.
+            k = 0
+            parts = split(substr($i, 5), part, "/")
+            for (j = 1; j <= parts; j++) {
+                if (part[j] == "" || part[j] == ".") continue
+                if (part[j] == ".." && k > 0 && path[k] != "..") k--
+                else path[++k] = part[j]
+            }
+            last[n] = path[k]
+            parent[n] = k > 1 && path[k - 1] != ".." ? path[k - 1] : ""
+        }
+    }
+    /^[ \t]*#/ { next }
+    # A heredoc body joins its instruction, up to the last terminator.
+    hd < nh {
+        text = text " " $0
+        t = $0
+        if (strip[hd + 1]) sub(/^\t+/, "", t)
+        if (t == word[hd + 1] && ++hd == nh) {
+            instr[++m] = text
+            text = ""
+            nh = hd = 0
+        }
+        next
+    }
+    {
+        text = text " " $0
+        if ($0 ~ /\\$/) next
+        rest = text
+        while (match(rest, /(^|[^<])<<-?["\047]?[A-Za-z_][A-Za-z0-9_]*/)) {
+            w = substr(rest, RSTART, RLENGTH)
+            rest = substr(rest, RSTART + RLENGTH)
+            sub(/^[^<]?<</, "", w)
+            strip[++nh] = sub(/^-/, "", w)
+            sub(/^["\047]/, "", w)
+            word[nh] = w
+        }
+        if (nh == 0) {
+            instr[++m] = text
+            text = ""
+        }
+    }
+    END {
+        if (NR > 0) report()
+        exit bad
+    }
+' "$@"

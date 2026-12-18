@@ -3,6 +3,11 @@ SHELL := bash
 # This repository is the library, so the upgrade moves no submodule.
 UPGRADE_SUBMODULES =
 UPGRADE_PIN_ARGS = Dockerfile .github/workflows/*.yml github/review.yml
+# The README's examples and docker/upgrade's tests and fixtures, which keep
+# their pins as written.
+UPGRADE_PIN_SKIP = README.md test/docker/upgrade.test \
+	test/fixtures/docker/upgrade/Dockerfile \
+	test/fixtures/docker/upgrade/workflow.yml
 
 build:
 	docker/build-compose --profile test

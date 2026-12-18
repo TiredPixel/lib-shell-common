@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+#
+# Names, as FILE:LINE on stdout, each job of a workflow named whose if names no
+# status function, such as !cancelled(), success(), or always(), where a job it
+# waits on, directly or through others, has an if of its own. GitHub adds
+# success() to such an if, which holds only where every job it waits on
+# succeeded, and a skipped one has not, so the job is skipped with it, and a
+# skipped job passes a required check. Fails where it names any or yq cannot
+# read a file.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+prog=lint/needs-skipped
+
+if [ $# -eq 0 ]; then
+    echo "Usage: $prog FILE..." >&2
+    exit 2
+fi
+
+# Each job as NAME LINE IF STATUS NEEDS..., IF and STATUS true or false: whether
+# it has an if, and whether its if names a status function, as GitHub reads one,
+# in any case. A job's name holds no space.
+query='.jobs[]? | key + " " + (key | line | to_string) + " "
+    + (has("if") | to_string) + " "
+    + ((.if // "") | to_string
+        | test("(?i)\\b(success|failure|always|cancelled)\\s*[(]") | to_string)
+    + " " + ([.needs] | flatten | join(" "))'
+
+failed=0
+declare -A line has_if status needs seen
+
+for f; do
+    # -p yaml, since yq otherwise picks a file's format from its extension, and
+    # -o yaml, since yq warns of -p without an output format.
+    if ! jobs=$(yq -p yaml -o yaml "$query" "$f" </dev/null); then
+        echo "$prog: $f: yq could not read it" >&2
+        failed=1
+        continue
+    fi
+    [ -n "$jobs" ] || continue
+    line=() has_if=() status=() needs=() order=()
+    while read -r job n cond stat deps; do
+        order+=("$job")
+        line[$job]=$n has_if[$job]=$cond status[$job]=$stat needs[$job]=$deps
+    done <<<"$jobs"
+    named=0
+    for job in "${order[@]}"; do
+        [ "${status[$job]}" = false ] || continue
+        # The jobs it waits on, nearest first, and of them those with an if.
+        read -r -a queue <<<"${needs[$job]}"
+        seen=() skippable=()
+        for ((i = 0; i < ${#queue[@]}; i++)); do
+            k=${queue[i]}
+            [ -z "${seen[$k]-}" ] || continue
+            seen[$k]=1
+            [ "${has_if[$k]-}" != true ] || skippable+=("$k")
+            read -r -a more <<<"${needs[$k]-}"
+            queue+=("${more[@]}")
+        done
+        [ ${#skippable[@]} -gt 0 ] || continue
+        list=${skippable[0]}
+        for k in "${skippable[@]:1}"; do
+            list+=" or $k"
+        done
+        echo "$f:${line[$job]}: job $job is skipped wherever $list, which it" \
+            "waits on, is skipped"
+        named=1
+    done
+    if [ "$named" = 1 ]; then
+        echo "$prog: $f: give each job named an if testing its needs'" \
+            "results, as !cancelled() && needs.X.result == 'success', or," \
+            "where X may be skipped, !cancelled() &&" \
+            "(needs.X.result == 'success' || needs.X.result == 'skipped');" \
+            "or write success() where being skipped with it is meant" >&2
+        failed=1
+    fi
+done
+
+exit "$failed"

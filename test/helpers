@@ -65,11 +65,12 @@ echo "ANSIBLE_CONFIG=${ANSIBLE_CONFIG-}" >>'"$calls"
     : >"$test_tmp/order.calls"
 }
 
-# For the runner tests: sets repeat_yaml, repeat_json, and misread_yaml to the
-# arguments lint/repeat-keys and lint/misread-keys give yq and jq before a path,
-# and yq_sorted and yq_unsorted to yq_args and yq_unsorted_args as runner/core
-# sets them, each as a fake logs it, faking yq and jq, so a test runs it before
-# faking them its own way.
+# For the runner tests: sets repeat_yaml, repeat_json, misread_yaml, pins_yaml,
+# needs_yaml, and packages_yaml to the arguments lint/repeat-keys,
+# lint/misread-keys, lint/uses-pins, lint/needs-skipped, and lint/packages-write
+# give yq and jq before a path, and yq_sorted and yq_unsorted to yq_args and
+# yq_unsorted_args as runner/core sets them, each as a fake logs it, faking yq
+# and jq, so a test runs it before faking them its own way.
 test_runner_args() {
     local root t core yaml_misread
 
@@ -103,18 +104,32 @@ echo "${line# }"' bin/lint "$root/runner/core")
     printf 'f\0' | "$root/lint/misread-keys" "$yaml_misread"
     misread_yaml=$(<"$test_tmp/yq.calls")
     misread_yaml=${misread_yaml% f}
+    : >"$test_tmp/yq.calls"
+    "$root/lint/uses-pins" f
+    pins_yaml=$(<"$test_tmp/yq.calls")
+    pins_yaml=${pins_yaml% f}
+    : >"$test_tmp/yq.calls"
+    "$root/lint/needs-skipped" f
+    needs_yaml=$(<"$test_tmp/yq.calls")
+    needs_yaml=${needs_yaml% f}
+    : >"$test_tmp/yq.calls"
+    "$root/lint/packages-write" f
+    packages_yaml=$(<"$test_tmp/yq.calls")
+    packages_yaml=${packages_yaml% f}
 }
 
-# For the runner tests: makes a tree at $test_tmp/$1 with one workflow and
-# bin/format and bin/lint linked to the runners, as a repository links them, and
-# prints its path; each case adds to the tree's bin/settings or writes it whole.
+# For the runner tests: makes a tree at $test_tmp/$1 with one workflow, which
+# its bin/settings names, and bin/format and bin/lint linked to the runners, as
+# a repository links them, and prints its path; each case adds to the tree's
+# bin/settings or writes it whole.
 test_runner_tree() {
     local t=$test_tmp/$1 runner
 
     runner=$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")/runner
     mkdir -p -- "$t/bin" "$t/.github/workflows"
     ln -s -- "$runner/format" "$runner/lint" "$t/bin/"
-    echo '# shellcheck shell=bash' >"$t/bin/settings"
+    printf '%s\n' '# shellcheck shell=bash' \
+        'workflow_files() { workflow_found; }' >"$t/bin/settings"
     echo 'on: push' >"$t/.github/workflows/build.yml"
     echo "$t"
 }

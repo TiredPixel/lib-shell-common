@@ -22,7 +22,8 @@ fixtures=$root/test/fixtures/docker/upgrade
 # it and the path; its resolver, given -i and its own script, echoes the
 # platform, its arguments and what it reads, a Debian or Ubuntu one then any
 # components and suites and two of its runs, and fails for the package fail.
-# Their sources are printed by the script itself, reading ../etc-KIND for /etc.
+# Their sources are printed by the script itself, reading ../etc-KIND for /etc,
+# as is the lock of the package fail-late, its /tmp in a directory of its own.
 # shellcheck disable=SC2016 # Expanded by the fake.
 test_stub docker 'case "$1 ${8-} ${11-}" in
 "pull "*) echo "${2##*:}: Pulling from x" && echo "Digest: sha256:d${2##*:}" ;;
@@ -48,6 +49,11 @@ test_stub docker 'case "$1 ${8-} ${11-}" in
         "docker.io/library/ubuntu@sha256:d24.04 lock ubuntu")
         [[ ${12} == *"apt-get -q --error-on=any \$o update"* ]] || exit 2
         [[ " ${*:21} " != *" fail "* ]] || exit 1
+        if [ "${21}" = fail-late ]; then
+            t=$(mktemp -d "$(dirname "$0")/../tmp.XXXXXX")
+            s=${12//\/tmp\//$t/}
+            exec sh -c "${s//\/etc\//$(dirname "$0")/../etc-${15}/}" "${@:13}"
+        fi
         echo "$7 lock ${15} ${16} / ${17} ${20} ${*:21} < $(cat)"
         [ -z "${18}${19}" ] || echo "components ${18} suites ${19}"
         if [ "${15}" = debian ]; then
@@ -59,10 +65,35 @@ test_stub docker 'case "$1 ${8-} ${11-}" in
         [[ ${12} == *"rpm -K"* ]] || exit 2
         [[ ${15} == *"&protocol=https"* ]] || exit 2
         [[ " ${*:17} " != *" fail "* ]] || exit 1
+        if [ "${17}" = fail-late ]; then
+            t=$(mktemp -d "$(dirname "$0")/../tmp.XXXXXX")
+            exec sh -c "${12//\/tmp\//$t/}" "${@:13}"
+        fi
         echo "$7 ${14} ${16} ${*:17} < $(cat)" ;;
     *) exit 2 ;;
     esac ;;
 *) exit 2 ;;
+esac'
+# The tools a lock of fail-late runs, each failing at its last call, after
+# output that would otherwise make a lock.
+# shellcheck disable=SC2016 # Expanded by the fake.
+test_stub apt-get 'case $* in
+*" install -s "*) echo "Inst fail-late (1.0 x [amd64])" ;;
+*" --print-uris "*) exit 100 ;;
+esac'
+test_stub apt-cache 'printf "%s\n" "Package: fail-late" "Version: 1.0" "SHA256: aa"'
+test_stub chown
+# shellcheck disable=SC2016 # Expanded by the fake.
+test_stub dnf 'for a; do
+    case $a in
+    --store=*) mkdir -p "${a#*=}/packages" && : >"${a#*=}/packages/a.rpm" ;;
+    esac
+done'
+# shellcheck disable=SC2016 # Expanded by the fake.
+test_stub rpm 'case $1 in
+-E) echo 44 ;;
+-K) echo "a.rpm: digests signatures OK" ;;
+*) exit 1 ;;
 esac'
 test_stub pip3
 # A pip too old to report is upgraded first.
@@ -433,6 +464,31 @@ docker/upgrade: Dockerfile: # TRACK LOCK tools debian:fail failed to resolve for
     "$upgrade"
 grep -q '^rm c-amd64$' "$test_tmp/docker.calls" ||
     test_fail debian-fail "its container was not removed"
+
+# A tool failing after its output has begun fails the resolve too.
+printf '%s\n' "# TRACK FROM docker.io/library/debian:13" \
+    "# TRACK LOCK tools debian:fail-late" "FROM docker.io/library/debian:13" >Dockerfile
+test_check debian-fail-late 1 "" "$pulled
+docker/upgrade: Dockerfile: # TRACK LOCK tools debian:fail-late failed to resolve for amd64" \
+    "$upgrade"
+printf '%s\n' "# TRACK FROM docker.io/library/fedora:44" \
+    "# TRACK LOCK tools fedora:fail-late" "FROM docker.io/library/fedora:44" >Dockerfile
+test_check fedora-fail-late 1 "" "44: Pulling from x
+Digest: sha256:d44
+docker/upgrade: Dockerfile: # TRACK LOCK tools fedora:fail-late failed to resolve for amd64" \
+    "$upgrade"
+"$git" reset -q --hard
+
+# A Debian image with no deb822 sources to take the key from fails the run.
+sources=$test_tmp/etc-debian/apt/sources.list.d/debian.sources
+mv "$sources" "$test_tmp/debian.sources"
+printf '%s\n' "# TRACK FROM docker.io/library/debian:13" \
+    "# TRACK LOCK tools debian:git" "FROM docker.io/library/debian:13" >Dockerfile
+test_check debian-no-sources 2 "" "$pulled
+sed: can't read $test_tmp/path/../etc-debian/apt/sources.list.d/debian.sources: \
+No such file or directory" "$upgrade"
+mv "$test_tmp/debian.sources" "$sources"
+"$git" reset -q --hard
 
 # A lock file written before a later resolve fails is removed with the rest of
 # the upgrade.

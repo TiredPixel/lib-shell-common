@@ -12,8 +12,8 @@ source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/core"
 
 # Filled by collect, through a nameref ShellCheck cannot follow.
 declare -a shell envrc docker compose make yaml yaml_unsorted yaml_lint \
-    workflow kube json json_ordered toml hcl md dotenv python js css html \
-    xml ansible vault jinja
+    workflow action kube json json_ordered jsonc toml hcl md dotenv python js \
+    css html xml ansible vault jinja
 
 take shell 'checking %d shell file(s)'
 if [ ${#shell[@]} -gt 0 ]; then
@@ -33,20 +33,59 @@ if [ ${#docker[@]} -gt 0 ]; then
     check dockerfmt dockerfmt "${dockerfmt_args[@]}" --check "${docker[@]}"
     check hadolint hadolint "${docker[@]}"
     check dockerfile-pins "$lib/lint/dockerfile-pins" "${docker[@]}"
+    check lock-unused "$lib/lint/lock-unused" "${docker[@]}"
+    check lock-installs "$lib/lint/lock-installs" "${docker[@]}"
 fi
+
+# Runs Compose's config -q on file $1 under every profile, since Compose skips
+# the checks of a service whose profile is off, and fails where Compose writes
+# anything to stderr, which it leaves empty for a file that passes: it only
+# warns, exiting 0, of an obsolete version key and of an unset variable with no
+# default, which it blanks, and has no option to fail on a warning.
+compose_config() {
+    local err rc=0
+
+    { err=$("${compose_cmd[@]}" -f "$1" --profile '*' config -q 2>&1 >&3); } \
+        3>&1 || rc=$?
+    [ -z "$err" ] || printf '%s\n' "$err" >&2
+    [ "$rc" -eq 0 ] && [ -z "$err" ]
+}
 
 take compose 'checking %d Compose file(s)'
 if [ ${#compose[@]} -gt 0 ]; then
-    # One file at a time, so none is merged into another, and every profile,
-    # since Compose skips the checks of a service whose profile is off.
+    # One file at a time, so none is merged into another.
     for f in "${compose[@]}"; do
-        check compose "${compose_cmd[@]}" -f "$f" --profile '*' config -q
+        check compose compose_config "$f"
     done
 fi
+
+# Fails, naming each, where a make file named defines an upgrade target and none
+# includes upgrade.mk, as a Makefile keeping upgrade targets of its own from
+# before upgrade.mk does, which skip every check upgrade-pre makes.
+upgrade_include() {
+    awk -v p="$prog" '
+        /^[[:space:]]*(-|s)?include[[:space:]](.*[[:space:]\/])?upgrade\.mk([[:space:]]|$)/ {
+            included = 1 }
+        /^([^[:space:]:#=][^:#=]*[[:space:]])?upgrade([[:space:]][^:#=]*)?::?([^=]|$)/ &&
+            !(FILENAME in defined) { defined[FILENAME]; named[++n] = FILENAME }
+        END {
+            if (included) exit
+            for (i = 1; i <= n; i++)
+                print p ": " named[i] ": defines upgrade: but no make file" \
+                    " includes upgrade.mk; replace its upgrade targets with" \
+                    " the block the README'\''s Upgrading the Library shows" \
+                    > "/dev/stderr"
+            exit (n > 0)
+        }' "$@"
+}
 
 take make 'checking %d Makefile(s)'
 if [ ${#make[@]} -gt 0 ]; then
     check checkmake checkmake "${make[@]}"
+    # The library's own upgrade.mk defines the targets the check looks for.
+    if [ "$lib" != "$(pwd -P)" ]; then
+        check upgrade-include upgrade_include "${make[@]}"
+    fi
 fi
 
 # Runs lint/misread-keys on the YAML files named, unless yaml_misread is empty.
@@ -93,15 +132,21 @@ if [ ${#yaml_lint[@]} -gt 0 ]; then
     check yamllint yamllint "${yamllint_args[@]}" -- "${yaml_lint[@]}"
 fi
 
-# Runs actionlint in directory $1, with the arguments after it.
+# Runs actionlint in directory $1, with the arguments after it, under -verbose,
+# since actionlint turns its pyflakes or ShellCheck rule off where the command
+# is missing and says so only there; each such line fails the run, named on
+# stderr, and every other verbose line is dropped. A rule turned off by an empty
+# command name, such as -pyflakes '', passes.
 actionlint_in() (
-    cd -- "$1" && actionlint "${@:2}"
+    cd -- "$1" && { actionlint -verbose "${@:2}" 2>&1 >&3 | awk -v p="$prog" '
+        /^verbose: Rule "[^"]*" was disabled: / {
+            print p ": actionlint: " substr($0, 10); bad = 1; next }
+        !/^verbose: / { print }
+        END { exit bad }' >&2; } 3>&1
 )
 
 # A tool given no path fails or reads something else, so an empty list skips it.
-collect workflow --may-be-empty workflow_files
-in_tree workflow workflow_files
-say 'checking %d workflow(s)' "${#workflow[@]}"
+take workflow 'checking %d workflow(s)'
 if [ ${#workflow[@]} -gt 0 ]; then
     check repeat-keys "$lib/lint/repeat-keys" yaml \
         < <(printf '%s\0' "${workflow[@]}")
@@ -125,6 +170,49 @@ if [ ${#workflow[@]} -gt 0 ]; then
     check actionlint actionlint_in "$project" "${actionlint_args[@]}" \
         "${workflow[@]}"
     rm -r -- "$project"
+    check uses-pins "$lib/lint/uses-pins" "${workflow[@]}"
+    check needs-skipped "$lib/lint/needs-skipped" "${workflow[@]}"
+    check artipacked "$lib/lint/artipacked" "${workflow[@]}"
+    check packages-write "$lib/lint/packages-write" "${workflow[@]}"
+fi
+
+take action 'checking %d action(s)'
+if [ ${#action[@]} -gt 0 ]; then
+    check uses-pins "$lib/lint/uses-pins" "${action[@]}"
+fi
+
+# Prints the workflow at $1 as JSON, its keys sorted and each commit pin, which
+# an upgrade moves, masked.
+review_form() {
+    yq -p yaml -o json . "$1" | jq --sort-keys 'walk(if type == "string"
+        then sub("@[0-9a-f]{40}$"; "@PIN") else . end)'
+}
+
+# Fails, showing the difference on stdout, where the copy of the review gate's
+# workflow differs from the library's template in more than its commit pins: an
+# upgrade re-pins the copy but never refreshes it, so a stale copy runs without
+# what the template has since gained.
+review_copy() {
+    local template copy
+
+    template=$(review_form "$lib/github/review.yml") || return
+    copy=$(review_form .github/workflows/review.yml) || return
+    if ! diff -u --label "$lib/github/review.yml" \
+        --label .github/workflows/review.yml <(printf '%s\n' "$template") \
+        <(printf '%s\n' "$copy"); then
+        echo "$prog: .github/workflows/review.yml differs from the library's" \
+            'github/review.yml: copy it again (lib-shell-common README,' \
+            'Setting a Repository Up), or, where the difference is meant,' \
+            'set skip_checks+=(review-copy)' >&2
+        return 1
+    fi
+}
+
+# Not in the library itself, whose own review workflow runs the gate from its
+# tree.
+if [ -f .github/workflows/review.yml ] && [ "$lib" != "$(pwd -P)" ]; then
+    say 'checking the copy of github/review.yml'
+    check review-copy review_copy
 fi
 
 take kube 'checking %d Kubernetes manifest(s)'
@@ -133,10 +221,29 @@ if [ ${#kube[@]} -gt 0 ]; then
         < <(printf '%s\0' "${kube[@]}")
 fi
 
+# Fails, naming each, where a JSON file named holds no value or several, such as
+# an empty file or JSON Lines, which the other JSON checks pass, since jq reads
+# a stream of values.
+json_values() {
+    local path n bad=0
+
+    for path; do
+        if ! n=$(jq -n '[inputs] | length' "$path"); then
+            echo "$prog: $path: jq could not read it" >&2
+            bad=1
+        elif [ "$n" != 1 ]; then
+            echo "$prog: $path: holds $n JSON values, not one" >&2
+            bad=1
+        fi
+    done
+    return "$bad"
+}
+
 take json 'checking %d JSON file(s)'
 if [ ${#json[@]} -gt 0 ]; then
     check repeat-keys "$lib/lint/repeat-keys" json \
         < <(printf '%s\0' "${json[@]}")
+    check json-values json_values "${json[@]}"
     check json-keys "$lib/lint/form-diff" jq "${jq_args[@]}" \
         < <(printf '%s\0' "${json[@]}")
 fi
@@ -145,14 +252,73 @@ take json_ordered 'checking %d ordered JSON file(s)'
 if [ ${#json_ordered[@]} -gt 0 ]; then
     check repeat-keys "$lib/lint/repeat-keys" json \
         < <(printf '%s\0' "${json_ordered[@]}")
+    check json-values json_values "${json_ordered[@]}"
     check json-layout "$lib/lint/form-diff" jq "${jq_ordered_args[@]}" \
         < <(printf '%s\0' "${json_ordered[@]}")
 fi
 
+# Prettier, since jq refuses comments, picking a parser by each file's name.
+take jsonc 'checking %d JSON file(s) with comments'
+if [ ${#jsonc[@]} -gt 0 ]; then
+    check prettier prettier --ignore-path /dev/null --with-node-modules \
+        --check "${jsonc[@]}"
+fi
+
+# Runs taplo lint on the files named, as the pass taplo-lint, under a config
+# that turns schemas off, since taplo lint otherwise fetches any schema a file
+# or the config names, which --no-schema does not stop (taplo's
+# crates/taplo-cli/src/commands/lint.rs and crates/taplo-common/src/config.rs,
+# read 18 Dec 2026). The repository's config is the file TAPLO_CONFIG names,
+# else each .taplo.toml and taplo.toml in the nearest directory holding either,
+# from here up, since taplo searches so and takes whichever its directory
+# listing gives first (crates/taplo-common/src/environment/native.rs, read 18
+# Dec 2026). Where there is none, taplo lint takes taplo-lint.toml; where one
+# leaves schemas on, the pass taplo-schemas fails, naming each, and taplo lint
+# does not run, unless skip_checks names taplo-schemas. Where skip_checks names
+# taplo-lint, nothing runs.
+taplo_lint() {
+    local -a configs=() own=()
+    local root dir config json bad=
+
+    skipped taplo-lint && return
+    if [ -n "${TAPLO_CONFIG:-}" ]; then
+        configs=("$TAPLO_CONFIG")
+    else
+        root=$(pwd -P)
+        dir=$root
+        while [ ${#configs[@]} -eq 0 ]; do
+            for config in "${dir%/}/.taplo.toml" "${dir%/}/taplo.toml"; do
+                if [ -e "$config" ]; then
+                    configs+=("${config#"$root/"}")
+                fi
+            done
+            [ "$dir" != / ] || break
+            dir=$(dirname "$dir")
+        done
+    fi
+    if [ ${#configs[@]} -eq 0 ]; then
+        own=(--config "$lib/runner/taplo-lint.toml")
+    elif ! skipped taplo-schemas; then
+        for config in "${configs[@]}"; do
+            if ! json=$(RUST_LOG=warn taplo get -o json -f "$config") ||
+                ! jq -e '.schema.enabled == false' <<<"$json" >/dev/null; then
+                echo "$prog: $config: schemas are not off, so taplo lint may" \
+                    'fetch one; set enabled = false under [schema]' >&2
+                bad=1
+            fi
+        done
+    fi
+    if [ -n "$bad" ]; then
+        check taplo-schemas false
+    else
+        check taplo-lint env RUST_LOG=warn taplo lint "${own[@]}" "$@"
+    fi
+}
+
 take toml 'checking %d TOML file(s)'
 if [ ${#toml[@]} -gt 0 ]; then
     check taplo-fmt env RUST_LOG=warn taplo fmt --check --diff "${toml[@]}"
-    check taplo-lint env RUST_LOG=warn taplo lint "${toml[@]}"
+    taplo_lint "${toml[@]}"
 fi
 
 # On stdin, since terraform fmt refuses a path whose name it does not format,
@@ -167,12 +333,16 @@ fi
 
 take md 'checking %d Markdown file(s)'
 if [ ${#md[@]} -gt 0 ]; then
+    check mdformat-config mdformat_config "${md[@]}"
     check mdformat mdformat "${mdformat_args[@]}" --check "${md[@]}"
 fi
 
+# DOTENV_LINTER_SKIP_UPDATES, unless the caller sets it, stops dotenv-linter
+# asking crates.io for a newer release; true, since it refuses 1.
 take dotenv 'checking %d dotenv file(s)'
 if [ ${#dotenv[@]} -gt 0 ]; then
-    check dotenv-linter dotenv-linter check "${dotenv[@]}"
+    DOTENV_LINTER_SKIP_UPDATES=${DOTENV_LINTER_SKIP_UPDATES-true} \
+        check dotenv-linter dotenv-linter check "${dotenv[@]}"
 fi
 
 take python 'checking %d Python file(s)'
@@ -181,19 +351,35 @@ if [ ${#python[@]} -gt 0 ]; then
     check ruff-format ruff format --diff "${python[@]}"
 fi
 
+# Runs semistandard on the files named, printing what it reports, and fails on
+# a warning too, which it passes: a named file it ignores without linting it,
+# such as one under vendor/, and a rule it warns of, such as no-var.
+semistandard_strict() {
+    local out rc=0
+
+    out=$(semistandard "$@") || rc=$?
+    [ -z "$out" ] || printf '%s\n' "$out"
+    [ "$rc" -eq 0 ] && ! grep -q ' (warning)$' <<<"$out"
+}
+
 take js 'checking %d JavaScript file(s)'
 if [ ${#js[@]} -gt 0 ]; then
-    check semistandard semistandard "${js[@]}"
+    check semistandard semistandard_strict "${js[@]}"
 fi
 
+# The set alone picks the files, since Prettier skips a named file that
+# .gitignore or .prettierignore matches, or that lies under node_modules/,
+# reporting it as checked.
 take css 'checking %d CSS file(s)'
 if [ ${#css[@]} -gt 0 ]; then
-    check prettier prettier --check "${css[@]}"
+    check prettier prettier --ignore-path /dev/null --with-node-modules \
+        --check "${css[@]}"
 fi
 
 take html 'checking %d HTML file(s)'
 if [ ${#html[@]} -gt 0 ]; then
-    check prettier prettier --check "${html[@]}"
+    check prettier prettier --ignore-path /dev/null --with-node-modules \
+        --check "${html[@]}"
 fi
 
 # Checked, never formatted, since XML's whitespace can be content.
@@ -211,13 +397,29 @@ if defines ansible_files; then
         "${ansible_lint_args[@]}" -- "${ansible[@]}"
 fi
 
+# Fails, naming each, where vault_found finds a vault file the settings leave
+# unchecked by naming no vault_files, so a repository taking up vault files
+# cannot lose the check below unseen.
+vault_unnamed() {
+    local -a found
+    local path
+
+    collect found --may-be-empty vault_found
+    for path in "${found[@]}"; do
+        echo "$prog: $path: $settings names no vault_files;" \
+            'define vault_files() { vault_found; }' >&2
+    done
+    [ ${#found[@]} -eq 0 ]
+}
+
+if ! defines vault_files; then
+    check vault-unnamed vault_unnamed
+fi
+
 # ansible-lint leaves the vault files out, and make upgrade commits every
-# tracked change, so one left decrypted is caught here. The set may name none,
-# which skips the pass.
-collect vault --may-be-empty vault_files
-in_tree vault vault_files
+# tracked change, so one left decrypted is caught here.
+take vault 'checking %d vault file(s)'
 if [ ${#vault[@]} -gt 0 ]; then
-    say 'checking %d vault file(s)' "${#vault[@]}"
     check vault-encrypted "$lib/lint/vault-encrypted" \
         < <(printf '%s\0' "${vault[@]}")
 fi

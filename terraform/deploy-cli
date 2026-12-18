@@ -8,6 +8,17 @@ if [ $# -ne 0 ]; then
 fi
 export CHECKPOINT_DISABLE=${CHECKPOINT_DISABLE-1}
 
+# terraform/plan-cli reads the lock on disk, so a plan can preview a provider
+# upgrade nobody committed; none is applied until the lock matches HEAD's.
+lock=$(git status --porcelain --untracked-files=normal --ignored -- \
+    .terraform.lock.hcl)
+if [ -n "$lock" ]; then
+    echo "terraform/deploy-cli: .terraform.lock.hcl differs from HEAD," \
+        "so commit it and run terraform/plan-cli again:" >&2
+    echo "$lock" >&2
+    exit 1
+fi
+
 # The plan terraform/plan-cli saved, so only the change it showed is applied;
 # Terraform refuses a saved plan once the state has moved on since it was made.
 terraform apply .terraform.plan

@@ -54,6 +54,10 @@ for arg; do
         $arg == --insecure-skip-tls-verify=* ]]; then
         refuse "$arg" "a chart's server certificate is checked"
     fi
+    # So that helm upgrade reads the entry checked and the index updated below.
+    if [[ $arg =~ ^--repository-(config|cache)(=|$) ]]; then
+        refuse "$arg" "Helm's own repository files are checked"
+    fi
 done
 
 context=$(kubectl config current-context)
@@ -71,6 +75,52 @@ else
     if [ "$added" = false ]; then
         helm repo add "$repo" "$url"
     fi
+    # An entry the caller added with --insecure-skip-tls-verify has helm fetch
+    # the index and chart unchecked. Helm writes each entry as key: value lines,
+    # the first after "- ", a value quoted where it must be: in single quotes,
+    # each ' doubled, as for a name starting @, or in double quotes. A name Helm
+    # writes escaped or over several lines, as one holding a character that is
+    # not printable or a line break, is not found. An entry without
+    # insecure_skip_tls_verify, as a hand-written one may be, checks the
+    # certificate. awk prints the setting of REPO's entry, REPO read from the
+    # environment, since awk -v would take a backslash in it as an escape.
+    config=$(helm env HELM_REPOSITORY_CONFIG)
+    skip=$(repo=$repo awk -v q="'" '
+        function entry_end() {
+            if (name == ENVIRON["repo"]) print skip
+            name = ""
+            skip = "false"
+        }
+        sub(/^[[:space:]]*- /, "") { entry_end() }
+        {
+            sub(/^[[:space:]]+/, "")
+            i = index($0, ":")
+            key = substr($0, 1, i - 1)
+            value = substr($0, i + 1)
+            sub(/^[[:space:]]+/, "", value)
+            sub(/[[:space:]]+$/, "", value)
+            if (value ~ "^" q ".*" q "$") {
+                value = substr(value, 2, length(value) - 2)
+                gsub(q q, q, value)
+            } else if (value ~ /^".*"$/) {
+                value = substr(value, 2, length(value) - 2)
+            }
+        }
+        key == "name" { name = value }
+        key == "insecure_skip_tls_verify" { skip = value }
+        END { entry_end() }
+    ' "$config")
+    case $skip in
+    false) ;;
+    '')
+        echo "$prog: $config: no entry for $repo" >&2
+        exit 1
+        ;;
+    *)
+        echo "$prog: $config: $repo skips the server certificate check" >&2
+        exit 1
+        ;;
+    esac
     helm repo update "$repo"
     ref=$repo/$chart
 fi

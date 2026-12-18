@@ -21,6 +21,12 @@
 # one's state. A failure belonging to one pull request alone, such as a change
 # of its base, fails no other.
 #
+# The gate fails each check the rules require, and exits 1, too where they
+# require one from any source rather than an app, since any workflow's token
+# could then pass it, or where the base's rulesets lack a pull request with
+# every conversation resolved, one approval, approval of the most recent push
+# or a rule blocking force pushes, deletion or creation.
+#
 # LEFT, the head the pull request closed on unmerged or a push moved it from, is
 # judged the same way from the open pull requests into the base on it but
 # NUMBER, before the head, in case LEFT is the head again, its required checks
@@ -428,6 +434,43 @@ if [ -n "$at" ] && [[ $names =~ \"review/codex/(code|security)\" ]]; then
         "for another base meets: require review/codex/code$at and" \
         "review/codex/security$at in place of review/codex/code and" \
         "review/codex/security" >&2
+    exit 1
+fi
+# A check required from any source, rather than an app, which the rule names by
+# its integration_id, is one that any workflow's token can pass.
+# shellcheck disable=SC2016 # jq's own $variables, not the shell's
+loose=$(jq -rs --argjson names "$names" '[.[][]
+    | select(.type == "required_status_checks")
+    | .parameters.required_status_checks[]
+    | select(.integration_id == null and (.context | IN($names[])))
+    | .context] | unique | join(" and ")' "$work/rules")
+if [ -n "$loose" ]; then
+    echo "$prog: $base requires $loose from any source, which any" \
+        "workflow can pass: require each from the review app" >&2
+    exit 1
+fi
+# Without these, a findings review on a head that already passes blocks no
+# merge, a writer merges alone, and the branch can be rewritten, deleted or
+# created outside a pull request. Each ruleset's rules are listed apart, so the
+# pull request's are read across them, as where a second ruleset holds the
+# approval.
+# shellcheck disable=SC2016 # jq's own $variables, not the shell's
+missing=$(jq -rs '[.[][]] as $rules
+    | [$rules[] | select(.type == "pull_request") | .parameters] as $pr
+    | {"requiring every conversation resolved":
+        any($pr[]; .required_review_thread_resolution == true),
+       "requiring one approval":
+        any($pr[]; .required_approving_review_count >= 1),
+       "requiring approval of the most recent push":
+        any($pr[]; .require_last_push_approval == true),
+       "blocking force pushes": any($rules[]; .type == "non_fast_forward"),
+       "restricting deletions": any($rules[]; .type == "deletion"),
+       "restricting creations": any($rules[]; .type == "creation")}
+    | [to_entries[] | select(.value | not) | .key] | join(", ")' \
+    "$work/rules")
+if [ -n "$missing" ]; then
+    echo "$prog: $base's rulesets hold no rule $missing: add each" \
+        "(lib-shell-common README, Setting a Repository Up)" >&2
     exit 1
 fi
 if [ -n "$left" ]; then

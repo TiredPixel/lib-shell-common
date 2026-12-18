@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+#
+# Runs lint/needs-skipped on workflows in a scratch dir.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+root=$(readlink -f "$(dirname "$0")/../..")
+# shellcheck source=testing/harness
+source "$root/testing/harness"
+
+script=$root/lint/needs-skipped
+cd -- "$test_tmp"
+
+# The fix lint/needs-skipped gives for file $1.
+hint() {
+    echo "lint/needs-skipped: $1: give each job named an if testing its needs' results, as !cancelled() && needs.X.result == 'success', or, where X may be skipped, !cancelled() && (needs.X.result == 'success' || needs.X.result == 'skipped'); or write success() where being skipped with it is meant"
+}
+
+# The README's layout passes: build tests the result of cache, which can be
+# skipped, and publish that of build; a job waiting only on jobs with no if, or
+# whose if names a status function, in any case, passes too, as does a workflow
+# with no jobs.
+cat >layout.yml <<'EOF'
+on: push
+jobs:
+  cache:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+  build:
+    if: |-
+      !cancelled() &&
+      (needs.cache.result == 'success' || needs.cache.result == 'skipped')
+    needs: cache
+    runs-on: ubuntu-latest
+  publish:
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    needs: [build]
+    runs-on: ubuntu-latest
+  test:
+    runs-on: ubuntu-latest
+  report:
+    if: github.ref_type == 'tag'
+    needs: test
+    runs-on: ubuntu-latest
+  meant:
+    if: Success() && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+  failed:
+    if: failure()
+    needs: cache
+    runs-on: ubuntu-latest
+EOF
+echo 'on: push' >bare.yml
+test_check layout 0 '' '' "$script" layout.yml bare.yml
+
+# A job whose if names no status function, or that has none, is named where a
+# job it waits on, directly or through others, has an if, each such job named
+# nearest first; a function's name within another word is no status function.
+cat >skipped.yml <<'EOF'
+on: push
+jobs:
+  cache:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+  build:
+    needs: cache
+    runs-on: ubuntu-latest
+  publish:
+    if: github.ref_type == 'tag'
+    needs:
+      - build
+    runs-on: ubuntu-latest
+  notify:
+    if: steps.x.outputs.successful(1)
+    needs: [publish]
+    runs-on: ubuntu-latest
+EOF
+test_check skipped 1 'skipped.yml:6: job build is skipped wherever cache, which it waits on, is skipped
+skipped.yml:9: job publish is skipped wherever cache, which it waits on, is skipped
+skipped.yml:14: job notify is skipped wherever publish or cache, which it waits on, is skipped' \
+    "$(hint skipped.yml)" "$script" layout.yml skipped.yml
+
+# A file yq cannot read fails, named, and the rest are still checked.
+printf 'jobs: [\n' >invalid.yml
+yq_err=$(yq -p yaml -o yaml . invalid.yml 2>&1) || [ $? -eq 1 ]
+test_check invalid 1 \
+    'skipped.yml:6: job build is skipped wherever cache, which it waits on, is skipped
+skipped.yml:9: job publish is skipped wherever cache, which it waits on, is skipped
+skipped.yml:14: job notify is skipped wherever publish or cache, which it waits on, is skipped' \
+    "$yq_err
+lint/needs-skipped: invalid.yml: yq could not read it
+$(hint skipped.yml)" "$script" invalid.yml skipped.yml
+
+test_usage usage "lint/needs-skipped FILE..." "$script"
+
+test_finish
