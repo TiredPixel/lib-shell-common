@@ -191,28 +191,31 @@ review_form() {
 # Fails, showing the difference on stdout, where the copy of the review gate's
 # workflow differs from the library's template in more than its commit pins: an
 # upgrade re-pins the copy but never refreshes it, so a stale copy runs without
-# what the template has since gained.
+# what the template has since gained. A proposal of the copy pending in
+# .github/workflows.new/ is what runs once moved into place, so it is compared
+# in place of the copy.
 review_copy() {
-    local template copy
+    local template copy=$1 form
 
     template=$(review_form "$lib/github/review.yml") || return
-    copy=$(review_form .github/workflows/review.yml) || return
-    if ! diff -u --label "$lib/github/review.yml" \
-        --label .github/workflows/review.yml <(printf '%s\n' "$template") \
-        <(printf '%s\n' "$copy"); then
-        echo "$prog: .github/workflows/review.yml differs from the library's" \
-            'github/review.yml: copy it again (lib-shell-common README,' \
-            'Setting a Repository Up), or, where the difference is meant,' \
-            'set skip_checks+=(review-copy)' >&2
+    form=$(review_form "$copy") || return
+    if ! diff -u --label "$lib/github/review.yml" --label "$copy" \
+        <(printf '%s\n' "$template") <(printf '%s\n' "$form"); then
+        echo "$prog: $copy differs from the library's github/review.yml:" \
+            'copy it again (lib-shell-common README, Setting a Repository' \
+            'Up), or, where the difference is meant, set' \
+            'skip_checks+=(review-copy)' >&2
         return 1
     fi
 }
 
 # Not in the library itself, whose own review workflow runs the gate from its
 # tree.
-if [ -f .github/workflows/review.yml ] && [ "$lib" != "$(pwd -P)" ]; then
+copy=.github/workflows.new/review.yml
+[ -f "$copy" ] || copy=.github/workflows/review.yml
+if [ -f "$copy" ] && [ "$lib" != "$(pwd -P)" ]; then
     say 'checking the copy of github/review.yml'
-    check review-copy review_copy
+    check review-copy review_copy "$copy"
 fi
 
 take kube 'checking %d Kubernetes manifest(s)'

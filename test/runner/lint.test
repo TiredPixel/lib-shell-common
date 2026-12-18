@@ -1023,5 +1023,29 @@ lint: failed: review-copy" ]; then
 fi
 echo 'skip_checks=(review-copy)' >"$t/bin/settings"
 test_check review-skipped 0 '' "$review_progress" env -C "$t" "$script"
+# A pending proposal of the copy is compared in place of the stale copy, and
+# alone.
+: >"$t/bin/settings"
+mkdir "$t/.github/workflows.new"
+cp "$root/github/review.yml" "$t/.github/workflows.new/review.yml"
+test_check review-proposed 0 '' "$review_progress" env -C "$t" "$script"
+rm "$t/.github/workflows/review.yml"
+test_check review-proposed-alone 0 '' "$review_progress" \
+    env -C "$t" "$script"
+# A stale proposal fails, named, where the copy matches.
+cp "$root/github/review.yml" "$t/.github/workflows/review.yml"
+sed -i '/^      - closed$/d' "$t/.github/workflows.new/review.yml"
+rc=0
+env -C "$t" "$script" </dev/null >"$test_tmp/out" 2>"$test_tmp/err" || rc=$?
+if [ "$rc" != 1 ]; then
+    test_fail review-proposed-stale "exit $rc, not 1: $(<"$test_tmp/err")"
+elif ! grep -qxF -- '+++ .github/workflows.new/review.yml' "$test_tmp/out"; then
+    test_fail review-proposed-stale "stdout is: $(<"$test_tmp/out")"
+elif [ "$(<"$test_tmp/err")" != "$review_progress
+lint: .github/workflows.new/review.yml differs from the library's github/review.yml: copy it again (lib-shell-common README, Setting a Repository Up), or, where the difference is meant, set skip_checks+=(review-copy)
+
+lint: failed: review-copy" ]; then
+    test_fail review-proposed-stale "stderr is: $(<"$test_tmp/err")"
+fi
 
 test_finish
