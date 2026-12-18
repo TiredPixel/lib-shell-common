@@ -21,7 +21,7 @@ source "$root/test/helpers"
 
 script=bin/lint
 
-# The real yq, for the last case, jq, and taplo, found before they are faked.
+# The real yq, jq, and taplo, for the last cases, found before they are faked.
 yq=$(command -v yq)
 jq=$(command -v jq)
 taplo=$(command -v taplo)
@@ -899,5 +899,31 @@ EOF
 printf 'a: 1\nb: 2\n' >"$t/a.json"
 test_check yaml-named-json 0 '' $'\nlint: checking 1 YAML file(s)' \
     env -C "$t" "$script"
+
+# A copy of the review gate's workflow passes where it differs from the
+# template in its commit pins alone, here with the real jq too.
+test_runner_fake jq "exec $(printf %q "$jq") \"\$@\""
+t=$(test_runner_tree review-copy)
+: >"$t/bin/settings"
+sed 's/@[0-9a-f]\{40\}/@0123456789abcdef0123456789abcdef01234567/' \
+    "$root/github/review.yml" >"$t/.github/workflows/review.yml"
+review_progress=$'\nlint: checking the copy of github/review.yml'
+test_check review-copy 0 '' "$review_progress" env -C "$t" "$script"
+# A copy differing otherwise fails, the difference shown, unless skipped.
+sed -i '/^      - closed$/d' "$t/.github/workflows/review.yml"
+rc=0
+env -C "$t" "$script" </dev/null >"$test_tmp/out" 2>"$test_tmp/err" || rc=$?
+if [ "$rc" != 1 ]; then
+    test_fail review-stale "exit $rc, not 1: $(<"$test_tmp/err")"
+elif ! grep -qxF -- '-        "closed",' "$test_tmp/out"; then
+    test_fail review-stale "stdout is: $(<"$test_tmp/out")"
+elif [ "$(<"$test_tmp/err")" != "$review_progress
+lint: .github/workflows/review.yml differs from the library's github/review.yml: copy it again (lib-shell-common README, Setting a Repository Up), or, where the difference is meant, set skip_checks+=(review-copy)
+
+lint: failed: review-copy" ]; then
+    test_fail review-stale "stderr is: $(<"$test_tmp/err")"
+fi
+echo 'skip_checks=(review-copy)' >"$t/bin/settings"
+test_check review-skipped 0 '' "$review_progress" env -C "$t" "$script"
 
 test_finish

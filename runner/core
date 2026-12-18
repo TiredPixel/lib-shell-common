@@ -678,7 +678,7 @@ done
 # it.
 for f in unrepeated unmisread terraform_fmt main misread_keys actionlint_in \
     vault_unnamed semistandard_strict compose_config json_values \
-    upgrade_include taplo_lint; do
+    upgrade_include taplo_lint review_form review_copy; do
     if defines "$f"; then
         echo "$prog: $settings defines $f, which the runners define again;" \
             'rename it' >&2

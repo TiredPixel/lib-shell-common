@@ -2,10 +2,10 @@
 #
 # gh is faked, answering each read from a file under $api and keeping each check
 # run posted. Each case starts from pull request 7 of o/p into main, the default
-# branch, whose rules require both checks, open alone on $head, with no base
-# change, comments or reviews. The answers for pull request 7 are named for what
-# they hold, and another's end in -NUMBER. The fixtures keep the form of Codex's
-# summary, receipts and failure comment.
+# branch, whose rules require both checks from the review app, open alone on
+# $head, with no base change, comments or reviews. The answers for pull request
+# 7 are named for what they hold, and another's end in -NUMBER. The fixtures
+# keep the form of Codex's summary, receipts and failure comment.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -92,16 +92,33 @@ blank() {
     echo '[]' >"$api/$(of reviews)"
 }
 
+# Has the base's rules require the review checks named, each from the review
+# app, beside the workflow's own check.
+requires() {
+    # shellcheck disable=SC2016 # jq's own $variables, not the shell's
+    amend rules '.[0].parameters.required_status_checks |= [.[0]]
+        + [$names | split(" ")[] | {context: ., integration_id: 1}]' \
+        --arg names "$*"
+}
+
 reset() {
     rm -rf -- "$api"
     mkdir -- "$api"
     jq -cn --arg head "$head" '{state: "open", head: {sha: $head},
         base: {ref: "main", repo: {default_branch: "main"}}}' >"$api/pull"
+    # The other rules the gate needs, the approval in a ruleset of its own.
     jq -cn '[{type: "required_status_checks", parameters: {
-        required_status_checks: [{context: "review"},
-            {context: "review/codex/security"},
-            {context: "review/codex/code"}]}}]' \
-        >"$api/rules"
+        required_status_checks: [{context: "review"}]}},
+        {type: "pull_request", parameters: {
+            required_review_thread_resolution: true,
+            required_approving_review_count: 0,
+            require_last_push_approval: false}},
+        {type: "non_fast_forward"}, {type: "deletion"}, {type: "creation"},
+        {type: "pull_request", parameters: {
+            required_review_thread_resolution: false,
+            required_approving_review_count: 1,
+            require_last_push_approval: true}}]' >"$api/rules"
+    requires review/codex/security review/codex/code
     jq -cn --arg head "$head" \
         '[{number: 7, head: {sha: $head}, base: {ref: "main"}}]' >"$api/open"
     pr=7
@@ -488,17 +505,15 @@ expect "a deleted comment by Codex on a later page fails" 0 \
     "code failure comment deleted" \
     "security failure comment deleted"
 
-amend rules '.[0].parameters.required_status_checks = [
-    {context: "review/codex/code"}, {context: "review/codex/security@main"}]'
+requires review/codex/code review/codex/security@main
 comment "$codex" "$clean" 2000-01-02T00:00:00Z
 expect "only the checks the base requires are posted" 0 \
     "code success Codex review clean"
 
 amend pull '.base.ref = "release"'
 amend open '.[0].base.ref = "release"'
-amend rules '.[0].parameters.required_status_checks = [
-    {context: "review/codex/code@main"}, {context: "review/codex/code@release"},
-    {context: "review/codex/security@release"}]'
+requires review/codex/code@main review/codex/code@release \
+    review/codex/security@release
 comment "$codex" "$clean" 2000-01-02T00:00:00Z
 opened 8 release
 review "### 💡 Codex Review" 2000-01-03T00:00:00Z
@@ -507,14 +522,30 @@ expect "a base not the default has checks named for it" 0 \
     "security@release success Codex review clean"
 
 amend pull '.base.ref = "release"'
-amend rules '.[0].parameters.required_status_checks = [
-    {context: "review/codex/code"}, {context: "review/codex/code@release"},
-    {context: "review/codex/security@release"}]'
+requires review/codex/code review/codex/code@release \
+    review/codex/security@release
 comment "$codex" "$clean" 2000-01-02T00:00:00Z
 expect "a base not the default requiring a bare name fails what it requires" 1 \
     "code failure review gate failed" \
     "code@release failure review gate failed" \
     "security@release failure review gate failed"
+
+# A second ruleset requiring a check from any source, as GitHub's rules give it
+# with no integration_id, loosens it.
+amend rules '. += [{type: "required_status_checks", parameters: {
+    required_status_checks: [{context: "review/codex/code"}]}}]'
+expect "a check required from any source fails what the base requires" 1 \
+    "code failure review gate failed" \
+    "security failure review gate failed"
+
+amend rules 'del(.[-1], .[3])'
+expect "rules the gate needs missing fail what the base requires" 1 \
+    "code failure review gate failed" \
+    "security failure review gate failed"
+want="github/review-gate: main's rulesets hold no rule requiring one approval, requiring approval of the most recent push, restricting deletions: add each (lib-shell-common README, Setting a Repository Up)"
+if ! grep -qxF -- "$want" "$test_tmp/err"; then
+    test_fail "rules missing are named" "stderr: $(<"$test_tmp/err")"
+fi
 
 echo '[]' >"$api/rules"
 expect "a base requiring none posts nothing" 0
@@ -532,8 +563,7 @@ echo '[1]' >"$api/rules"
 expect "a pull request not open reads and posts nothing more" 0
 
 amend pull '.state = "closed"'
-amend rules '.[0].parameters.required_status_checks = [
-    {context: "review/codex/security"}]'
+requires review/codex/security
 left=$head
 expect "a pull request closed on its head fails the checks the base requires" \
     0 "security failure commit left"
