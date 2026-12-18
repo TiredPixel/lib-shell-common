@@ -51,6 +51,21 @@ while [ $# -gt 0 ]; do
     esac
 done
 [ -z "$project_branch" ] || [ -z "$no_project_branch" ] || usage
+# upgrade.mk exports UPGRADE_HOLD as upgrade_hold, so a projects-upgrade recipe
+# giving no --hold for a hold, such as an older or hand-written one, is refused
+# before anything moves, rather than move the held submodule. Read only where it
+# is set, so a run outside make checks nothing.
+if [ -n "${upgrade_hold+set}" ]; then
+    read -r -a held <<<"$upgrade_hold"
+    for h in "${held[@]}"; do
+        for p in "${hold[@]}"; do
+            [ "$p" != "$h" ] || continue 2
+        done
+        echo "$prog: $h: UPGRADE_HOLD holds it, but no --hold names it;" \
+            "give --hold for each, as the README's projects-upgrade does" >&2
+        exit 1
+    done
+fi
 # A name git refuses for a branch, such as --detach, would be read as an option.
 [ -z "$project_branch" ] ||
     project_branch=$(git check-ref-format --branch "$project_branch")

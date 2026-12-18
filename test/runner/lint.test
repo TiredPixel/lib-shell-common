@@ -103,6 +103,7 @@ lint_extra() {
 }
 EOF
 echo 'FROM scratch' >"$t/Dockerfile"
+printf 'build:\n' >"$t/Makefile"
 echo '{{ x }}' >"$t/t.j2"
 for f in a.yml u.yml a.json o.json; do
     echo '{}' >"$t/$f"
@@ -611,6 +612,29 @@ lint: group_vars/all/vault.yml: bin/settings names no vault_files; define vault_
 lint: failed: vault-unnamed' env -C "$t" "$script"
 echo 'skip_checks=(vault-unnamed)' >>"$t/bin/settings"
 test_check vault-unnamed-skipped 0 '' $'\nlint: checking 1 YAML file(s)' \
+    env -C "$t" "$script"
+
+# A make file defining an upgrade target, alone or beside others, fails the run,
+# named, where none includes upgrade.mk, but not one defining only another
+# target or variable starting so; the check may be skipped.
+t=$(test_runner_tree upgrade-include)
+rm -r -- "$t/.github"
+echo 'make_files() { make_found; }' >"$t/bin/settings"
+printf '%s\n' 'build:' 'upgrade: build' $'\tgit pull' >"$t/Makefile"
+echo 'x upgrade :' >"$t/db.mk"
+printf '%s\n' 'upgrade-pre:' 'UPGRADE := upgrade:' '.PHONY: upgrade' \
+    $'\tupgrade: x' >"$t/old.mk"
+make_progress=$'\nlint: checking 3 Makefile(s)'
+test_check upgrade-include 1 '' "$make_progress
+lint: Makefile: defines upgrade: but no make file includes upgrade.mk; replace its upgrade targets with the block the README's Upgrading the Library shows
+lint: db.mk: defines upgrade: but no make file includes upgrade.mk; replace its upgrade targets with the block the README's Upgrading the Library shows
+
+lint: failed: upgrade-include" env -C "$t" "$script"
+echo 'skip_checks=(upgrade-include)' >>"$t/bin/settings"
+test_check upgrade-include-skipped 0 '' "$make_progress" env -C "$t" "$script"
+echo 'skip_checks=()' >>"$t/bin/settings"
+echo '-include lib/shell-common/upgrade.mk' >>"$t/old.mk"
+test_check upgrade-include-included 0 '' "$make_progress" \
     env -C "$t" "$script"
 
 # xmlwf names, on stdout, each file not well-formed, a namespace prefix left

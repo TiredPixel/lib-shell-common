@@ -57,9 +57,33 @@ if [ ${#compose[@]} -gt 0 ]; then
     done
 fi
 
+# Fails, naming each, where a make file named defines an upgrade target and none
+# includes upgrade.mk, as a Makefile keeping upgrade targets of its own from
+# before upgrade.mk does, which skip every check upgrade-pre makes.
+upgrade_include() {
+    awk -v p="$prog" '
+        /^[[:space:]]*(-|s)?include[[:space:]](.*[[:space:]\/])?upgrade\.mk([[:space:]]|$)/ {
+            included = 1 }
+        /^([^[:space:]:#=][^:#=]*[[:space:]])?upgrade([[:space:]][^:#=]*)?::?([^=]|$)/ &&
+            !(FILENAME in defined) { defined[FILENAME]; named[++n] = FILENAME }
+        END {
+            if (included) exit
+            for (i = 1; i <= n; i++)
+                print p ": " named[i] ": defines upgrade: but no make file" \
+                    " includes upgrade.mk; replace its upgrade targets with" \
+                    " the block the README'\''s Upgrading the Library shows" \
+                    > "/dev/stderr"
+            exit (n > 0)
+        }' "$@"
+}
+
 take make 'checking %d Makefile(s)'
 if [ ${#make[@]} -gt 0 ]; then
     check checkmake checkmake "${make[@]}"
+    # The library's own upgrade.mk defines the targets the check looks for.
+    if [ "$lib" != "$(pwd -P)" ]; then
+        check upgrade-include upgrade_include "${make[@]}"
+    fi
 fi
 
 # Runs lint/misread-keys on the YAML files named, unless yaml_misread is empty.

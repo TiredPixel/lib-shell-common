@@ -660,6 +660,26 @@ expect hold "app's commit" "$(head_of "$w/app")" \
 expect hold "lib's commit" "$(head_of "$w/app/lib")" "$before_lib"
 expect hold "deep's commit" "$(head_of "$w/app/lib/deep")" "$before_deep"
 
+# A hold upgrade.mk passes as upgrade_hold that no --hold names is refused
+# before anything moves, and one --hold names passes.
+fixture
+upcommit app app2
+upcommit lib lib2
+before=$(head_of "$w/app")
+before_lib=$(head_of "$w/app/lib")
+export upgrade_hold=lib
+run --hold lib/deep
+expect_failure hold-dropped
+expect hold-dropped "app's commit" "$(head_of "$w/app")" "$before"
+expect hold-dropped "lib's commit" "$(head_of "$w/app/lib")" "$before_lib"
+grep -qxF "project/upgrade-pull: lib: UPGRADE_HOLD holds it, but no --hold \
+names it; give --hold for each, as the README's projects-upgrade does" \
+    "$w/err" || test_fail hold-dropped "stderr lacks the refusal: $(output)"
+run --hold lib
+expect hold-given status "$rc" 0
+expect hold-given "lib's commit" "$(head_of "$w/app/lib")" "$before_lib"
+unset upgrade_hold
+
 # A listed project's own submodule is held by its path from the top, its parent
 # moving.
 fixture

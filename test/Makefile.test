@@ -99,8 +99,10 @@ ok discard
 [ ! -e "$r/.git/lib-shell-common/upgrading" ] ||
     test_fail discard "the mark is left"
 
-# upgrade-post commits the lock docker/upgrade added, but neither a file named
-# as a lock nor a credential that appeared untracked during the upgrade.
+# upgrade-post refuses, naming each and committing nothing, a file named as a
+# lock or a credential that appeared untracked during the upgrade, and once
+# they are gone commits the lock docker/upgrade added.
+head=$(git -C "$r" rev-parse HEAD)
 run upgrade-pre
 ok strays
 run upgrade-pin
@@ -108,18 +110,24 @@ ok strays
 echo s >"$r/Dockerfile.lock/x/package.json"
 echo s >"$r/.netrc"
 run upgrade-post
+[ "$rc" -ne 0 ] || test_fail strays "upgrade-post passed"
+for f in .netrc Dockerfile.lock/x/package.json; do
+    grep -qF "upgrade-commit: $f: untracked; put it in the index" \
+        "$test_tmp/err" || test_fail strays "printed $(<"$test_tmp/err")"
+done
+[ "$(git -C "$r" rev-parse HEAD)" = "$head" ] || test_fail strays "HEAD moved"
+rm "$r/.netrc" "$r/Dockerfile.lock/x/package.json"
+run upgrade-post
 ok strays
 [ "$(git -C "$r" log -1 --format=%s)" = 'Upgrade pins' ] ||
     test_fail strays "no commit"
 [ "$(git -C "$r" show --format= --name-only HEAD)" = \
     Dockerfile.lock/y/requirements.txt ] ||
     test_fail strays "committed $(git -C "$r" show --format= --name-only HEAD)"
-[ "$(git -C "$r" status --porcelain)" = "?? .netrc
-?? Dockerfile.lock/x/package.json" ] ||
+[ -z "$(git -C "$r" status --porcelain)" ] ||
     test_fail strays "status is $(git -C "$r" status --porcelain)"
 [ ! -e "$r/.git/lib-shell-common/upgrading" ] ||
     test_fail strays "the mark is left"
-rm "$r/.netrc" "$r/Dockerfile.lock/x/package.json"
 
 # upgrade-post commits with the message UPGRADE_MESSAGE gives, quotes and line
 # breaks included.

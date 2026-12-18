@@ -677,7 +677,8 @@ done
 # one of the same name there unseen, so the run fails until the settings rename
 # it.
 for f in unrepeated unmisread terraform_fmt main misread_keys actionlint_in \
-    vault_unnamed semistandard_strict compose_config json_values; do
+    vault_unnamed semistandard_strict compose_config json_values \
+    upgrade_include; do
     if defines "$f"; then
         echo "$prog: $settings defines $f, which the runners define again;" \
             'rename it' >&2
