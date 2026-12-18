@@ -39,6 +39,9 @@ workflow_files() {
     printf '%s\0' github/review.yml
 }
 
+# Debian's pyflakes3 names its command so.
+actionlint_args+=(-pyflakes pyflakes3)
+
 md_files() {
     printf '%s\0' README.md
 }

@@ -5,9 +5,10 @@
 # ansible/ scripts running for real; yq and jq print the file they are given, so
 # it reads as already in form, but answer lint/repeat-keys's query with a repeat
 # only in each file FAKE_REPEAT names, and yq lint/misread-keys's with a key
-# only in each file FAKE_MISREAD names; python3 runs the real one, so
-# lint/jinja-parse parses each template, and xmlwf the real one, so its
-# arguments are seen to fail what they should.
+# only in each file FAKE_MISREAD names, and jq runs the real one to count a
+# file's values; python3 runs the real one, so lint/jinja-parse parses each
+# template, and xmlwf the real one, so its arguments are seen to fail what they
+# should.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -19,26 +20,32 @@ source "$root/test/helpers"
 
 script=bin/lint
 
-# The real yq, for the last case, found before test_runner_args fakes it.
+# The real yq, for the last case, and jq, found before test_runner_args fakes
+# them.
 yq=$(command -v yq)
+jq=$(command -v jq)
 test_runner_args
 test_runner_fakes shellcheck shfmt dockerfmt hadolint docker-compose checkmake \
     yamllint taplo mdformat dotenv-linter ruff semistandard prettier extra
 # actionlint also logs the directory it runs in, what that holds and where its
-# last path leads.
+# last path leads, and prints FAKE_STDERR to stderr.
 # shellcheck disable=SC2016 # The fake expands it.
 test_runner_fake actionlint 'printf "%s\n" "$PWD" \
     "$(LC_ALL=C ls -A | paste -sd " ")" "$(readlink -f -- "${!#}")" \
-    >'"$(printf %q "$test_tmp/actionlint.where")"
+    >'"$(printf %q "$test_tmp/actionlint.where")"'
+printf "%s" "${FAKE_STDERR-}" >&2'
 # The fakes tell the queries by their arguments before the path, as logged,
 # since the form checks also start -p.
-export repeat_yaml repeat_json misread_yaml
+printf -v values_json ' %q' -n '[inputs] | length'
+values_json=${values_json# }
+export repeat_yaml repeat_json misread_yaml values_json
 for tool in yq jq; do
     # shellcheck disable=SC2016 # The fake expands it.
     test_runner_fake "$tool" 'printf -v query " %q" "${@:1:$#-1}"
 case ${query# } in
 "$repeat_yaml" | "$repeat_json") named=${FAKE_REPEAT-} ;;
 "$misread_yaml") named=${FAKE_MISREAD-} ;;
+"$values_json") exec '"$(printf %q "$jq")"' "$@" ;;
 *) exec cat -- "${!#}" ;;
 esac
 [[ " $named " != *" ${!#} "* ]] || echo "[\"a\"]"'
@@ -55,8 +62,9 @@ tr -s " "'
 for tool in python3 xmlwf; do
     test_runner_fake "$tool" "exec $(printf %q "$(command -v "$tool")") \"\$@\""
 done
-# Passed to actionlint in every tree, as test_stub logs it.
-actionlint_ignore="-ignore $(printf %q '^unexpected key "queue" for "concurrency" section\.')"
+# Passed to actionlint in every tree, as test_stub logs it: runner/lint's
+# -verbose, then runner/core's ignore.
+actionlint_ignore="-verbose -ignore $(printf %q '^unexpected key "queue" for "concurrency" section\.')"
 # Passed to yamllint in every tree keeping no yamllint config of its own.
 yamllint_default="--strict -d $(printf %q \
     '{extends: default, rules: {comments: {min-spaces-from-content: 1}}}')"
@@ -159,7 +167,7 @@ lint: checking 1 Jinja template(s)'
 
 passes=(shellcheck shfmt shellcheck shfmt dockerfmt hadolint docker-compose
     docker-compose checkmake yq yq yq yamllint yq yq yq yamllint yamllint yq yq
-    yq yamllint actionlint kubeconform jq jq jq jq taplo taplo terraform
+    yq yamllint actionlint kubeconform jq jq jq jq jq jq taplo taplo terraform
     terraform mdformat dotenv-linter ruff ruff semistandard prettier prettier
     xmlwf ansible-lint python3 extra)
 
@@ -184,8 +192,9 @@ test_calls full yamllint "$yamllint_default -- a.yml" \
 test_calls full actionlint "$actionlint_ignore .github/workflows/build.yml"
 test_calls full kubeconform \
     "-strict -schema-location /opt/kube-schemas/\\{\\{.ResourceKind\\}\\}-\\{\\{.Group\\}\\}-\\{\\{.ResourceAPIVersion\\}\\}.json -schema-location /opt/kube-schemas/\\{\\{.ResourceKind\\}\\}\\{\\{.KindSuffix\\}\\}.json -"
-test_calls full jq "$repeat_json a.json" '--sort-keys . a.json' \
-    "$repeat_json o.json" '. o.json'
+test_calls full jq "$repeat_json a.json" "$values_json a.json" \
+    '--sort-keys . a.json' "$repeat_json o.json" "$values_json o.json" \
+    '. o.json'
 test_calls full taplo 'fmt --check --diff a.toml' 'lint a.toml'
 test_calls full terraform 'fmt -' 'fmt -'
 test_calls full mdformat '--wrap no --check README.md'
@@ -193,7 +202,9 @@ test_calls full dotenv-linter 'check .env.example'
 test_calls full ruff 'check --extend-select PERF\,RUF100\,E501 a.py' \
     'format --diff a.py'
 test_calls full semistandard a.js
-test_calls full prettier '--check a.css' '--check a.html'
+test_calls full prettier \
+    '--ignore-path /dev/null --with-node-modules --check a.css' \
+    '--ignore-path /dev/null --with-node-modules --check a.html'
 test_calls full xmlwf '-n -k -- a.xml'
 test_calls full ansible "$ansible_defaults -- play p\\ q" \
     ANSIBLE_CONFIG=play/ansible.cfg
@@ -217,8 +228,9 @@ test_calls repeat yq "$repeat_yaml a.yml" "$misread_yaml a.yml" \
     "$yq_yaml $yq_unsorted u.yml" "$repeat_yaml .github/workflows/build.yml" \
     "$misread_yaml .github/workflows/build.yml" \
     "$yq_yaml $yq_sorted .github/workflows/build.yml"
-test_calls repeat jq "$repeat_json a.json" '--sort-keys . a.json' \
-    "$repeat_json o.json" '. o.json'
+test_calls repeat jq "$repeat_json a.json" "$values_json a.json" \
+    '--sort-keys . a.json' "$repeat_json o.json" "$values_json o.json" \
+    '. o.json'
 
 # A YAML file holding a key yq writes plain that yaml_misread matches fails a
 # pass of its own, and is still checked for form.
@@ -242,7 +254,7 @@ env -C "$t" FAKE_FAIL="${passes[*]}" "$script" </dev/null >/dev/null \
 last=$(tail -n 1 -- "$test_tmp/err")
 if [ "$rc" != 1 ]; then
     test_fail fails "exit $rc, not 1: $(<"$test_tmp/err")"
-elif [ "$last" != 'lint: failed: shellcheck shfmt dockerfmt hadolint compose checkmake repeat-keys misread-keys yaml-keys yamllint yaml-layout workflow-keys actionlint kubeconform json-keys json-layout taplo-fmt taplo-lint terraform-fmt mdformat dotenv-linter ruff ruff-format semistandard prettier xmlwf ansible-lint jinja-parse extra' ]; then
+elif [ "$last" != 'lint: failed: shellcheck shfmt dockerfmt hadolint compose checkmake repeat-keys misread-keys yaml-keys yamllint yaml-layout workflow-keys actionlint kubeconform json-values json-keys json-layout taplo-fmt taplo-lint terraform-fmt mdformat dotenv-linter ruff ruff-format semistandard prettier xmlwf ansible-lint jinja-parse extra' ]; then
     test_fail fails "stderr ends: $last"
 fi
 test_calls fails order "${passes[@]}"
@@ -350,6 +362,26 @@ if [ -e "$t/gone" ]; then
 fi
 rm -- "$t/.git"
 
+# A rule actionlint turns off for a missing command fails the pass, named, and
+# one turned off by an empty command name passes; every other verbose line is
+# dropped, and any other line of stderr kept.
+verbose='verbose: Linting .github/workflows/build.yml
+verbose: Rule "shellcheck" was disabled since shellcheck command name was empty
+other
+'
+missing="Rule \"pyflakes\" was disabled: exec: \"pyflakes\": executable file not found in \$PATH"
+kept=${bare/'workflow(s)'/'workflow(s)
+other'}
+test_check rule-off 0 '' "$kept" env -C "$t" FAKE_STDERR="$verbose" "$script"
+test_calls rule-off actionlint \
+    "$actionlint_ignore -config-file .github/actionlint.yaml .github/workflows/build.yml"
+named=${kept/'other'/"other
+lint: actionlint: $missing"}
+test_check rule-missing 1 '' "$named"$'\n\nlint: failed: actionlint' \
+    env -C "$t" FAKE_STDERR="$verbose"$'verbose: '"$missing"$'\n' "$script"
+test_calls rule-missing actionlint \
+    "$actionlint_ignore -config-file .github/actionlint.yaml .github/workflows/build.yml"
+
 # The formatter's arguments reach the checks, so both enforce one layout, and
 # ShellCheck's, yamllint's, actionlint's, ruff's and ansible-lint's are the
 # repository's to change; an empty yaml_misread turns the misread-keys pass off.
@@ -400,11 +432,12 @@ test_calls overrides shellcheck '-S error s'
 test_calls overrides yq "$repeat_yaml u.yml" "$yq_yaml -P -I4 . u.yml" \
     "$repeat_yaml .github/workflows/build.yml" \
     "$yq_yaml -P -I4 sort_keys\\(..\\) .github/workflows/build.yml"
-test_calls overrides jq "$repeat_json a.json" \
-    '--indent 4 --sort-keys . a.json' "$repeat_json o.json" '--indent 4 . o.json'
+test_calls overrides jq "$repeat_json a.json" "$values_json a.json" \
+    '--indent 4 --sort-keys . a.json' "$repeat_json o.json" \
+    "$values_json o.json" '--indent 4 . o.json'
 test_calls overrides yamllint '-c y.yaml -- u.yml' \
     '-c y.yaml -- .github/workflows/build.yml'
-test_calls overrides actionlint '-shellcheck= .github/workflows/build.yml'
+test_calls overrides actionlint '-verbose -shellcheck= .github/workflows/build.yml'
 test_calls overrides mdformat '--wrap 80 --check README.md'
 test_calls overrides ruff 'check a.py' 'format --diff a.py'
 test_calls overrides ansible '--exclude lib/ --' ANSIBLE_CONFIG=
@@ -610,10 +643,12 @@ lint: checking 1 YAML file(s)
 lint: checking 1 workflow(s)
 
 lint: checking 1 JSON file(s)' env -C "$t" "$script"
-test_calls found order yq yq yq yamllint yq yq yq yamllint actionlint jq jq
+test_calls found order yq yq yq yamllint yq yq yq yamllint actionlint jq jq \
+    jq
 test_calls found yamllint "$yamllint_default -- a.yml" \
     "$yamllint_default -- .github/workflows/build.yml"
-test_calls found jq "$repeat_json a.json" '--sort-keys . a.json'
+test_calls found jq "$repeat_json a.json" "$values_json a.json" \
+    '--sort-keys . a.json'
 
 # A check skip_checks names is skipped, the rest of its pass still running, so
 # yaml-keys leaves the workflows' workflow-keys running, and workflow_yq_args
@@ -641,6 +676,64 @@ test_calls skip yq "$repeat_yaml a.yml" "$misread_yaml a.yml" \
     "$repeat_yaml .github/workflows/build.yml" \
     "$misread_yaml .github/workflows/build.yml" \
     "$yq_yaml -P . .github/workflows/build.yml"
+
+# A JSON file holding no value or several fails a pass of its own, in either
+# JSON set, though jq reads each as a stream of values.
+t=$(test_runner_tree json-values)
+cat >>"$t/bin/settings" <<'EOF'
+json_files() { printf '%s\0' a.json b.json; }
+json_ordered_files() { printf '%s\0' o.json; }
+EOF
+: >"$t/a.json"
+printf '%s\n' '{}' '{}' >"$t/b.json"
+printf '%s\n' '[]' '[]' >"$t/o.json"
+test_check json-values 1 '' '
+lint: checking 1 workflow(s)
+
+lint: checking 2 JSON file(s)
+lint: a.json: holds 0 JSON values, not one
+lint: b.json: holds 2 JSON values, not one
+
+lint: checking 1 ordered JSON file(s)
+lint: o.json: holds 2 JSON values, not one
+
+lint: failed: json-values' env -C "$t" "$script"
+
+# A warning semistandard reports fails its pass, though semistandard passes it,
+# a named file it ignores unlinted included.
+t=$(test_runner_tree js)
+cat >>"$t/bin/settings" <<'EOF'
+js_files() { printf '%s\0' a.js vendor/b.js; }
+EOF
+warnings='  a.js:1:1: Unexpected var, use let or const instead. (no-var) (warning)
+  vendor/b.js:0:0: File ignored because of a matching ignore pattern. Use "--no-ignore" to override. (null) (warning)'
+test_runner_fake semistandard "echo $(printf %q "$warnings")"
+test_check js-warning 1 "$warnings" '
+lint: checking 1 workflow(s)
+
+lint: checking 2 JavaScript file(s)
+
+lint: failed: semistandard' env -C "$t" "$script"
+test_calls js-warning semistandard 'a.js vendor/b.js'
+
+# A warning Compose writes to stderr fails the pass for its file, though Compose
+# passes it, and the files after it are still checked.
+t=$(test_runner_tree compose)
+cat >>"$t/bin/settings" <<'EOF'
+compose_files() { printf '%s\0' c1.yml c2.yml; }
+EOF
+# shellcheck disable=SC2016 # The fake expands it.
+test_runner_fake docker-compose '[ "$2" != c1.yml ] ||
+    echo "WARN[0000] The TAG variable is not set." >&2'
+test_check compose-warning 1 '' '
+lint: checking 2 Compose file(s)
+WARN[0000] The TAG variable is not set.
+
+lint: checking 1 workflow(s)
+
+lint: failed: compose' env -C "$t" "$script"
+test_calls compose-warning docker-compose \
+    "-f c1.yml --profile \\* config -q" "-f c2.yml --profile \\* config -q"
 
 # A YAML file is read as YAML whatever its name, as bin/format reads it, so one
 # named .json is in form, here with the real yq.

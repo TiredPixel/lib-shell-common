@@ -21,7 +21,7 @@
 # TRACK ARG YQ_SHA256_AMD64 sha256:https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_amd64 https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/checksums-bsd
 # TRACK ARG YQ_SHA256_ARM64 sha256:https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_arm64 https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/checksums-bsd
 # TRACK ARG YQ_VERSION github:mikefarah/yq
-# TRACK LOCK dev debian:ca-certificates debian:curl debian:diffutils debian:docker-compose debian:expat debian:git debian:git-lfs debian:jq debian:locales debian:make debian:python3-jinja2 debian:python3-venv debian:shellcheck debian:shfmt debian:yamllint
+# TRACK LOCK dev debian:ca-certificates debian:curl debian:diffutils debian:docker-compose debian:expat debian:git debian:git-lfs debian:jq debian:locales debian:make debian:pyflakes3 debian:python3-jinja2 debian:python3-venv debian:shellcheck debian:shfmt debian:yamllint
 # TRACK LOCK mdformat pypi:mdformat pypi:mdformat-frontmatter pypi:mdformat-gfm
 # TRACK LOCK wheels debian:python3-pip
 #===============================================================================

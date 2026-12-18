@@ -146,14 +146,18 @@ main() {
         check semistandard semistandard --fix "${js[@]}"
     fi
 
+    # The set alone picks the files, since Prettier skips a named file that
+    # .gitignore or .prettierignore matches, or that lies under node_modules/.
     take css 'formatting %d CSS file(s)'
     if [ ${#css[@]} -gt 0 ]; then
-        check prettier prettier --write "${css[@]}"
+        check prettier prettier --ignore-path /dev/null --with-node-modules \
+            --write "${css[@]}"
     fi
 
     take html 'formatting %d HTML file(s)'
     if [ ${#html[@]} -gt 0 ]; then
-        check prettier prettier --write "${html[@]}"
+        check prettier prettier --ignore-path /dev/null --with-node-modules \
+            --write "${html[@]}"
     fi
 
     # Empty where the tree is the Ansible project: no path for ansible-lint.

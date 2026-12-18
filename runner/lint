@@ -35,12 +35,25 @@ if [ ${#docker[@]} -gt 0 ]; then
     check dockerfile-pins "$lib/lint/dockerfile-pins" "${docker[@]}"
 fi
 
+# Runs Compose's config -q on file $1 under every profile, since Compose skips
+# the checks of a service whose profile is off, and fails where Compose writes
+# anything to stderr, which it leaves empty for a file that passes: it only
+# warns, exiting 0, of an obsolete version key and of an unset variable with no
+# default, which it blanks, and has no option to fail on a warning.
+compose_config() {
+    local err rc=0
+
+    { err=$("${compose_cmd[@]}" -f "$1" --profile '*' config -q 2>&1 >&3); } \
+        3>&1 || rc=$?
+    [ -z "$err" ] || printf '%s\n' "$err" >&2
+    [ "$rc" -eq 0 ] && [ -z "$err" ]
+}
+
 take compose 'checking %d Compose file(s)'
 if [ ${#compose[@]} -gt 0 ]; then
-    # One file at a time, so none is merged into another, and every profile,
-    # since Compose skips the checks of a service whose profile is off.
+    # One file at a time, so none is merged into another.
     for f in "${compose[@]}"; do
-        check compose "${compose_cmd[@]}" -f "$f" --profile '*' config -q
+        check compose compose_config "$f"
     done
 fi
 
@@ -93,9 +106,17 @@ if [ ${#yaml_lint[@]} -gt 0 ]; then
     check yamllint yamllint "${yamllint_args[@]}" -- "${yaml_lint[@]}"
 fi
 
-# Runs actionlint in directory $1, with the arguments after it.
+# Runs actionlint in directory $1, with the arguments after it, under -verbose,
+# since actionlint turns its pyflakes or ShellCheck rule off where the command
+# is missing and says so only there; each such line fails the run, named on
+# stderr, and every other verbose line is dropped. A rule turned off by an empty
+# command name, such as -pyflakes '', passes.
 actionlint_in() (
-    cd -- "$1" && actionlint "${@:2}"
+    cd -- "$1" && { actionlint -verbose "${@:2}" 2>&1 >&3 | awk -v p="$prog" '
+        /^verbose: Rule "[^"]*" was disabled: / {
+            print p ": actionlint: " substr($0, 10); bad = 1; next }
+        !/^verbose: / { print }
+        END { exit bad }' >&2; } 3>&1
 )
 
 # A tool given no path fails or reads something else, so an empty list skips it.
@@ -131,10 +152,29 @@ if [ ${#kube[@]} -gt 0 ]; then
         < <(printf '%s\0' "${kube[@]}")
 fi
 
+# Fails, naming each, where a JSON file named holds no value or several, such as
+# an empty file or JSON Lines, which the other JSON checks pass, since jq reads
+# a stream of values.
+json_values() {
+    local path n bad=0
+
+    for path; do
+        if ! n=$(jq -n '[inputs] | length' "$path"); then
+            echo "$prog: $path: jq could not read it" >&2
+            bad=1
+        elif [ "$n" != 1 ]; then
+            echo "$prog: $path: holds $n JSON values, not one" >&2
+            bad=1
+        fi
+    done
+    return "$bad"
+}
+
 take json 'checking %d JSON file(s)'
 if [ ${#json[@]} -gt 0 ]; then
     check repeat-keys "$lib/lint/repeat-keys" json \
         < <(printf '%s\0' "${json[@]}")
+    check json-values json_values "${json[@]}"
     check json-keys "$lib/lint/form-diff" jq "${jq_args[@]}" \
         < <(printf '%s\0' "${json[@]}")
 fi
@@ -143,6 +183,7 @@ take json_ordered 'checking %d ordered JSON file(s)'
 if [ ${#json_ordered[@]} -gt 0 ]; then
     check repeat-keys "$lib/lint/repeat-keys" json \
         < <(printf '%s\0' "${json_ordered[@]}")
+    check json-values json_values "${json_ordered[@]}"
     check json-layout "$lib/lint/form-diff" jq "${jq_ordered_args[@]}" \
         < <(printf '%s\0' "${json_ordered[@]}")
 fi
@@ -179,19 +220,35 @@ if [ ${#python[@]} -gt 0 ]; then
     check ruff-format ruff format --diff "${python[@]}"
 fi
 
+# Runs semistandard on the files named, printing what it reports, and fails on
+# a warning too, which it passes: a named file it ignores without linting it,
+# such as one under vendor/, and a rule it warns of, such as no-var.
+semistandard_strict() {
+    local out rc=0
+
+    out=$(semistandard "$@") || rc=$?
+    [ -z "$out" ] || printf '%s\n' "$out"
+    [ "$rc" -eq 0 ] && ! grep -q ' (warning)$' <<<"$out"
+}
+
 take js 'checking %d JavaScript file(s)'
 if [ ${#js[@]} -gt 0 ]; then
-    check semistandard semistandard "${js[@]}"
+    check semistandard semistandard_strict "${js[@]}"
 fi
 
+# The set alone picks the files, since Prettier skips a named file that
+# .gitignore or .prettierignore matches, or that lies under node_modules/,
+# reporting it as checked.
 take css 'checking %d CSS file(s)'
 if [ ${#css[@]} -gt 0 ]; then
-    check prettier prettier --check "${css[@]}"
+    check prettier prettier --ignore-path /dev/null --with-node-modules \
+        --check "${css[@]}"
 fi
 
 take html 'checking %d HTML file(s)'
 if [ ${#html[@]} -gt 0 ]; then
-    check prettier prettier --check "${html[@]}"
+    check prettier prettier --ignore-path /dev/null --with-node-modules \
+        --check "${html[@]}"
 fi
 
 # Checked, never formatted, since XML's whitespace can be content.

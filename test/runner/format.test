@@ -125,7 +125,9 @@ test_calls full dotenv-linter 'fix --no-backup .env.example'
 test_calls full ruff \
     'check --fix-only --extend-select PERF\,RUF100\,E501 a.py' 'format a.py'
 test_calls full semistandard '--fix a.js'
-test_calls full prettier '--write a.css' '--write a.html'
+test_calls full prettier \
+    '--ignore-path /dev/null --with-node-modules --write a.css' \
+    '--ignore-path /dev/null --with-node-modules --write a.html'
 test_calls full ansible "--fix=all $ansible_defaults -- play p\\ q" \
     ANSIBLE_CONFIG=play/ansible.cfg
 test_calls full extra ''
