@@ -269,6 +269,13 @@ compose.override.yml
 compose.yaml
 d/docker-compose.yml'
 test_check found-yaml 0 "$yaml" '' env -C "$t" "$driver" yaml_found
+# So does a search of the repository's own naming each path from ./.
+cp -- "$t/bin/settings" "$test_tmp/kinds-settings"
+cat >>"$t/bin/settings" <<'EOF'
+found() { find . -type f \( "$@" \) -print0 | LC_ALL=C sort -z; }
+EOF
+test_check found-yaml-dot 0 "$yaml" '' env -C "$t" "$driver" yaml_found
+mv -- "$test_tmp/kinds-settings" "$t/bin/settings"
 test_check found-json 0 $'a.json\nd/tsconfig-base.json' '' \
     env -C "$t" "$driver" json_found
 test_check found-toml 0 a.toml '' env -C "$t" "$driver" toml_found

@@ -80,14 +80,16 @@ upgrade:
 # there likewise override any ignore setting. The tests refuse a held
 # submodule's work in progress too, and the directory a nested submodule leaves
 # behind once its parent moves to a commit that drops it, until it is deleted by
-# hand. The file upgrading, created in Git's directory for the worktree once the
-# checks pass, lets upgrade-post run only once an upgrade has begun. Kept there,
-# it marks this worktree's upgrade alone and needs no ignore rule.
+# hand. The file lib-shell-common/upgrading, created in Git's directory for the
+# worktree once the checks pass, lets upgrade-post run only once an upgrade has
+# begun. Kept there, it marks this worktree's upgrade alone and needs no ignore
+# rule, and its directory, named for the library, keeps it apart from Git's own
+# files.
 upgrade-pre:
 	git diff --cached --quiet --ignore-submodules=none && test -z "$$(git status --porcelain --untracked-files=normal $(if $(upgrade_projects),--ignore-submodules=none,--ignore-submodules=all))" && UPGRADE_SUBMODULES='$(UPGRADE_SUBMODULES)' git submodule foreach -q --recursive 'i=dirty; for s in $$UPGRADE_SUBMODULES; do s=$${s#./}; case $$displaypath/ in "$${s%/}"/*) i=all ;; esac; done; git diff --cached --quiet --ignore-submodules=none && test -z "$$(git status --porcelain --untracked-files=normal --ignore-submodules=$$i)"'
 	$(if $(UPGRADE_SUBMODULES),$(SHELL_COMMON)/project/submodule-update $(UPGRADE_SUBMODULES))
 	test -z "$$(git -C $(SHELL_COMMON) status --porcelain --untracked-files=normal)"
-	touch "$$(git rev-parse --git-path upgrading)"
+	m=$$(git rev-parse --git-path lib-shell-common/upgrading) && mkdir -p "$${m%/*}" && touch "$$m"
 	$(if $(upgrade_move),$(SHELL_COMMON)/project/submodule-upgrade $(upgrade_move))
 upgrade-pin:
 	$(if $(UPGRADE_PIN_ARGS),$(SHELL_COMMON)/docker/upgrade $(UPGRADE_PIN_ARGS))
@@ -97,10 +99,11 @@ upgrade-pin:
 upgrade-workflows-propose:
 	$(SHELL_COMMON)/github/workflows-propose
 # upgrade-pre at the library's earlier commits marked an upgrade begun with
-# tmp/upgrading, which an upgrade moving the library from such a commit leaves,
-# so upgrade-post moves that mark to Git's directory first.
+# tmp/upgrading, or with upgrading at the top of Git's directory, which an
+# upgrade moving the library from such a commit leaves, so upgrade-post moves
+# either mark to its place first.
 upgrade-post:
-	m=$$(git rev-parse --git-path upgrading) && { test ! -e tmp/upgrading || mv tmp/upgrading "$$m"; } && test -e "$$m"
+	m=$$(git rev-parse --git-path lib-shell-common/upgrading) && for o in tmp/upgrading "$$(git rev-parse --git-path upgrading)"; do if [ -e "$$o" ]; then mkdir -p "$${m%/*}" && mv "$$o" "$$m" || exit; fi; done && test -e "$$m"
 	$(MAKE) build
 	$(MAKE) format
 	$(MAKE) test
@@ -113,14 +116,15 @@ upgrade-post:
 upgrade-commit:
 	git add -u -- . $(addprefix :!,$(upgrade_projects))
 	git diff --cached --quiet || git commit -m "$$upgrade_message"
-	rm "$$(git rev-parse --git-path upgrading)"
+	rm "$$(git rev-parse --git-path lib-shell-common/upgrading)"
 # git reset --hard discards every change to a tracked file and removes each new
 # file marked intent-to-add with git add -N; an unmarked untracked file stays.
 # Each submodule UPGRADE_SUBMODULES names, and each inside it, then returns to
-# the commit its parent records. Either mark of an upgrade begun goes too.
+# the commit its parent records. Each mark of an upgrade begun, the earlier
+# commits' included, goes too.
 upgrade-discard:
 	git reset --hard
 	$(if $(UPGRADE_SUBMODULES),$(SHELL_COMMON)/project/submodule-update $(UPGRADE_SUBMODULES))
-	rm -f tmp/upgrading "$$(git rev-parse --git-path upgrading)"
+	rm -f tmp/upgrading "$$(git rev-parse --git-path upgrading)" "$$(git rev-parse --git-path lib-shell-common/upgrading)"
 .PHONY: upgrade upgrade-pre upgrade-pin upgrade-workflows-propose upgrade-post \
 	upgrade-commit upgrade-discard

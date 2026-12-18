@@ -60,7 +60,8 @@ refused() {
     if make -s -C "$2" upgrade-pre "${@:3}" >"$test_tmp/out" 2>&1; then
         test_fail "$1" "upgrade-pre passed"
     fi
-    [ ! -e "$2/.git/upgrading" ] || test_fail "$1" "the mark is left"
+    [ ! -e "$2/.git/lib-shell-common/upgrading" ] ||
+        test_fail "$1" "the mark is left"
 }
 
 # Makes $w/lib, the library: the real upgrade.mk, project/submodule-update, and
@@ -228,7 +229,8 @@ upcommit api on
 git -C "$w/multi/api" pull -q
 refused sweep-moved "$w/multi"
 echo edit >>"$w/multi/x"
-touch "$w/multi/.git/upgrading"
+mkdir -p "$w/multi/.git/lib-shell-common"
+touch "$w/multi/.git/lib-shell-common/upgrading"
 ok pointers "$w/multi" upgrade-post
 [ "$(git -C "$w/multi" status --porcelain)" = ' M api' ] ||
     test_fail pointers "status is $(git -C "$w/multi" status --porcelain)"
