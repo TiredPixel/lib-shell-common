@@ -74,6 +74,17 @@ if [ -n "$s" ]; then
     printf '%s\n' "$prog: ${s//$'\n'/$'\n'$prog: }" >&2
 fi
 
+# Fetches each project's tags from its own remote first, so the tag chosen and
+# the check that HEAD is not released see each release made from elsewhere.
+# Fetch refuses a tag on its own remote that differs from the one here, and
+# leaves submodules alone, as a release needs nothing from their remotes.
+# shellcheck disable=SC2016 # Expanded by the bash each runs.
+"$dir/each" bash -c '
+    set -Eeuo pipefail
+    shopt -s inherit_errexit failglob
+    git fetch -q --no-recurse-submodules --tags \
+        "$(git config --get --default origin clone.defaultRemoteName)"' bash
+
 if [ $# -eq 2 ]; then
     tag=$2
 else
@@ -99,9 +110,7 @@ fi
 # one pushed by someone else, and a HEAD that its branch on its own remote
 # lacks, naming the commits to merge into it: BRANCH, or for a project the
 # branch .gitmodules names, read as project/submodule-branch reads it. Fetch
-# refuses a tag on its own remote that differs from the one here, and a branch
-# the remote lacks. Fetches leave submodules alone, as a release needs nothing
-# from their remotes.
+# refuses a branch the remote lacks, and leaves submodules alone.
 # shellcheck disable=SC2016 # Expanded by the bash each runs.
 "$dir/each" bash -c '
     set -Eeuo pipefail
@@ -111,7 +120,6 @@ fi
     [ "$PWD" = "$3" ] || branch=$(submodule_branch "$3" "${PWD#"$3/"}")
     branch=${branch:-$2}
     o=$(git config --get --default origin clone.defaultRemoteName)
-    git fetch -q --no-recurse-submodules --tags "$o"
     if t=$(git rev-parse -q --verify "refs/tags/$1^{commit}"); then
         [ "$t" = "$(git rev-parse HEAD)" ] && git verify-tag "$1" || {
             echo "$0: $PWD: tag $1 is not on HEAD, or does not verify" >&2
