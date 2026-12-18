@@ -9,7 +9,7 @@
 # job's if skips has a group of its own, the group repeating that filter, so it
 # takes no place in the queue, which holds 100 runs and cancels any beyond, the
 # run for a push among them (GitHub's Workflow syntax for GitHub Actions, read
-# 2026-12-12).
+# 12 Dec 2026).
 concurrency:
   cancel-in-progress: false
   # One line, the form yq gives an expression.
@@ -29,7 +29,7 @@ jobs:
     # collaborator did, to run it again. Codex's refusal of an account not
     # linked to Codex changes nothing the gate reads, so posting one runs
     # nothing. Codex's app id is its comments' performed_via_github_app.id (read
-    # 2026-12-13).
+    # 13 Dec 2026).
     # One line, the form yq gives an expression.
     # yamllint disable-line rule:line-length
     if: github.event.pull_request || github.event.issue.pull_request && (github.event.comment.performed_via_github_app.id == 1144995 && !(github.event.action == 'created' && startsWith(github.event.comment.body, 'To use Codex here, [create a Codex account and connect to github](')) || contains(fromJSON('["COLLABORATOR", "MEMBER", "OWNER"]'), github.event.comment.author_association))
@@ -73,7 +73,7 @@ name: Review
       - edited
   # Runs the default branch's copy, so a pull request cannot change the workflow
   # to take the key; a public repository needs an Actions event policy allowing
-  # this event explicitly (lib-shell-common's README, Setting a repository up).
+  # this event explicitly (lib-shell-common's README, Setting a Repository Up).
   pull_request_target:
     types:
       # Judges the head of one closed unmerged again from the other open pull

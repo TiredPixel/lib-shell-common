@@ -9,6 +9,15 @@ defaults:
     shell: bash -Eeuo pipefail -O inherit_errexit -O failglob {0}
 jobs:
   build:
+    # Waits for cache, so it reuses the dev image cache has just pushed, and
+    # still runs where cache is skipped, as on pull requests and apps' pushes. A
+    # job waiting on build is skipped whenever cache is, unless its own if holds
+    # a status check function, such as !cancelled(), and tests
+    # needs.build.result itself.
+    if: |-
+      !cancelled() &&
+      (needs.cache.result == 'success' || needs.cache.result == 'skipped')
+    needs: cache
     permissions:
       contents: read
       packages: read

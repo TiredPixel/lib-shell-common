@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
-# Fast-forwards the repository, then checks every submodule out, recursively, at
-# the commit its parent records. project/upgrade-pull moves submodules on
-# instead.
+# Fast-forwards the repository, or pulls it as branch.<name>.rebase, pull.rebase
+# or pull.ff says, then checks every submodule out, recursively, at the commit
+# its parent records. project/upgrade-pull moves submodules on instead.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -23,6 +23,16 @@ dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 source "$dir/git-settings"
 source "$dir/submodule-checkout"
 
-# --ff-only whatever pull.rebase or pull.ff say, so a diverged branch stops it.
-git pull --ff-only --no-recurse-submodules
+# --ff-only, so a diverged branch stops it, unless branch.<name>.rebase,
+# pull.rebase or pull.ff says how to pull. A detached HEAD has no branch, and
+# git pull refuses it, saying so.
+how=
+branch=$(git symbolic-ref -q --short HEAD) || [ $? -eq 1 ]
+[ -z "$branch" ] ||
+    how=$(git config --get --default '' "branch.$branch.rebase")
+how+=$(git config --get --default '' pull.rebase)
+how+=$(git config --get --default '' pull.ff)
+ff=()
+[ -n "$how" ] || ff=(--ff-only)
+git pull "${ff[@]}" --no-recurse-submodules
 submodule_checkout .

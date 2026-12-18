@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+#
+# Parses each Jinja template named NUL-separated on stdin, without rendering it,
+# with the options Ansible's template module defaults to: trim_blocks on and no
+# extension. A first line starting #jinja2: sets the template's options, as
+# Ansible reads that line: comma-separated key: value pairs, each value a Python
+# literal, refusing what Ansible refuses; the line parses as blank, so line
+# numbers stay true. ansible-lint reads Jinja only inside YAML, so a role
+# template's syntax error otherwise shows only once Ansible renders it on a
+# host. Names each syntax error on stdout as FILE:LINE: message, and on stderr
+# each file it cannot read as UTF-8. Never writes. Tries every file, and fails
+# where any fails.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+prog=lint/jinja-parse
+
+# Given the program's name, then the paths.
+# shellcheck disable=SC2016 # Backticks in a message of Ansible's.
+code='
+import ast
+import sys
+
+import jinja2
+import jinja2.defaults
+
+header = "#jinja2:"
+# The options ansible-core 2.20 lets the header set, and the types it takes.
+options = {
+    "block_start_string": str,
+    "block_end_string": str,
+    "variable_start_string": str,
+    "variable_end_string": str,
+    "comment_start_string": str,
+    "comment_end_string": str,
+    "line_statement_prefix": (str, type(None)),
+    "line_comment_prefix": (str, type(None)),
+    "trim_blocks": bool,
+    "lstrip_blocks": bool,
+    "newline_sequence": str,
+    "keep_trailing_newline": bool,
+}
+newlines = ("\n", "\r\n", "\r")
+
+
+def error(message):
+    """Returns a syntax error the header gives."""
+    return jinja2.TemplateSyntaxError(message, 1)
+
+
+def environment(text):
+    """Returns the text with its header blanked, and its Environment."""
+    kwargs = {"trim_blocks": True}
+    if not text.startswith(header):
+        return text, jinja2.Environment(**kwargs)
+    eol = text.find("\n")
+    if eol == -1:
+        raise error(f"Missing newline after {header!r} override.")
+    for pair in text[len(header):eol].split(","):
+        if not pair.strip():
+            raise error(f"Empty {header!r} override pair not allowed.")
+        key, colon, raw = pair.partition(":")
+        key = key.strip()
+        if not colon:
+            raise error(
+                f"Missing key-value separator `:` in {header!r} override pair"
+                f" {pair!r}."
+            )
+        if key not in options:
+            raise error(f"Invalid {header!r} override key {key!r}.")
+        invalid = (
+            f"Invalid {header!r} override value {raw.strip()!r} for {key!r}."
+        )
+        try:
+            value = ast.literal_eval(raw)
+        except (SyntaxError, TypeError, ValueError) as exc:
+            raise error(invalid) from exc
+        if not isinstance(value, options[key]):
+            raise error(invalid)
+        kwargs[key] = value
+    # Checks Ansible makes, and Jinja only in part, by assert.
+    starts = {
+        kwargs.get(key, getattr(jinja2.defaults, key.upper()))
+        for key in ("block_start_string", "variable_start_string",
+                    "comment_start_string")
+    }
+    if len(starts) < 3:
+        raise error(
+            "Block, variable and comment start strings must be different."
+        )
+    newline = kwargs.get("newline_sequence", "\n")
+    if newline not in newlines:
+        raise error(
+            f"newline_sequence must be one of {newlines!r} instead of"
+            f" {newline!r}."
+        )
+    return text[eol:], jinja2.Environment(**kwargs)
+
+
+prog, *paths = sys.argv[1:]
+failed = False
+for path in paths:
+    try:
+        # Untranslated, as Ansible reads it, so a header ends only at \n.
+        with open(path, encoding="utf-8", newline="") as f:
+            text = f.read()
+    except OSError as exc:
+        print(f"{prog}: {path}: {exc.strerror or exc}", file=sys.stderr)
+        failed = True
+        continue
+    except UnicodeDecodeError as exc:
+        print(f"{prog}: {path}: {exc}", file=sys.stderr)
+        failed = True
+        continue
+    try:
+        text, env = environment(text)
+        env.parse(text)
+    except jinja2.TemplateSyntaxError as exc:
+        print(f"{path}:{exc.lineno}: {exc.message}")
+        failed = True
+sys.exit(failed)
+'
+
+if [ $# -ne 0 ]; then
+    echo "Usage: $prog < PATHS" >&2
+    exit 2
+fi
+
+mapfile -d '' paths
+# -P, so no module in the directory it runs from shadows one Python imports, and
+# -W error, so a warning, the import's included, fails the run.
+exec python3 -P -W error -c "$code" "$prog" "${paths[@]}"

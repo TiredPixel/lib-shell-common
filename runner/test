@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
-# The gate: the lint beside the path this runner was run as, bin/lint for
-# bin/test, then the tests test_files lists, or those of them named. Runs from
-# the root of the repository.
+# The gate: test_lint, by default the lint beside the path this runner was run
+# as, bin/lint for bin/test, then the tests test_files lists, or those of them
+# named. Runs from the root of the repository.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -14,6 +14,7 @@ declare -a tests
 declare -A listed=()
 
 collect tests test_files
+in_tree tests test_files
 for t in "${tests[@]}"; do
     listed[$t]=1
 done
@@ -26,7 +27,7 @@ for t; do
 done
 if [ $# -eq 0 ]; then
     # Skipped for named tests, which cost far less than linting the tree.
-    "$(dirname "$0")/lint"
+    test_lint
     set -- "${tests[@]}"
 fi
 exec "$lib/testing/run" "$prog" "$@"

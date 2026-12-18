@@ -15,6 +15,9 @@ source "$lib/shell/collect"
 # shellcheck source=../shell/rewrite
 source "$lib/shell/rewrite"
 
+# Follows each sourced file, found from the sourcing script's own directory.
+# shellcheck disable=SC2034 # Read by the scripts that source this file.
+shellcheck_args=(-x -P SCRIPTDIR)
 # shellcheck disable=SC2034 # Read by the scripts that source this file.
 shfmt_args=(-i 4)
 # shellcheck disable=SC2034 # Read by the scripts that source this file.
@@ -23,12 +26,58 @@ dockerfmt_args=(--newline)
 jq_args=(--sort-keys .)
 # shellcheck disable=SC2034 # Read by the scripts that source this file.
 jq_ordered_args=(.)
+# Each string that PyYAML's resolvers or Psych's scanner read as another type,
+# from their own regexes, save yes, no, on, and off in any case, whose quotes yq
+# -P keeps as they are, and PyYAML's other booleans, its nulls, and its merge
+# key, which yq quotes; Psych's symbols only as yq writes them plain, so that
+# one yq quotes keeps its own quotes, and Psych's \s as a space or tab.
+yaml_misread=
+# PyYAML: floats, ints, the sexagesimal ones included, dates, and the value key.
+yaml_misread+='[-+]?[0-9][0-9_]*[.][0-9_]*([eE][-+][0-9]+)?|'
+yaml_misread+='[.][0-9][0-9_]*([eE][-+][0-9]+)?|'
+yaml_misread+='[-+]?[0-9][0-9_]*(:[0-5]?[0-9])+[.][0-9_]*|'
+yaml_misread+='[-+]?0b[0-1_]+|[-+]?0[0-7_]+|[-+]?(0|[1-9][0-9_]*)|'
+yaml_misread+='[-+]?0x[0-9a-fA-F_]+|[-+]?[1-9][0-9_]*(:[0-5]?[0-9])+|'
+yaml_misread+='[0-9]{4}-[0-9]{2}-[0-9]{2}|=|'
+# Psych: booleans and null in any case, times, dates, infinities, NaN, symbols,
+# sexagesimal numbers, floats, and ints, commas allowed.
+yaml_misread+='(?i:true|false|null)|'
+yaml_misread+='-?[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}([Tt]|[[:blank:]]+)'
+yaml_misread+='[0-9]{1,2}:[0-9]{2}:[0-9]{2}([.][0-9]*)?'
+yaml_misread+='([[:blank:]]*(Z|[-+][0-9]{1,2}:?([0-9]{2})?))?|'
+yaml_misread+='[0-9]{4}-(1[012]|0[0-9]|[0-9])-([12][0-9]|3[01]|0[0-9]|[0-9])|'
+yaml_misread+='[-+]?[.](?i:inf)|[.](?i:nan)|'
+yaml_misread+=':+[^[:space:]:]([^[:space:]:]|:+[^[:space:]:]'
+yaml_misread+='|[[:blank:]]+([^[:space:]#:]|:+[^[:space:]:]))*|'
+yaml_misread+='[-+]?[0-9][0-9_]*(:[0-5]?[0-9]){1,2}([.][0-9_]*)?|'
+yaml_misread+='[-+]?([0-9][0-9_,]*[.][0-9]*([eE][-+][0-9]+)?'
+yaml_misread+='|[.][0-9]+([eE][-+][0-9]+)?|[.][eE][-+][0-9]+)|'
+yaml_misread+='[-+]?0b[_,]*[0-1][0-1_,]*|[-+]?0[_,]*[0-7][0-7_,]*|'
+yaml_misread+='[-+]?(0|[1-9]([0-9]|,[0-9]|_[0-9])*)|'
+yaml_misread+='[-+]?0x[_,]*[0-9a-fA-F][0-9a-fA-F_,]*'
+yaml_misread="^($yaml_misread)\$"
+# yq -P's reset of each style, save the quotes on y, yes, n, no, on, and off,
+# spelt out since -P runs it after the expression, losing any style set there;
+# then double quotes on each string yaml_misread matches. yq writes a mapping
+# key's quotes as -P does whatever style is set, so lint/misread-keys refuses
+# such a key.
+yq_restyle='(... | (select(tag != "!!str"), select(tag == "!!str")'
+yq_restyle+=' | select(test("(?i)^(y|yes|n|no|on|off)$") | not))) style=""'
+yq_restyle+=" | (.. | select(tag == \"!!str\" and test(\"$yaml_misread\")))"
+yq_restyle+=' style="double"'
 # shellcheck disable=SC2034 # Read by the scripts that source this file.
-yq_args=(-P 'sort_keys(..)')
+yq_args=("sort_keys(..) | $yq_restyle")
 # shellcheck disable=SC2034 # Read by the scripts that source this file.
-yq_unsorted_args=(-P .)
+yq_unsorted_args=("$yq_restyle")
 # shellcheck disable=SC2034 # Read by the scripts that source this file.
 yamllint_args=(--strict)
+# yamllint's defaults, save one space before an inline comment, as yq writes it;
+# given only where the repository keeps no config of its own at its root, since
+# -d makes yamllint ignore one.
+if [ ! -f .yamllint ] && [ ! -f .yamllint.yaml ] && [ ! -f .yamllint.yml ]; then
+    yamllint_args+=(-d
+        '{extends: default, rules: {comments: {min-spaces-from-content: 1}}}')
+fi
 # GitHub documents concurrency's queue key, which the review template
 # github/review.yml sets, but the actionlint the Dockerfile pins rejects it
 # (rhysd/actionlint#654), so the ignore can go once a pinned release accepts it.
@@ -42,6 +91,20 @@ for f in .github/actionlint.yaml .github/actionlint.yml; do
         break
     fi
 done
+# One paragraph per line, which renderers reflow; given only where the
+# repository keeps no config of its own at its root, since an option overrides
+# what the config sets.
+# shellcheck disable=SC2034 # Read by the scripts that source this file.
+mdformat_args=()
+if [ ! -f .mdformat.toml ]; then
+    mdformat_args+=(--wrap no)
+fi
+# Performance rules, unused noqa directives, and long lines, added to what the
+# repository's ruff config selects, in runner/lint's check and runner/format's
+# fixes alike, so that the two agree. An option overrides that config, so an
+# ignore there cannot drop them; a repository sets the array instead.
+# shellcheck disable=SC2034 # Read by the scripts that source this file.
+ruff_args=(--extend-select 'PERF,RUF100,E501')
 # Standalone, since the Debian and Ubuntu images carry Compose without the
 # docker CLI.
 # shellcheck disable=SC2034 # Read by the scripts that source this file.
@@ -52,9 +115,16 @@ ansible_env=()
 # shellcheck disable=SC2034 # Read by the scripts that source this file.
 kubeconform_args=()
 # lib/ holds submodules, linted in their own repositories, and vault files are
-# encrypted.
+# encrypted, as bin/lint checks of each file vault_files names.
 # shellcheck disable=SC2034 # Read by the scripts that source this file.
 ansible_lint_args=(--strict --exclude lib/ --exclude 'group_vars/*/*vault.yml')
+# An unbound namespace prefix fails, and every file not well-formed is reported,
+# not only the first. xmlwf, since Debian's xmllint --noout exits 0 on a
+# namespace error.
+# shellcheck disable=SC2034 # Read by the scripts that source this file.
+xmlwf_args=(-n -k)
+# The checks that check skips, each word the name of one, such as hadolint.
+skip_checks=()
 
 usage() {
     echo "Usage: $prog" >&2
@@ -65,13 +135,51 @@ defines() {
     declare -F "$1" >/dev/null
 }
 
-# Collects the set $1_files into the array $1, reporting its size through the
-# printf format $2.
+# Collects into the array $1 the set $1_files, which must name a file, or where
+# the repository leaves it undefined what $1_found finds, if anything, reporting
+# the array's size through the printf format $2 where it holds any.
 take() {
     local -n take_into=$1
 
-    collect "$1" "$1_files"
-    say "$2" "${#take_into[@]}"
+    take_into=()
+    if defines "$1_files"; then
+        collect "$1" "$1_files"
+        in_tree "$1" "$1_files"
+    elif defines "$1_found"; then
+        collect "$1" --may-be-empty "$1_found"
+        in_tree "$1" "$1_found"
+    fi
+    if [ ${#take_into[@]} -gt 0 ]; then
+        say "$2" "${#take_into[@]}"
+    fi
+}
+
+# Ends the run where the array $1, collected from set $2, names a symbolic link
+# or a path whose real path lies outside the root, naming each: a formatter
+# writes through a link, and in the image writes a path outside the root only to
+# the container's copy. The same check covers runner/test's test_files, so that
+# the runners agree. A repository names such a file by its real path in the
+# tree.
+in_tree() {
+    local -n in_tree_paths=$1
+    local root i path bad=
+    local -a real
+
+    [ ${#in_tree_paths[@]} -gt 0 ] || return 0
+    root=$(pwd -P)
+    collect real realpath -z -m -- "${in_tree_paths[@]}"
+    for i in "${!in_tree_paths[@]}"; do
+        path=${in_tree_paths[i]}
+        if [ -L "${path%/}" ]; then
+            echo "$prog: $2: $path is a symbolic link" >&2
+            bad=1
+        elif [ "${real[i]}" != "$root" ] &&
+            [[ ${real[i]} != "${root%/}"/* ]]; then
+            echo "$prog: $2: $path lies outside the repository" >&2
+            bad=1
+        fi
+    done
+    [ -z "$bad" ] || exit 1
 }
 
 # Prints a heading through the printf format $1 and the arguments after it,
@@ -81,11 +189,17 @@ say() {
     printf "\n%s: $1\n" "$prog" "${@:2}" >&2
 }
 
+# Whether skip_checks names check $1.
+skipped() {
+    [[ " ${skip_checks[*]} " == *" $1 "* ]]
+}
+
 # Records pass $1 as failed, once, where the command after it fails, so every
-# pass runs.
+# pass runs; runs nothing where skip_checks names it.
 check() {
     local name=$1
     shift
+    skipped "$name" && return
     "$@" || [[ " ${failed[*]} " == *" $name "* ]] || failed+=("$name")
 }
 
@@ -101,7 +215,7 @@ files_sorted() {
 }
 
 files_shebang() {
-    local lang=$1 dir f first found
+    local lang=$1 dir f first found empty=
     local pattern="^#!.*[/[:space:]]$lang([[:space:]]|\$)"
     local -a depth=(-maxdepth 1) entries=()
 
@@ -111,6 +225,10 @@ files_shebang() {
     fi
     if [ "${1:-}" = --recursive ]; then
         depth=()
+        shift
+    fi
+    if [ "${1:-}" = --may-be-empty ]; then
+        empty=1
         shift
     fi
     for dir; do
@@ -125,7 +243,7 @@ files_shebang() {
                 found=1
             fi
         done
-        if [ -z "$found" ]; then
+        if [ -z "$found" ] && [ -z "$empty" ]; then
             echo "$prog: $dir/ holds no $lang script" >&2
             exit 1
         fi
@@ -148,6 +266,16 @@ workflow_files() {
     workflow_files_found
 }
 
+# Each group_vars/*/*vault.yml, the vault files ansible_lint_args leaves out,
+# which bin/lint checks are encrypted, a linked group_vars/ or group directory
+# searched too, as the glob searches it; none where there is no group_vars/,
+# which find would fail on.
+vault_files() {
+    if [ -d group_vars ]; then
+        files_sorted -L group_vars -mindepth 2 -maxdepth 2 -name '*vault.yml'
+    fi
+}
+
 # Every test/**/*.test, dot paths included: the tests runner/test runs. A
 # subshell, so the glob options stay its own; failglob, which every runner sets,
 # fails a run that finds none.
@@ -156,8 +284,210 @@ test_files() (
     printf '%s\0' test/**/*.test
 )
 
+# The lint runner/test runs before the tests: the one beside the path it was run
+# as.
+test_lint() {
+    "$(dirname "$0")/lint"
+}
+
+# Each submodule's path, from .gitmodules where the tree holds one, read with -z
+# since a path may hold a space; git config exits 1 where no path matches.
+submodules() {
+    local entry
+
+    if [ -e .gitmodules ]; then
+        {
+            git config -f .gitmodules -z --get-regexp '\.path$' ||
+                [ $? -eq 1 ]
+        } | while IFS= read -r -d '' entry; do
+            printf '%s\0' "${entry#*$'\n'}"
+        done
+    fi
+}
+
+# What the searches leave out, each word a path from the root or a glob, as
+# find's -path reads one, pruned with all below it: git's own directory, lib/
+# and every submodule, each checked in its own repository, each *.lock, which a
+# tool writes whole, as docker/upgrade writes its FILE.lock/, and each
+# .terraform/, which terraform init writes.
+collect skip_paths --may-be-empty submodules
+skip_paths=(.git lib '*.lock' .terraform '*/.terraform' "${skip_paths[@]}")
+
+# Each file under the root that the find tests given select, less skip_paths,
+# named from the root and sorted. Links are left out, so that no file is found
+# twice or outside the tree.
+found() {
+    local -a prune=()
+    local path
+
+    for path in "${skip_paths[@]}"; do
+        prune+=(-path "./${path%/}" -o)
+    done
+    find . \( "${prune[@]}" -false \) -prune -o -type f \( "$@" \) \
+        -printf '%P\0' | LC_ALL=C sort -z
+}
+
+# Each file found by the find tests after $1, and each other whose first line
+# matches the extended regex $1, since a script often carries no suffix; sorted.
+found_scripts() {
+    local pattern=$1 f first
+    local -a others
+
+    shift
+    collect others --may-be-empty found ! \( "$@" \)
+    {
+        found "$@"
+        for f in "${others[@]}"; do
+            # read, since $(head) warns of each NUL byte a binary file holds.
+            { IFS= read -r first || :; } <"$f"
+            if [[ $first =~ $pattern ]]; then
+                printf '%s\0' "$f"
+            fi
+        done
+    } | LC_ALL=C sort -z
+}
+
+# The NUL-separated paths on stdin, less each that a set named after it prints,
+# where the repository defines that set, or that lies below a directory one
+# prints, so that no file is checked by two sets' rules at odds.
+less_named() {
+    local -a named=() paths
+    local set path n
+
+    for set; do
+        if defines "$set"; then
+            collect paths --may-be-empty "$set"
+            named+=("${paths[@]#./}")
+        fi
+    done
+    while IFS= read -r -d '' path; do
+        for n in "${named[@]}"; do
+            if [ "$path" = "$n" ] || [[ $path == "${n%/}/"* ]]; then
+                continue 2
+            fi
+        done
+        printf '%s\0' "$path"
+    done
+}
+
+# The searches for each set a repository leaves undefined, which turn its pass
+# on where they find a file. A repository's own SET_found replaces one, and
+# SET_found() { :; } turns its pass off.
+
+# A bash or sh shebang, or in a sourced file, which carries none, ShellCheck's
+# shell directive; not .envrc or .envrc.example, which envrc_found finds.
+shell_found() {
+    local shebang='^#!.*[/[:space:]](ba)?sh([[:space:]]|$)' path
+
+    found_scripts "$shebang|^# shellcheck shell=(ba)?sh( |\$)" \
+        -name '*.sh' -o -name '*.bash' |
+        while IFS= read -r -d '' path; do
+            case ${path##*/} in
+            .envrc | .envrc.example) ;;
+            *) printf '%s\0' "$path" ;;
+            esac
+        done
+}
+
+envrc_found() {
+    found -name .envrc -o -name .envrc.example
+}
+
+# Not *.dockerignore, which Docker reads beside a Dockerfile of that name.
+docker_found() {
+    found \( -name Dockerfile -o -name 'Dockerfile.*' \
+        -o -name '*.Dockerfile' \) ! -name '*.dockerignore'
+}
+
+# The names Compose reads by default, but not its overrides, which are no whole
+# project alone.
+compose_found() {
+    found -name compose.yaml -o -name compose.yml \
+        -o -name docker-compose.yaml -o -name docker-compose.yml
+}
+
+# The names make reads by default, and included makefiles.
+make_found() {
+    found -name GNUmakefile -o -name makefile -o -name Makefile -o -name '*.mk'
+}
+
+# Less the workflows, which their own pass checks; the YAML of the sets that
+# keep its keys in their own order or check it with yamllint alone; the Ansible,
+# whose key order ansible-lint checks; and the vault files, which are encrypted.
+# None where ansible_files names nothing, which gives ansible-lint the whole
+# tree.
+yaml_found() {
+    local -a ansible
+
+    if defines ansible_files; then
+        collect ansible --may-be-empty ansible_files
+        [ ${#ansible[@]} -gt 0 ] || return 0
+    fi
+    found -name '*.yml' -o -name '*.yaml' | less_named workflow_files \
+        yaml_unsorted_files yaml_lint_files ansible_files vault_files
+}
+
+# Not package-lock.json, which npm writes whole, nor the JSON allowing comments,
+# which jq refuses, nor the JSON whose keys keep their own order.
+json_found() {
+    found -name '*.json' ! -name package-lock.json ! -name tsconfig.json \
+        ! -name 'tsconfig.*.json' ! -name jsconfig.json \
+        ! -name 'jsconfig.*.json' ! -name .eslintrc.json \
+        ! -name devcontainer.json ! -name .devcontainer.json ! -name deno.json \
+        ! -name biome.json ! -name turbo.json ! -path '*/.vscode/*.json' |
+        less_named json_ordered_files
+}
+
+toml_found() {
+    found -name '*.toml'
+}
+
+# The names terraform fmt formats, none on a dot path, such as .terraform/,
+# which holds the modules terraform init fetches; its -recursive skips them too.
+hcl_found() {
+    found \( -name '*.tf' -o -name '*.tfvars' -o -name '*.tftest.hcl' \
+        -o -name '*.tfmock.hcl' -o -name '*.tfquery.hcl' \) ! -path '*/.*'
+}
+
+md_found() {
+    found -name '*.md'
+}
+
+# Examples alone, since a .env holds a checkout's settings.
+dotenv_found() {
+    found -name .env.example -o -name '*.env.example'
+}
+
+python_found() {
+    found_scripts '^#!.*[/[:space:]]python3?([[:space:]]|$)' -name '*.py'
+}
+
+js_found() {
+    found -name '*.js' -o -name '*.mjs'
+}
+
+css_found() {
+    found -name '*.css'
+}
+
+html_found() {
+    found -name '*.html'
+}
+
+jinja_found() {
+    found -name '*.j2'
+}
+
 # shellcheck source=/dev/null # An override would mark its default unreachable.
 source "$settings"
+
+# The yq arguments for workflow_files: where the settings leave them unset,
+# yq_args as the settings leave it, so a change to yq_args reaches the workflows
+# too.
+if ! declare -p workflow_yq_args >/dev/null 2>&1; then
+    # shellcheck disable=SC2034 # Read by the scripts that source this file.
+    workflow_yq_args=("${yq_args[@]}")
+fi
 
 # A repository defining either expects a link check or a hook the library does
 # not run, so the run fails until its settings drop it.

@@ -12,30 +12,31 @@ source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/core"
 
 # Filled by collect, through a nameref ShellCheck cannot follow.
 declare -a shell envrc docker compose make yaml yaml_unsorted yaml_lint \
-    workflow kube json json_ordered toml md dotenv python js css html ansible
+    workflow kube json json_ordered toml hcl md dotenv python js css html \
+    xml ansible vault jinja
 
-if defines shell_files; then
-    take shell 'checking %d shell file(s)'
-    check shellcheck shellcheck "${shell[@]}"
+take shell 'checking %d shell file(s)'
+if [ ${#shell[@]} -gt 0 ]; then
+    check shellcheck shellcheck "${shellcheck_args[@]}" "${shell[@]}"
     check shfmt shfmt "${shfmt_args[@]}" -d "${shell[@]}"
 fi
 
 # direnv files carry no shebang, and direnv runs them with bash.
-if defines envrc_files; then
-    take envrc 'checking %d direnv file(s)'
-    check shellcheck shellcheck -s bash "${envrc[@]}"
+take envrc 'checking %d direnv file(s)'
+if [ ${#envrc[@]} -gt 0 ]; then
+    check shellcheck shellcheck "${shellcheck_args[@]}" -s bash "${envrc[@]}"
     check shfmt shfmt "${shfmt_args[@]}" -ln bash -d "${envrc[@]}"
 fi
 
-if defines docker_files; then
-    take docker 'checking %d Dockerfile(s)'
+take docker 'checking %d Dockerfile(s)'
+if [ ${#docker[@]} -gt 0 ]; then
     check dockerfmt dockerfmt "${dockerfmt_args[@]}" --check "${docker[@]}"
     check hadolint hadolint "${docker[@]}"
     check dockerfile-pins "$lib/lint/dockerfile-pins" "${docker[@]}"
 fi
 
-if defines compose_files; then
-    take compose 'checking %d Compose file(s)'
+take compose 'checking %d Compose file(s)'
+if [ ${#compose[@]} -gt 0 ]; then
     # One file at a time, so none is merged into another, and every profile,
     # since Compose skips the checks of a service whose profile is off.
     for f in "${compose[@]}"; do
@@ -43,27 +44,52 @@ if defines compose_files; then
     done
 fi
 
-if defines make_files; then
-    take make 'checking %d Makefile(s)'
+take make 'checking %d Makefile(s)'
+if [ ${#make[@]} -gt 0 ]; then
     check checkmake checkmake "${make[@]}"
 fi
 
-if defines yaml_files; then
-    take yaml 'checking %d YAML file(s)'
-    check yaml-keys "$lib/lint/form-diff" yq "${yq_args[@]}" \
+# Runs lint/misread-keys on the YAML files named, unless yaml_misread is empty.
+misread_keys() {
+    if [ -n "$yaml_misread" ]; then
+        check misread-keys "$lib/lint/misread-keys" "$yaml_misread" \
+            < <(printf '%s\0' "$@")
+    fi
+}
+
+# The form checks have yq read each YAML file as YAML whatever its name, as
+# bin/format does by giving it the file on stdin: -p yaml, since yq otherwise
+# picks a file's format from its extension, and -o yaml, since yq warns of -p
+# without an output format. Both come before the repository's yq arguments, so
+# an option there overrides them.
+yq_yaml=(yq -p yaml -o yaml)
+
+# Each YAML and JSON file bin/format rewrites is checked for repeated keys, as
+# it is there: yamllint passes a repeated << merge key, which sorting keys
+# loses, and jq keeps one copy of a repeated key. Each YAML one is also checked
+# for keys yq writes plain that yaml_misread matches, as it is there.
+take yaml 'checking %d YAML file(s)'
+if [ ${#yaml[@]} -gt 0 ]; then
+    check repeat-keys "$lib/lint/repeat-keys" yaml \
+        < <(printf '%s\0' "${yaml[@]}")
+    misread_keys "${yaml[@]}"
+    check yaml-keys "$lib/lint/form-diff" "${yq_yaml[@]}" "${yq_args[@]}" \
         < <(printf '%s\0' "${yaml[@]}")
     check yamllint yamllint "${yamllint_args[@]}" -- "${yaml[@]}"
 fi
 
-if defines yaml_unsorted_files; then
-    take yaml_unsorted 'checking %d unsorted YAML file(s)'
-    check yaml-layout "$lib/lint/form-diff" yq "${yq_unsorted_args[@]}" \
+take yaml_unsorted 'checking %d unsorted YAML file(s)'
+if [ ${#yaml_unsorted[@]} -gt 0 ]; then
+    check repeat-keys "$lib/lint/repeat-keys" yaml \
         < <(printf '%s\0' "${yaml_unsorted[@]}")
+    misread_keys "${yaml_unsorted[@]}"
+    check yaml-layout "$lib/lint/form-diff" "${yq_yaml[@]}" \
+        "${yq_unsorted_args[@]}" < <(printf '%s\0' "${yaml_unsorted[@]}")
     check yamllint yamllint "${yamllint_args[@]}" -- "${yaml_unsorted[@]}"
 fi
 
-if defines yaml_lint_files; then
-    take yaml_lint 'checking %d YAML file(s) with yamllint alone'
+take yaml_lint 'checking %d YAML file(s) with yamllint alone'
+if [ ${#yaml_lint[@]} -gt 0 ]; then
     check yamllint yamllint "${yamllint_args[@]}" -- "${yaml_lint[@]}"
 fi
 
@@ -74,10 +100,14 @@ actionlint_in() (
 
 # A tool given no path fails or reads something else, so an empty list skips it.
 collect workflow --may-be-empty workflow_files
+in_tree workflow workflow_files
 say 'checking %d workflow(s)' "${#workflow[@]}"
 if [ ${#workflow[@]} -gt 0 ]; then
-    check yaml-keys "$lib/lint/form-diff" yq "${yq_args[@]}" \
+    check repeat-keys "$lib/lint/repeat-keys" yaml \
         < <(printf '%s\0' "${workflow[@]}")
+    misread_keys "${workflow[@]}"
+    check workflow-keys "$lib/lint/form-diff" "${yq_yaml[@]}" \
+        "${workflow_yq_args[@]}" < <(printf '%s\0' "${workflow[@]}")
     check yamllint yamllint "${yamllint_args[@]}" -- "${workflow[@]}"
     # actionlint checks local actions and reusable workflows only in a project,
     # a directory holding .git beside .github/workflows, which the image's copy
@@ -97,67 +127,105 @@ if [ ${#workflow[@]} -gt 0 ]; then
     rm -r -- "$project"
 fi
 
-if defines kube_files; then
-    take kube 'checking %d Kubernetes manifest(s)'
+take kube 'checking %d Kubernetes manifest(s)'
+if [ ${#kube[@]} -gt 0 ]; then
     check kubeconform "$lib/lint/kubernetes" "${kubeconform_args[@]}" \
         < <(printf '%s\0' "${kube[@]}")
 fi
 
-if defines json_files; then
-    take json 'checking %d JSON file(s)'
+take json 'checking %d JSON file(s)'
+if [ ${#json[@]} -gt 0 ]; then
+    check repeat-keys "$lib/lint/repeat-keys" json \
+        < <(printf '%s\0' "${json[@]}")
     check json-keys "$lib/lint/form-diff" jq "${jq_args[@]}" \
         < <(printf '%s\0' "${json[@]}")
 fi
 
-if defines json_ordered_files; then
-    take json_ordered 'checking %d ordered JSON file(s)'
+take json_ordered 'checking %d ordered JSON file(s)'
+if [ ${#json_ordered[@]} -gt 0 ]; then
+    check repeat-keys "$lib/lint/repeat-keys" json \
+        < <(printf '%s\0' "${json_ordered[@]}")
     check json-layout "$lib/lint/form-diff" jq "${jq_ordered_args[@]}" \
         < <(printf '%s\0' "${json_ordered[@]}")
 fi
 
-if defines toml_files; then
-    take toml 'checking %d TOML file(s)'
+take toml 'checking %d TOML file(s)'
+if [ ${#toml[@]} -gt 0 ]; then
     check taplo-fmt env RUST_LOG=warn taplo fmt --check --diff "${toml[@]}"
     check taplo-lint env RUST_LOG=warn taplo lint "${toml[@]}"
 fi
 
-if defines md_files; then
-    take md 'checking %d Markdown file(s)'
-    check mdformat mdformat --check "${md[@]}"
+# On stdin, since terraform fmt refuses a path whose name it does not format,
+# such as .tflint.hcl. CHECKPOINT_DISABLE, unless the caller sets it, stops
+# Terraform asking HashiCorp for a newer release, as the terraform/ scripts do.
+take hcl 'checking %d Terraform file(s)'
+if [ ${#hcl[@]} -gt 0 ]; then
+    check terraform-fmt env CHECKPOINT_DISABLE="${CHECKPOINT_DISABLE-1}" \
+        "$lib/lint/form-diff" --stdin terraform fmt - \
+        < <(printf '%s\0' "${hcl[@]}")
 fi
 
-if defines dotenv_files; then
-    take dotenv 'checking %d dotenv file(s)'
+take md 'checking %d Markdown file(s)'
+if [ ${#md[@]} -gt 0 ]; then
+    check mdformat mdformat "${mdformat_args[@]}" --check "${md[@]}"
+fi
+
+take dotenv 'checking %d dotenv file(s)'
+if [ ${#dotenv[@]} -gt 0 ]; then
     check dotenv-linter dotenv-linter check "${dotenv[@]}"
 fi
 
-if defines python_files; then
-    take python 'checking %d Python file(s)'
-    check ruff ruff check "${python[@]}"
+take python 'checking %d Python file(s)'
+if [ ${#python[@]} -gt 0 ]; then
+    check ruff ruff check "${ruff_args[@]}" "${python[@]}"
     check ruff-format ruff format --diff "${python[@]}"
 fi
 
-if defines js_files; then
-    take js 'checking %d JavaScript file(s)'
+take js 'checking %d JavaScript file(s)'
+if [ ${#js[@]} -gt 0 ]; then
     check semistandard semistandard "${js[@]}"
 fi
 
-if defines css_files; then
-    take css 'checking %d CSS file(s)'
+take css 'checking %d CSS file(s)'
+if [ ${#css[@]} -gt 0 ]; then
     check prettier prettier --check "${css[@]}"
 fi
 
-if defines html_files; then
-    take html 'checking %d HTML file(s)'
+take html 'checking %d HTML file(s)'
+if [ ${#html[@]} -gt 0 ]; then
     check prettier prettier --check "${html[@]}"
+fi
+
+# Checked, never formatted, since XML's whitespace can be content.
+take xml 'checking %d XML file(s)'
+if [ ${#xml[@]} -gt 0 ]; then
+    check xmlwf xmlwf "${xmlwf_args[@]}" -- "${xml[@]}"
 fi
 
 # Empty where the whole tree is the Ansible project: ansible-lint gets no path.
 if defines ansible_files; then
     collect ansible --may-be-empty ansible_files
+    in_tree ansible ansible_files
     say 'checking Ansible'
     check ansible-lint env "${ansible_env[@]}" "$lib/ansible/test" \
         "${ansible_lint_args[@]}" -- "${ansible[@]}"
+fi
+
+# ansible-lint leaves the vault files out, and make upgrade commits every
+# tracked change, so one left decrypted is caught here. The set may name none,
+# which skips the pass.
+collect vault --may-be-empty vault_files
+in_tree vault vault_files
+if [ ${#vault[@]} -gt 0 ]; then
+    say 'checking %d vault file(s)' "${#vault[@]}"
+    check vault-encrypted "$lib/lint/vault-encrypted" \
+        < <(printf '%s\0' "${vault[@]}")
+fi
+
+# ansible-lint reads Jinja only inside YAML, so templates are parsed apart.
+take jinja 'checking %d Jinja template(s)'
+if [ ${#jinja[@]} -gt 0 ]; then
+    check jinja-parse "$lib/lint/jinja-parse" < <(printf '%s\0' "${jinja[@]}")
 fi
 
 if defines lint_extra; then

@@ -4,5 +4,6 @@ shopt -s inherit_errexit failglob
 case $* in
 "rev-parse --abbrev-ref HEAD") printf '%s\n' "$FAKE_BRANCH" ;;
 "rev-parse --short HEAD") printf '%s\n' "$FAKE_COMMIT" ;;
+"tag -l") printf %s "${FAKE_TAGS-}" ;;
 *) exit 2 ;;
 esac

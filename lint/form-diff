@@ -2,26 +2,43 @@
 #
 # Shows, as a unified diff on stdout, each file named NUL-separated on stdin
 # that differs from what `TOOL ARG... FILE` writes of it, such as
-# `yq -P 'sort_keys(..)'` or `jq --sort-keys .`. Never writes.
+# `yq -P 'sort_keys(..)'` or `jq --sort-keys .`, or with --stdin from what
+# `TOOL ARG...` writes given the file on stdin, such as `terraform fmt -`. Never
+# writes.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
 prog=lint/form-diff
 
+stdin=
+if [ "${1-}" = --stdin ]; then
+    stdin=1
+    shift
+fi
 if [ $# -eq 0 ]; then
-    echo "Usage: $prog TOOL ARG... < PATHS" >&2
+    echo "Usage: $prog [--stdin] TOOL ARG... < PATHS" >&2
     exit 2
 fi
 
+tool=("$@")
 want=$(mktemp)
 trap 'rm -f -- "$want"' EXIT
 failed=0
+
+# Runs the tool on file $1, on stdin with --stdin, else as its last argument.
+form() {
+    if [ -n "$stdin" ]; then
+        "${tool[@]}" <"$1"
+    else
+        "${tool[@]}" "$1"
+    fi
+}
 
 # Read whole first, so no tool run below can consume them.
 mapfile -d '' paths
 for f in "${paths[@]}"; do
     # Not piped into diff, so an unreadable file is not called out of form.
-    if ! "$@" "$f" >"$want"; then
+    if ! form "$f" >"$want"; then
         echo "$prog: $f: $1 could not read it" >&2
         failed=1
         continue

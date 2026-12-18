@@ -13,8 +13,9 @@ cd -- "$test_tmp"
 digest=sha256:$(printf '%064d' 0)
 
 # scratch, an earlier stage by name in any case or by index, and an image by
-# digest pass.
+# digest pass, a # syntax= frontend's included.
 cat >pinned <<EOF
+# syntax=docker/dockerfile:1@$digest
 FROM scratch AS empty
 FROM --platform=\$BUILDPLATFORM debian@$digest AS Base
 COPY --from=base /a /a
@@ -37,7 +38,7 @@ FROM later
 FROM other AS later
 COPY --from=empty /e /e
 EOF
-want='tagged:1: # syntax= runs a frontend image
+want='tagged:1: # syntax= runs a frontend image not pinned by digest
 tagged:2: debian:13 is not pinned by digest
 tagged:3: busybox is not pinned by digest
 tagged:5: alpine:3 is not pinned by digest

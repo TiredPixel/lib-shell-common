@@ -46,6 +46,12 @@ passes() {
     check b true
     finish
 }
+skips() {
+    skip_checks=(b)
+    check b false
+    check ab false
+    finish
+}
 apart() {
     say 'heading %d' 1
     check a true
@@ -61,6 +67,10 @@ EOF
 test_check check-fails 1 after $'\nlint: failed: a c' \
     env -C "$t" "$driver" checks
 test_check check-passes 0 '' '' env -C "$t" "$driver" passes
+
+# A check skip_checks names runs nothing, and one only holding its name in
+# another still runs.
+test_check check-skips 1 '' $'\nlint: failed: ab' env -C "$t" "$driver" skips
 
 # What a command prints goes where it printed it, and each heading, the last
 # line included, follows a blank line.
@@ -100,6 +110,14 @@ test_check shebang-none 1 $'d/a\nd/b\nd/c' 'lint: e/ holds no bash script' \
 test_check shebang-missing 1 '' \
     $'find: ‘m’: No such file or directory\nlint: files_sorted failed (1)' \
     env -C "$t" "$driver" files_shebang bash m
+# --may-be-empty passes over a DIR holding none, but not one that is missing.
+test_check shebang-may-be-empty 0 $'d/a\nd/b\nd/c' '' \
+    env -C "$t" "$driver" files_shebang bash --may-be-empty e d
+test_check shebang-recursive-may-be-empty 0 r/s/a '' \
+    env -C "$t" "$driver" files_shebang bash --recursive --may-be-empty e r
+test_check shebang-may-be-empty-missing 1 '' \
+    $'find: ‘m’: No such file or directory\nlint: files_sorted failed (1)' \
+    env -C "$t" "$driver" files_shebang bash --may-be-empty m
 
 t=$(tree workflows)
 echo '# shellcheck shell=bash' >"$t/bin/settings"
@@ -119,6 +137,27 @@ mkdir -p -- "$t/.github/workflows.new/sub"
 test_check workflows-new 0 \
     $'.github/workflows.new/a.yml\n.github/workflows/b.yml\n.github/workflows/c.yaml' \
     '' env -C "$t" "$driver" workflow_files
+
+# vault_files finds each group_vars/*/*vault.yml, the files ansible_lint_args
+# leaves out, sorted, through a linked group directory or group_vars/ too, and
+# nothing where there is no group_vars/.
+t=$(tree vaults)
+echo '# shellcheck shell=bash' >"$t/bin/settings"
+test_check vaults-none 0 '' '' env -C "$t" "$driver" vault_files
+mkdir -p -- "$t/group_vars/b/c" "$t/group_vars/a" "$test_tmp/shared"
+touch -- "$t/group_vars/b/vault.yml" "$t/group_vars/a/prd_vault.yml" \
+    "$t/group_vars/a/vars.yml" "$t/group_vars/a/vault.yaml" \
+    "$t/group_vars/b/c/vault.yml" "$t/group_vars/vault.yml" \
+    "$test_tmp/shared/vault.yml"
+ln -s -- "$test_tmp/shared" "$t/group_vars/c"
+vaults='group_vars/a/prd_vault.yml
+group_vars/b/vault.yml
+group_vars/c/vault.yml'
+test_check vaults 0 "$vaults" '' env -C "$t" "$driver" vault_files
+t2=$(tree vaults-linked)
+cp -- "$t/bin/settings" "$t2/bin/settings"
+ln -s -- "$t/group_vars" "$t2/group_vars"
+test_check vaults-linked 0 "$vaults" '' env -C "$t2" "$driver" vault_files
 
 # test_files finds every test/**/*.test at any depth, dot paths and links
 # included, a dangling one too, so that it fails, and nothing else.
@@ -141,6 +180,189 @@ if [ "$rc" != 1 ] ||
     [[ $(<"$test_tmp/err") != *': no match: test/**/*.test' ]]; then
     test_fail no-tests "exit $rc: $(<"$test_tmp/err")"
 fi
+
+# The searches find regular files from the root, sorted and named from it,
+# leaving out links, .git, lib/, each submodule, each *.lock, each .terraform/,
+# and each path skip_paths gains, given with or without a trailing slash.
+t=$(tree found)
+cat >"$t/bin/settings" <<'EOF'
+# shellcheck shell=bash
+skip_paths+=(cfg/ 'gen/*.md')
+skips() { printf '%s\0' "${skip_paths[@]}"; }
+EOF
+mkdir -p -- "$t/.git" "$t/lib/x" "$t/s m" "$t/cfg" "$t/gen" \
+    "$t/d/app.Dockerfile.lock" "$t/.terraform" "$t/d/e/.terraform/m"
+printf '[submodule "s m"]\n\tpath = s m\n\turl = ../s\n' >"$t/.gitmodules"
+touch -- "$t/README.md" "$t/d/b.md" "$t/.git/c.md" "$t/lib/x/c.md" \
+    "$t/s m/c.md" "$t/cfg/c.md" "$t/gen/c.md" "$t/d/app.Dockerfile.lock/c.md" \
+    "$t/.terraform/c.md" "$t/d/e/.terraform/m/c.md"
+ln -s -- README.md "$t/link.md"
+test_check found 0 $'README.md\nd/b.md' '' \
+    env -C "$t" "$driver" found -name '*.md'
+test_check found-skip 0 \
+    $'.git\nlib\n*.lock\n.terraform\n*/.terraform\ns m\ncfg/\ngen/*.md' '' \
+    env -C "$t" "$driver" skips
+
+# Scripts are found by suffix, or by a first line naming their language, a
+# binary file's NUL bytes drawing no warning; the shell search leaves out each
+# .envrc and .envrc.example, which the envrc search finds.
+t=$(tree scripts)
+echo '# shellcheck shell=bash' >"$t/bin/settings"
+mkdir -p -- "$t/s"
+printf '#!/bin/sh -e\n' >"$t/s/a"
+printf '#!/usr/bin/env bash\n' >"$t/s/b.test"
+printf '# shellcheck shell=sh\n' >"$t/s/c"
+printf 'x\n' >"$t/s/d.sh"
+: >"$t/s/e.bash"
+printf '#!/usr/bin/env zsh\n' >"$t/s/f"
+printf '#!/usr/bin/env bashful\n' >"$t/s/g"
+printf '\177ELF\0\n#!/bin/bash\n' >"$t/s/h"
+printf '#!/usr/bin/env python3\n' >"$t/s/p"
+printf '#!/usr/bin/python\n' >"$t/s/q"
+printf '# shellcheck shell=bash\n' >"$t/.envrc"
+printf '#!/usr/bin/env bash\n' >"$t/s/.envrc.example"
+printf '#!/usr/bin/env bash\n' >"$t/s/.envrc.local"
+: >"$t/s/r.py"
+test_check found-shell 0 \
+    $'bin/settings\ns/.envrc.local\ns/a\ns/b.test\ns/c\ns/d.sh\ns/e.bash' '' \
+    env -C "$t" "$driver" shell_found
+test_check found-python 0 $'s/p\ns/q\ns/r.py' '' \
+    env -C "$t" "$driver" python_found
+
+# Each other search finds its kind by name; YAML and JSON leave out what the
+# sets taking them otherwise name, a directory with all below it, and JSON the
+# files allowing comments.
+t=$(tree kinds)
+cat >"$t/bin/settings" <<'EOF'
+# shellcheck shell=bash
+yaml_unsorted_files() { printf '%s\0' u.yml; }
+yaml_lint_files() { printf '%s\0' ./l.yaml; }
+ansible_files() { printf '%s\0' play/ p.yml; }
+json_ordered_files() { printf '%s\0' o.json; }
+EOF
+mkdir -p -- "$t/.github/workflows" "$t/play" "$t/group_vars/all" "$t/d" \
+    "$t/.vscode" "$t/d/.vscode" "$t/.devcontainer"
+touch -- "$t/.envrc" "$t/d/.envrc.example" "$t/.envrc.local" \
+    "$t/Dockerfile" "$t/Dockerfile.dev" "$t/d/app.Dockerfile" \
+    "$t/Dockerfile.dockerignore" "$t/compose.yaml" "$t/d/docker-compose.yml" \
+    "$t/compose.override.yml" "$t/Makefile" "$t/d/GNUmakefile" "$t/makefile" \
+    "$t/up.mk" "$t/a.yml" "$t/u.yml" "$t/l.yaml" "$t/p.yml" "$t/play/t.yml" \
+    "$t/.github/workflows/w.yml" "$t/group_vars/all/vault.yml" "$t/a.json" \
+    "$t/o.json" "$t/d/package-lock.json" "$t/a.toml" "$t/.env.example" \
+    "$t/d/app.env.example" "$t/.env" "$t/a.js" "$t/a.mjs" "$t/a.css" \
+    "$t/a.html" "$t/a.j2" "$t/tsconfig.json" "$t/d/jsconfig.json" \
+    "$t/.eslintrc.json" "$t/.devcontainer/devcontainer.json" \
+    "$t/d/.devcontainer.json" "$t/.vscode/settings.json" \
+    "$t/d/.vscode/launch.json" "$t/d/tsconfig.base.json" \
+    "$t/jsconfig.app.json" "$t/deno.json" "$t/d/biome.json" "$t/d/turbo.json" \
+    "$t/d/tsconfig-base.json"
+test_check found-envrc 0 $'.envrc\nd/.envrc.example' '' \
+    env -C "$t" "$driver" envrc_found
+test_check found-docker 0 $'Dockerfile\nDockerfile.dev\nd/app.Dockerfile' '' \
+    env -C "$t" "$driver" docker_found
+test_check found-compose 0 $'compose.yaml\nd/docker-compose.yml' '' \
+    env -C "$t" "$driver" compose_found
+test_check found-make 0 $'Makefile\nd/GNUmakefile\nmakefile\nup.mk' '' \
+    env -C "$t" "$driver" make_found
+yaml='a.yml
+compose.override.yml
+compose.yaml
+d/docker-compose.yml'
+test_check found-yaml 0 "$yaml" '' env -C "$t" "$driver" yaml_found
+test_check found-json 0 $'a.json\nd/tsconfig-base.json' '' \
+    env -C "$t" "$driver" json_found
+test_check found-toml 0 a.toml '' env -C "$t" "$driver" toml_found
+# Terraform's files, as terraform fmt -recursive finds them, none below a dot
+# path.
+mkdir -p -- "$t/d/.x"
+touch -- "$t/a.tf" "$t/d/b.tfvars" "$t/c.tftest.hcl" "$t/d/e.tfmock.hcl" \
+    "$t/f.tfquery.hcl" "$t/.tflint.hcl" "$t/.g.tf" "$t/h.tf.json" \
+    "$t/d/.x/main.tf"
+test_check found-hcl 0 \
+    $'a.tf\nc.tftest.hcl\nd/b.tfvars\nd/e.tfmock.hcl\nf.tfquery.hcl' '' \
+    env -C "$t" "$driver" hcl_found
+test_check found-dotenv 0 $'.env.example\nd/app.env.example' '' \
+    env -C "$t" "$driver" dotenv_found
+test_check found-js 0 $'a.js\na.mjs' '' env -C "$t" "$driver" js_found
+test_check found-css 0 a.css '' env -C "$t" "$driver" css_found
+test_check found-html 0 a.html '' env -C "$t" "$driver" html_found
+test_check found-jinja 0 a.j2 '' env -C "$t" "$driver" jinja_found
+
+# YAML is ansible-lint's alone where ansible_files names nothing.
+echo 'ansible_files() { :; }' >>"$t/bin/settings"
+test_check found-yaml-ansible 0 '' '' env -C "$t" "$driver" yaml_found
+
+# yq keeps double quotes on each string that it would write plain but PyYAML or
+# Psych reads as another type, a plain one written by hand included: 1:20,
+# 12:30, and 16:9 are sexagesimal numbers to both, 1,000 is a number and :sym a
+# symbol to Psych, and = fails PyYAML, then one of each other form. A string
+# that reads as one is left as -P leaves it. A key keeps no style yq sets, so
+# lint/misread-keys names each such key yq writes plain, but not one it quotes.
+t=$(tree misread)
+cat >"$t/bin/settings" <<'EOF'
+# shellcheck shell=bash
+sorted() { yq "${yq_args[@]}" v.yml; }
+unsorted() { yq "${yq_unsorted_args[@]}" v.yml; }
+misread() { printf '%s\0' k.yml | "$lib/lint/misread-keys" "$yaml_misread"; }
+EOF
+cat >"$t/v.yml" <<'EOF'
+quoted: ["1:20", '12:30', 16:9, "1,000", ":sym", "=", "0b_", ".5_",
+  "1:20:30.5", "2001-13-01", "tRuE", "nUlL", ".iNf", ".E-72",
+  "2001-12-14 21:59:43 +01", ":a b", "0,1"]
+kept: ['yes', yes, "007", ': x', ':a #b', plain, 1.2.3]
+EOF
+cat >"$t/k.yml" <<'EOF'
+"1:20": a
+'12:30': b
+16:9: c
+"1,000": d
+":sym": e
+"=": f
+"200": g
+'yes': h
+': x': i
+nested:
+  - "1:20": j
+EOF
+quoted='quoted:
+  - "1:20"
+  - "12:30"
+  - "16:9"
+  - "1,000"
+  - ":sym"
+  - "="
+  - "0b_"
+  - ".5_"
+  - "1:20:30.5"
+  - "2001-13-01"
+  - "tRuE"
+  - "nUlL"
+  - ".iNf"
+  - ".E-72"
+  - "2001-12-14 21:59:43 +01"
+  - ":a b"
+  - "0,1"'
+kept="kept:
+  - 'yes'
+  - yes
+  - \"007\"
+  - ': x'
+  - ':a #b'
+  - plain
+  - 1.2.3"
+test_check misread-sorted 0 "$kept"$'\n'"$quoted" '' \
+    env -C "$t" "$driver" sorted
+test_check misread-unsorted 0 "$quoted"$'\n'"$kept" '' \
+    env -C "$t" "$driver" unsorted
+test_check misread-keys 1 'k.yml: ["1:20"]
+k.yml: ["12:30"]
+k.yml: ["16:9"]
+k.yml: ["1,000"]
+k.yml: [":sym"]
+k.yml: ["="]
+k.yml: ["nested",0,"1:20"]' \
+    'lint/misread-keys: k.yml: holds a key yq writes plain that the regex matches' \
+    env -C "$t" "$driver" misread
 
 # A setting the library does not run fails the run, naming it, before the
 # caller's own work runs.

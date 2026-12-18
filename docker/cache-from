@@ -1,0 +1,51 @@
+# shellcheck shell=bash
+#
+# Sourced by docker/build and docker/build-tags to refuse each cache source in
+# the caller's cache_from, as --cache-from=SPEC, that docker would read
+# otherwise or that would reach a registry or cache service over plain HTTP, as
+# the library refuses plain HTTP elsewhere.
+
+# Sets cache_fields to the fields of cache spec $2, given to option $1. It
+# refuses a spec holding a quote or line break, \r included, since docker's CSV
+# parsing reads those otherwise, dropping a trailing \r, and one whose field
+# registry.insecure, its key in any case or spacing, is 1, t, or true in any
+# case or spacing, since BuildKit, reading it with Go's strconv.ParseBool, then
+# reaches the registry over plain HTTP. It refuses one whose field url, url_v2,
+# endpoint_url, or account_url, which name the servers of the gha, s3, and
+# azblob backends, starts http://, its key and value in any case or spacing. It
+# reads the spec in the C locale, since docker lowercases a key alike in every
+# locale, and a Turkish one would lower I to a dotless ı.
+cache_split() {
+    local field key value LC_ALL=C
+
+    if [[ $2 == *[\"$'\r\n']* ]]; then
+        echo "${prog:-${0##*/}}: refusing $1 $2, since docker's CSV parsing" \
+            "reads a quote or line break" >&2
+        exit 2
+    fi
+    IFS=, read -ra cache_fields <<<"$2"
+    for field in "${cache_fields[@]}"; do
+        key=${field%%=*}
+        key=${key//[[:space:]]/}
+        value=${field#*=}
+        value=${value//[[:space:]]/}
+        if [[ $field == *=* && ${key,,} == registry.insecure &&
+            ${value,,} =~ ^(1|t|true)$ ]]; then
+            echo "${prog:-${0##*/}}: refusing $1 $2, since registry.insecure" \
+                "reaches the registry over plain HTTP" >&2
+            exit 2
+        fi
+        if [[ $field == *=* &&
+            ${key,,} =~ ^(url|url_v2|endpoint_url|account_url)$ &&
+            ${value,,} == http://* ]]; then
+            echo "${prog:-${0##*/}}: refusing $1 $2, since ${key,,} reaches" \
+                "its server over plain HTTP" >&2
+            exit 2
+        fi
+    done
+}
+
+# shellcheck disable=SC2154 # Set by the scripts that source this file.
+for cache_from_spec in "${cache_from[@]#--cache-from=}"; do
+    cache_split --cache-from "$cache_from_spec"
+done

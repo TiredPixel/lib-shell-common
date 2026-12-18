@@ -202,7 +202,8 @@ expect_failure kept
 grep -qxF "project/pull: $w/app/.git/modules/lib/modules/deep: remote origin \
 is not at the URL .gitmodules names; set it there with git remote set-url \
 origin URL or, where the remote has another name, git remote rename NAME \
-origin" "$w/err" || test_fail kept "stderr lacks the refusal: $(output)"
+origin or git config clone.defaultRemoteName NAME" "$w/err" ||
+    test_fail kept "stderr lacks the refusal: $(output)"
 git -C "$w/app/.git/modules/lib/modules/deep" remote set-url origin \
     "$w/deep-moved.git"
 run
@@ -212,8 +213,9 @@ expect kept "deep's commit" "$(head_of "$w/app/lib/sub/deep")" \
 expect kept "core's commit" "$(head_of "$w/app/lib/sub/deep/core")" \
     "$(recorded "$w/app/lib/sub/deep" core)"
 
-# An update of none, set in .gitmodules, is overridden: honoured, it would leave
-# a submodule added upstream empty.
+# A submodule whose update is none, set in .gitmodules or the configuration, is
+# left as it stands, with the submodules inside it: extra, added upstream, stays
+# empty, and lib stays at its commit, and deep at its own.
 fixture
 mkrepo extra
 git -C "$w/app.up" submodule add -q "$w/extra.git" extra
@@ -221,10 +223,88 @@ git -C "$w/app.up" config -f .gitmodules submodule.extra.update none
 git -C "$w/app.up" add .gitmodules
 git -C "$w/app.up" commit -q -m "add extra"
 git -C "$w/app.up" push -q
+upcommit lib lib2
+uprecord app lib
+git -C "$w/app" config submodule.lib.update none
+git -C "$w/app/lib/deep" commit -q --allow-empty -m local
+lib=$(head_of "$w/app/lib")
+deep=$(head_of "$w/app/lib/deep")
 run
 expect update-none status "$rc" 0
 expect update-none "extra's commit" "$(head_of "$w/app/extra")" \
-    "$(recorded "$w/app" extra)"
+    "no repository"
+expect update-none "lib's commit" "$(head_of "$w/app/lib")" "$lib"
+expect update-none "deep's commit" "$(head_of "$w/app/lib/deep")" "$deep"
+
+# So is one git submodule init leaves inactive, here by submodule.active.
+fixture
+mkrepo extra
+upadd app extra
+git -C "$w/app" config submodule.active .
+git -C "$w/app" config --add submodule.active ':(exclude)extra'
+run
+expect inactive status "$rc" 0
+expect inactive "extra's commit" "$(head_of "$w/app/extra")" "no repository"
+expect_recorded inactive
+
+# So is one checked out whose submodule.<name>.active is false where
+# submodule.active takes it, here with no URL, with the submodules inside it:
+# lib, and deep, which holds a commit of its own.
+fixture
+git -C "$w/app" config --unset submodule.lib.url
+git -C "$w/app" config submodule.lib.active false
+upcommit lib lib2
+uprecord app lib
+git -C "$w/app/lib/deep" commit -q --allow-empty -m local
+lib=$(head_of "$w/app/lib")
+deep=$(head_of "$w/app/lib/deep")
+run
+expect inactive-checked-out status "$rc" 0
+expect inactive-checked-out "lib's commit" "$(head_of "$w/app/lib")" "$lib"
+expect inactive-checked-out "deep's commit" "$(head_of "$w/app/lib/deep")" \
+    "$deep"
+
+# So is one with a URL that git counts inactive: by submodule.<name>.active,
+# which stays false though git submodule init, given no path where
+# submodule.active is unset, would make it true, or by submodule.active.
+for case in active pathspec; do
+    fixture
+    git -C "$w/app" config --unset-all submodule.active
+    if [ "$case" = active ]; then
+        git -C "$w/app" config submodule.lib.active false
+        active=false
+    else
+        git -C "$w/app" config submodule.active ':(exclude)lib'
+        active=none
+    fi
+    upcommit lib lib2
+    uprecord app lib
+    git -C "$w/app/lib/deep" commit -q --allow-empty -m local
+    lib=$(head_of "$w/app/lib")
+    deep=$(head_of "$w/app/lib/deep")
+    run
+    expect "inactive-$case" status "$rc" 0
+    expect "inactive-$case" "lib's commit" "$(head_of "$w/app/lib")" "$lib"
+    expect "inactive-$case" "deep's commit" "$(head_of "$w/app/lib/deep")" \
+        "$deep"
+    expect "inactive-$case" "lib's active" \
+        "$(git -C "$w/app" config --get --default none submodule.lib.active)" \
+        "$active"
+done
+
+# A submodule a submodule's tree records but its .gitmodules does not list is
+# refused by name, though submodule.active has git submodule init pass it over.
+fixture
+git -C "$w/lib.up" update-index --add --cacheinfo \
+    "160000,$(recorded "$w/lib.up" deep),extra"
+git -C "$w/lib.up" commit -q -m "record extra"
+git -C "$w/lib.up" push -q
+uprecord app lib
+git -C "$w/app/lib" config submodule.active deep
+run
+expect_failure unlisted
+grep -qxF "project/pull: $w/app/lib/extra: .gitmodules does not list this \
+submodule" "$w/err" || test_fail unlisted "stderr lacks the refusal: $(output)"
 
 # Uncommitted work in a submodule that the checkout would overwrite stops it,
 # and the work stays.
@@ -249,6 +329,41 @@ before=$(head_of "$w/app/lib")
 run
 expect_failure diverged
 expect diverged "lib's commit" "$(head_of "$w/app/lib")" "$before"
+
+# A detached parent fails, git pull saying why, before any submodule moves.
+fixture
+git -C "$w/app" checkout -q --detach
+upcommit lib lib2
+uprecord app lib
+before=$(head_of "$w/app/lib")
+run
+expect_failure detached
+expect detached "lib's commit" "$(head_of "$w/app/lib")" "$before"
+grep -qF "You are not currently on a branch." "$w/err" ||
+    test_fail detached "stderr lacks git pull's refusal: $(output)"
+
+# A parent diverged from its upstream is rebased where branch.<name>.rebase or
+# pull.rebase says so, and merged where pull.ff does.
+for setting in branch.main.rebase pull.rebase; do
+    fixture
+    git -C "$w/app" commit -q --allow-empty -m local
+    upcommit app app2
+    git -C "$w/app" config "$setting" true
+    run
+    expect "$setting" status "$rc" 0
+    expect "$setting" "app's base" "$(git -C "$w/app" rev-parse HEAD~)" \
+        "$(git -C "$w/app.git" rev-parse main)"
+    expect "$setting" "app's commit" \
+        "$(git -C "$w/app" log -1 --format=%s)" local
+done
+fixture
+git -C "$w/app" commit -q --allow-empty -m local
+upcommit app app2
+git -C "$w/app" config pull.ff true
+run
+expect merge status "$rc" 0
+expect merge "app's merged" "$(git -C "$w/app" rev-parse HEAD^2)" \
+    "$(git -C "$w/app.git" rev-parse main)"
 
 # Run from the library as a submodule, as lib here, it runs none of the code a
 # pulled commit of that library brings, which no review has passed.

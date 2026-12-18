@@ -2,7 +2,8 @@
 #
 # Prints the Compose services of the project in the current directory, one a
 # line: none where every service sits behind a profile, or where the directory
-# holds no Compose file, since compose would take an ancestor's.
+# holds no Compose file and COMPOSE_FILE, in the environment or the directory's
+# .env, names none, since compose would take an ancestor's.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -13,6 +14,13 @@ if [ $# -ne 0 ]; then
     exit 2
 fi
 
+named=${COMPOSE_FILE-}
+if [ -z "$named" ] && [ -f .env ]; then
+    named=$(grep '^COMPOSE_FILE=.' .env) || [ $? -eq 1 ]
+fi
+if [ -n "$named" ]; then
+    exec docker compose config --services
+fi
 for f in compose.yaml compose.yml docker-compose.yaml docker-compose.yml; do
     if [ -f "$f" ]; then
         exec docker compose config --services

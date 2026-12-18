@@ -39,8 +39,8 @@
 # this order:
 #
 # - fails where any Codex comment was ever deleted, by anyone, since Codex's
-#   comments are the review's record; a deleted comment counts only where
-#   GitHub names Codex as its author;
+#   comments are the review's record; a deleted comment counts only where GitHub
+#   names Codex as its author;
 # - fails where any Codex comment, review or review comment has a version in its
 #   edit history by someone else, or deleted, since an edit can forge any of
 #   them and Codex's own later edit can carry the forgery on;
@@ -67,14 +67,16 @@
 #   commit_sha, status, has_any_findings and has_unresolved_findings, both flags
 #   false or, for security, both null, where line 3 is blank or a
 #   codex-security-review:v1 marker and, for security, that marker gives
-#   completed on the head, mergeGateEnabled false, blockingSeverityThreshold P0,
-#   a number pullRequestNumber and a string repository; and fails otherwise, so
-#   a form the gate does not know never passes.
+#   completed on the head, a boolean mergeGateEnabled, a
+#   blockingSeverityThreshold of P0--P3, a number pullRequestNumber and a string
+#   repository; and fails otherwise, so a form the gate does not know never
+#   passes. Neither mergeGateEnabled nor the threshold turns a finding into a
+#   pass, since a pass also needs both flags false or null.
 #
 # A submitted review cannot be deleted, and a deleted Codex comment fails the
 # checks for good, so a pass rests on Codex's whole record of the pull request
 # but its review comments: GitHub documents no event or field showing a deleted
-# one (GitHub's GraphQL and REST API docs, read 2026-12-11), so the gate cannot
+# one (GitHub's GraphQL and REST API docs, read 11 Dec 2026), so the gate cannot
 # see it, though the review that held it still fails the head it names.
 #
 # A run failing once it has read the head, as where its token cannot read the
@@ -106,11 +108,12 @@ repo=$1 number=$2 left=${3-}
 codex=199175422
 
 # No telemetry, which gh otherwise sends after each command, under CI too, and
-# no asking GitHub for a newer gh.
-export GH_TELEMETRY=false GH_NO_UPDATE_NOTIFIER=1
+# no asking GitHub for a newer gh, unless the caller sets either, even empty.
+export GH_TELEMETRY=${GH_TELEMETRY-false}
+export GH_NO_UPDATE_NOTIFIER=${GH_NO_UPDATE_NOTIFIER-1}
 
 # A base change is read from the nodes, since timelineItems' totalCount counts
-# every item whatever itemTypes names (GitHub's GraphQL API, seen 2026-12-11).
+# every item whatever itemTypes names (GitHub's GraphQL API, seen 11 Dec 2026).
 # shellcheck disable=SC2016 # GraphQL's own $variables, not the shell's
 comments_query='query($owner: String!, $name: String!, $number: Int!,
         $endCursor: String) {
@@ -263,9 +266,10 @@ verdict() {
           then "security"
           else null end;
     # Codex names a commit by its first 10 hex digits in a receipt and 7 in the
-    # rows of the summary, all it prints, so the gate matches those; a prefix
-    # another commit shares cannot pass that one, since a pass also needs the
-    # state on line 2 to give the full SHA.
+    # rows of the summary (the summary comments Codex posts on the pull requests
+    # of lib-shell-common, seen 17 Dec 2026), all it prints, so the gate matches
+    # those; a prefix another commit shares cannot pass that one, since a pass
+    # also needs the state on line 2 to give the full SHA.
     $commit[0:10] as $short
     | ($pages[0].data.repository.pullRequest.timelineItems.nodes | length)
         as $based
@@ -340,9 +344,12 @@ verdict() {
             | . == [false, false] or ($kind == "security" and . == [null, null]))
         and (($lines[2] // "") == "" or $sec != null)
         and ($kind == "code"
-            or ($sec | .pullRequestNumber |= type | .repository |= type)
-            == {blockingSeverityThreshold: "P0", headSha: $commit,
-                mergeGateEnabled: false, pullRequestNumber: "number",
+            or ($sec | .pullRequestNumber |= type | .repository |= type
+                | .mergeGateEnabled |= type
+                | .blockingSeverityThreshold
+                    |= (if IN("P0", "P1", "P2", "P3") then "P0-P3" else . end))
+            == {blockingSeverityThreshold: "P0-P3", headSha: $commit,
+                mergeGateEnabled: "boolean", pullRequestNumber: "number",
                 repository: "string", status: "completed"})
       then
         ["success", "Codex review clean", "Codex\u0027s \($kind) review of \($short) completed clean."]
@@ -400,6 +407,8 @@ fi
 required=$(jq -cn --arg at "$at" '["code", "security"]
     | map("review/codex/\(.)\($at)")')
 names=$required
+# Rulesets alone: reading a branch protection rule needs the Contents or
+# Administration permission, which the review app is not given.
 gh api --paginate "repos/$repo/rules/branches/$base" >"$work/rules"
 # The bare names too, which another base must not require.
 # shellcheck disable=SC2016 # jq's own $variables, not the shell's

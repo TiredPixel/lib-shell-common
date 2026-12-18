@@ -237,6 +237,43 @@ run latest 1.2
 expect_refused unmerged-project \
     "project/release: $w/app/lib: latest on origin lacks"
 
+# A listed project is released from the branch .gitmodules names for it, here
+# holding a HEAD its origin's latest lacks, and refused where that lacks it.
+fixture
+git -C "$w/app" config -f .gitmodules submodule.lib.branch stable
+git -C "$w/app/lib" commit -q --allow-empty -m stable
+git -C "$w/app/lib" push -q origin HEAD:refs/heads/stable
+git -C "$w/app" commit -qm stable .gitmodules lib
+git -C "$w/app" push -q origin HEAD:latest
+init=$(git -C "$w/app" rev-parse HEAD)
+run latest 1.2
+expect_release branch origin
+expect branch "app's origin's latest" "$(git -C "$w/app.git" rev-parse latest)" \
+    "$init"
+
+fixture
+git -C "$w/app/lib" push -q origin HEAD:refs/heads/stable
+git -C "$w/app/lib" commit -q --allow-empty -m unmerged
+git -C "$w/app" config -f .gitmodules submodule.lib.branch stable
+git -C "$w/app/lib" push -q origin HEAD:latest
+git -C "$w/app" commit -qm stable .gitmodules lib
+git -C "$w/app" push -q origin HEAD:latest
+init=$(git -C "$w/app" rev-parse HEAD)
+run latest 1.2
+expect_refused branch-unmerged \
+    "project/release: $w/app/lib: stable on origin lacks"
+
+# A branch of ".", which git reads as app's current branch, here other, counts
+# as none, so the listed project is released from BRANCH.
+fixture
+git -C "$w/app" checkout -q -b other
+git -C "$w/app" config -f .gitmodules submodule.lib.branch .
+git -C "$w/app" commit -qm dot .gitmodules
+git -C "$w/app" push -q origin HEAD:latest
+init=$(git -C "$w/app" rev-parse HEAD)
+run latest 1.2
+expect_release branch-dot
+
 # A HEAD behind its origin's latest is released there, the branch left alone.
 fixture
 git -C "$w/app.up" pull -q
@@ -254,7 +291,39 @@ expect_refused work 'project/release: ?? stray'
 fixture
 touch "$w/app/dep/lib/stray"
 run latest 1.2
-expect_refused nested-work 'project/release: dep/lib:'
+expect_refused nested-work 'project/release:  M dep'
+grep -qF "project/release: $w/app: submodules hold uncommitted work" \
+    "$w/err" || test_fail nested-work "stderr lacks the refusal: $(output)"
+
+# Work inside a submodule is passed over where its parent's
+# submodule.<name>.ignore hides it, set in the configuration or .gitmodules, at
+# any depth.
+fixture
+touch "$w/app/dep/lib/stray"
+git -C "$w/app/dep" config submodule.lib.ignore untracked
+run latest 1.2
+expect_release ignore-nested
+fixture
+git -C "$w/app" config -f .gitmodules submodule.dep.ignore dirty
+git -C "$w/app" commit -qm ignore .gitmodules
+git -C "$w/app" push -q origin HEAD:latest
+init=$(git -C "$w/app" rev-parse HEAD)
+echo work >"$w/app/dep/.gitmodules"
+run latest 1.2
+expect_release ignore-committed
+
+# Whatever it says, a moved pointer is refused, and work in a listed project.
+fixture
+git -C "$w/app" config submodule.dep.ignore all
+upcommit dep two
+at_latest app/dep
+run latest 1.2
+expect_refused ignore-moved 'project/release:  M dep'
+fixture
+git -C "$w/app" config submodule.lib.ignore all
+touch "$w/app/lib/stray"
+run latest 1.2
+expect_refused ignore-project 'project/release: ?? stray'
 
 fixture
 git -C "$w/app" rev-parse HEAD >"$w/app/.git/REVERT_HEAD"

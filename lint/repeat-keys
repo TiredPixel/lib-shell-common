@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+#
+# Names, on stdout as FILE: PATH, each key that a mapping in a YAML or JSON file
+# named NUL-separated on stdin holds more than once, PATH the key's path as
+# JSON. Never writes. Fails where any key repeats or the tool cannot read a
+# file, since yq -P 'sort_keys(..)' writes the last value under every copy of a
+# key and jq keeps one copy, so a rewrite loses the others without a word.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+prog=lint/repeat-keys
+
+# Each map whose keys repeat, then each repeated key's path. yq's .. reaches
+# only the last value of a repeated key, so a repeat within an earlier one goes
+# unnamed, the key itself being named.
+# shellcheck disable=SC2016 # yq's own $variables.
+yaml_query='.. | select(tag == "!!map")
+    | select((keys | length) != (keys | unique | length))
+    | path as $p | keys | group_by(.) | .[] | select(length > 1)
+    | $p + [.[0]] | @json'
+
+# jq parses an object whole, keeping one copy of each key, so this reads the
+# stream of leaves instead, keeping for each container open on the current path
+# the keys it holds so far and the child the stream is in. A child ends at a
+# scalar or empty leaf on its own path, or at the event closing the container it
+# holds, which also forgets that container; a key starting again in its mapping
+# repeats, and the containers it held before are forgotten, so their keys are
+# not taken for repeats. A closing event one deep ends a document.
+# shellcheck disable=SC2016 # jq's own $variables.
+json_query='
+reduce inputs as $e ({open: [], out: []};
+    $e[0] as $p
+    | if ($e | length) == 2 then
+        reduce range(0; $p | length) as $i (.;
+            if .open[$i].cur != $p[$i] or .open[$i].done then
+                .open |= .[:$i + 1]
+                | .open[$i] += {cur: $p[$i], done: false}
+                | if ($p[$i] | type) == "string" then
+                    if .open[$i].keys[$p[$i]] == 1 then
+                        .out += [$p[:$i + 1]]
+                    else . end
+                    | .open[$i].keys[$p[$i]] += 1
+                else . end
+            else . end)
+        | if ($p | length) > 0 then .open[($p | length) - 1].done = true
+        else . end
+    else
+        .open |= .[:($p | length) - 1]
+        | if ($p | length) > 1 then .open[($p | length) - 2].done = true
+        else . end
+    end)
+| .out[] | tojson'
+
+if [ $# -ne 1 ]; then
+    echo "Usage: $prog yaml|json < PATHS" >&2
+    exit 2
+fi
+# -p yaml, since yq otherwise picks a file's format from its extension, reading
+# a YAML file named .json as JSON, and -o yaml, since yq warns of -p without an
+# output format.
+case $1 in
+yaml) query=(yq -p yaml -o yaml "$yaml_query") ;;
+json) query=(jq -n -r --stream "$json_query") ;;
+*)
+    echo "Usage: $prog yaml|json < PATHS" >&2
+    exit 2
+    ;;
+esac
+
+failed=0
+
+# Read whole first, so no tool run below can consume them.
+mapfile -d '' paths
+for f in "${paths[@]}"; do
+    if ! repeats=$("${query[@]}" "$f" </dev/null); then
+        echo "$prog: $f: ${query[0]} could not read it" >&2
+        failed=1
+        continue
+    fi
+    if [ -n "$repeats" ]; then
+        while IFS= read -r key; do
+            printf '%s: %s\n' "$f" "$key"
+        done <<<"$repeats"
+        echo "$prog: $f: repeats a key" >&2
+        failed=1
+    fi
+done
+
+exit "$failed"

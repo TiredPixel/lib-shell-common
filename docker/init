@@ -2,12 +2,12 @@
 #
 # Sourced by the docker/ scripts that build or push $REPO:$TAG images to export
 # DOCKER_BUILDKIT=1, REPO, the caller's init_repo or else from .dockerrepo, TAG,
-# from the branch, and BASE, from a GitHub pull request's base branch, empty
-# elsewhere.
+# the caller's init_tag_name or else from the branch, and BASE, from a GitHub
+# pull request's base branch, empty elsewhere.
 
-# Prints $1 fitted to Docker's tag grammar, [A-Za-z0-9_][A-Za-z0-9_.-]{0,127}.
-# The letters are written out, since a bracket range can match others under some
-# locales.
+# Prints $1 fitted to Docker's tag grammar, [A-Za-z0-9_][A-Za-z0-9_.-]{0,127}
+# (distribution/reference's regexp.go, read 17 Dec 2026). The letters are
+# written out, since a bracket range can match others under some locales.
 init_tag() {
     local tag=${1//[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_.-]/-}
 
@@ -18,15 +18,56 @@ init_tag() {
     echo "${tag:0:128}"
 }
 
+# Succeeds where name $1 is like a release's, or like the name docker/build
+# gives a release's image of a stage on a tag push, such as v1.2.dev, a stage's
+# name starting with a letter, or starts with . + or -, which init_tag drops or
+# rewrites into another branch's name.
+init_release_like() {
+    [[ $1 =~ ^(v?[0123456789]+(\.[0123456789]+)*(\.[[:alpha:]].*)?|[.+-].*)$ ]]
+}
+
+# Succeeds where fitted name $1 is fitted Git tag $2, or the name docker/build
+# gives its image of a stage on a tag push, $2 cut to leave room for the .STAGE
+# suffix, a stage's name starting with a letter.
+init_image_of() {
+    local prefix='' stage=$1
+    [ "$1" != "$2" ] || return 0
+    while [[ $stage == *.* ]]; do
+        prefix+=${stage%%.*}
+        stage=${stage#*.}
+        if [[ $stage == [[:alpha:]]* ]] &&
+            [ "$prefix" = "${2:0:127-${#stage}}" ]; then
+            return 0
+        fi
+        prefix+=.
+    done
+    return 1
+}
+
+# Prints the Git tag in init_git_tags whose image name, or that of its image of
+# a stage, is name $1's once fitted, failing where none is.
+init_git_tag_for() {
+    local name tag
+    name=$(init_tag "$1")
+    while IFS= read -r tag; do
+        if [ -n "$tag" ] && init_image_of "$name" "$(init_tag "$tag")"; then
+            echo "$tag"
+            return
+        fi
+    done <<<"$init_git_tags"
+    return 1
+}
+
 export DOCKER_BUILDKIT=1
 REPO=${init_repo:-$(<.dockerrepo)}
 
 # A pull request or a tag push checks out a detached HEAD, so TAG then comes
-# from the CI's branch or tag variable.
-TAG=$(git rev-parse --abbrev-ref HEAD)
+# from the CI's branch or tag variable. A name the caller gives is a branch's,
+# never a release's.
+TAG=${init_tag_name:-$(git rev-parse --abbrev-ref HEAD)}
 init_branch=1
 
-if [ "$TAG" = HEAD ]; then
+if [ -z "${init_tag_name:-}" ] && [ "$TAG" = HEAD ]; then
     if [ -n "${CIRCLE_BRANCH:-}" ]; then
         TAG=$CIRCLE_BRANCH
     elif [ -n "${CIRCLE_TAG:-}" ]; then
@@ -52,15 +93,28 @@ if [ "$TAG" = HEAD ]; then
     fi
 fi
 
-# A branch pushing under a release's name, or one the fitting below turns into
-# another branch's, would overwrite that image.
+# A branch pushing under a release's name or its stage image's, or one the
+# fitting below turns into another branch's, would overwrite that image.
 if [ -n "$init_branch" ] && [ "${init_detached:-}" != commit ] &&
-    [[ $TAG =~ ^(v?[0123456789]+(\.[0123456789]+)*|[.+-].*)$ ]]; then
-    echo "${prog:-${0##*/}}: $TAG: a branch named like a release, or starting" \
-        "with . + or -, pushes no image" >&2
+    init_release_like "$TAG"; then
+    echo "${prog:-${0##*/}}: $TAG: a branch named like a release or its stage" \
+        "image, or starting with . + or -, pushes no image" >&2
     exit 1
 fi
 
+init_name=$TAG
 TAG=$(init_tag "$TAG")
+
+# A branch pushing under a Git tag's name or its stage image's, once both are
+# fitted, would overwrite an image built from that tag, whatever the tag's form.
+if [ -n "$init_branch" ] && [ "${init_detached:-}" != commit ]; then
+    init_git_tags=$(git tag -l)
+    if init_git_tag=$(init_git_tag_for "$TAG"); then
+        echo "${prog:-${0##*/}}: $init_name: a branch whose image name is" \
+            "Git tag $init_git_tag's or its stage image's pushes no image" >&2
+        exit 1
+    fi
+fi
+
 BASE=$(init_tag "${GITHUB_BASE_REF:-}")
 export REPO TAG BASE

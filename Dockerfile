@@ -21,7 +21,7 @@
 # TRACK ARG YQ_SHA256_AMD64 sha256:https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_amd64 https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/checksums-bsd
 # TRACK ARG YQ_SHA256_ARM64 sha256:https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/yq_linux_arm64 https://github.com/mikefarah/yq/releases/download/v${YQ_VERSION}/checksums-bsd
 # TRACK ARG YQ_VERSION github:mikefarah/yq
-# TRACK LOCK dev debian:ca-certificates debian:curl debian:diffutils debian:docker-compose debian:git debian:git-lfs debian:jq debian:locales debian:make debian:python3-venv debian:shellcheck debian:shfmt debian:yamllint
+# TRACK LOCK dev debian:ca-certificates debian:curl debian:diffutils debian:docker-compose debian:expat debian:git debian:git-lfs debian:jq debian:locales debian:make debian:python3-jinja2 debian:python3-venv debian:shellcheck debian:shfmt debian:yamllint
 # TRACK LOCK mdformat pypi:mdformat pypi:mdformat-frontmatter pypi:mdformat-gfm
 # TRACK LOCK wheels debian:python3-pip
 #===============================================================================
@@ -138,7 +138,7 @@ RUN case $(uname -m) in \
         && rm /tmp/checkmake
 
 # dockerfmt publishes no SHA-256 (github.com/reteps/dockerfmt/releases, read
-# 2026-11-20), so the hashes are of the downloads.
+# 20 Nov 2026), so the hashes are of the downloads.
 ARG DOCKERFMT_SHA256_AMD64=da0cd8bbb3f1b6cdbe0bc16d4e762ffb2351a69eb259d84a7ddc35bcf156e1f7
 ARG DOCKERFMT_SHA256_ARM64=fb361d10597b998766c72db47c4a70350832860571bb772a8b8cfc780377b7c9
 ARG DOCKERFMT_VERSION=1.0.0
@@ -152,13 +152,13 @@ RUN case $(uname -m) in \
         && rm /tmp/dockerfmt.tar.gz
 
 # dotenv-linter publishes no SHA-256
-# (github.com/dotenv-linter/dotenv-linter/releases, read 2026-11-20), so the
+# (github.com/dotenv-linter/dotenv-linter/releases, read 20 Nov 2026), so the
 # hashes are of the downloads.
 ARG DOTENV_LINTER_SHA256_AMD64=9e2f1f6eb88a71ac15ef209f78f5a68644db82f132d2677112b4f80ec2bd2127
 ARG DOTENV_LINTER_SHA256_ARM64=c4113aafd35e5f9095b2f757061d07cc8eb5cc0bcd755249877af08b7ffafb9a
 ARG DOTENV_LINTER_VERSION=4.0.0
 # check otherwise asks crates.io for a newer release once a day; true alone,
-# since 1 is refused (dotenv-linter's dotenv-cli/src/cli.rs, read 2026-11-20).
+# since 1 is refused (dotenv-linter's dotenv-cli/src/cli.rs, read 20 Nov 2026).
 ENV DOTENV_LINTER_SKIP_UPDATES=true
 RUN case $(uname -m) in \
         aarch64) arch=aarch64 sha256=${DOTENV_LINTER_SHA256_ARM64} ;; \
@@ -182,7 +182,7 @@ RUN case $(uname -m) in \
         && rm /tmp/hadolint
 
 # taplo publishes no SHA-256 (github.com/tamasfe/taplo/releases, read
-# 2026-11-20), so the hashes are of the downloads.
+# 20 Nov 2026), so the hashes are of the downloads.
 ARG TAPLO_SHA256_AMD64=8fe196b894ccf9072f98d4e1013a180306e17d244830b03986ee5e8eabeb6156
 ARG TAPLO_SHA256_ARM64=033681d01eec8376c3fd38fa3703c79316f5e14bb013d859943b60a07bccdcc3
 ARG TAPLO_VERSION=0.10.0
@@ -190,7 +190,7 @@ ARG TAPLO_VERSION=0.10.0
 # check and validate otherwise fetch the schema a #:schema directive or a
 # top-level $schema key names, which --no-schema does not stop (taplo's
 # Configuration File page and crates/taplo-cli/src/commands/lint.rs, read
-# 2026-12-03).
+# 3 Dec 2026).
 ENV TAPLO_CONFIG=/etc/taplo.toml
 RUN case $(uname -m) in \
         aarch64) arch=aarch64 sha256=${TAPLO_SHA256_ARM64} ;; \
@@ -204,10 +204,10 @@ RUN case $(uname -m) in \
         && printf '[schema]\nenabled = false\n' > /etc/taplo.toml
 
 # Debian 13's yq is a Python wrapper around jq, not mikefarah's yq (apt-cache
-# show yq, read 2026-11-20).
-ARG YQ_SHA256_AMD64=129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973
-ARG YQ_SHA256_ARM64=89f69310b61b68d1245065a1241d1fc843f7a36cd6103ffd77ad987613bd1b67
-ARG YQ_VERSION=4.54.3
+# show yq, read 20 Nov 2026).
+ARG YQ_SHA256_AMD64=6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9
+ARG YQ_SHA256_ARM64=69d0349df0e6b6bcedc7261d4672c09169505fbbbce277e4a20dcec8ee7580e9
+ARG YQ_VERSION=4.55.1
 RUN case $(uname -m) in \
         aarch64) arch=arm64 sha256=${YQ_SHA256_ARM64} ;; \
         x86_64) arch=amd64 sha256=${YQ_SHA256_AMD64} ;; \
@@ -218,7 +218,7 @@ RUN case $(uname -m) in \
         && rm /tmp/yq
 
 # Debian 13's mdformat package carries neither plugin (apt-cache show mdformat,
-# read 2026-11-20).
+# read 20 Nov 2026).
 RUN --network=none \
     --mount=type=bind,from=wheels,source=/wheels,target=/wheels \
     --mount=type=bind,source=Dockerfile.lock,target=/lock \

@@ -1,13 +1,13 @@
 # shellcheck shell=bash
 #
 # Sourced by the project/ scripts that check submodules out, after
-# project/git-settings, so every git here takes its settings, with prog set, and
-# with quiet set: empty, git submodule's init and update say what they do, and
-# each submodule is named on stdout as it is entered, as git submodule foreach
-# names it; 1, they print nothing. Sync names each URL it syncs on stdout either
-# way. project/submodule-urls is read as this file is sourced, so a script that
-# sources it before anything moves runs none of the code a pull or a checkout
-# brings.
+# project/git-settings, so every git here takes its settings, with prog set,
+# and, for all but submodule_inactive, with quiet set: empty, git submodule's
+# init and update say what they do, and each submodule is named on stdout as it
+# is entered, as git submodule foreach names it; 1, they print nothing. Sync
+# names each URL it syncs on stdout either way. project/submodule-urls is read
+# as this file is sourced, so a script that sources it before anything moves
+# runs none of the code a pull or a checkout brings.
 
 submodule_urls=$(<"$(dirname "${BASH_SOURCE[0]}")/submodule-urls")
 # The path of the submodule submodule_checkout is in, from where it was first
@@ -16,52 +16,72 @@ entered=
 
 # submodule_check [PATH...], in the current directory's repository: refuses an
 # unencrypted URL in .gitmodules, syncs and initialises each submodule under
-# PATH, every one where none is given, then refuses one whose own remote, the
-# one clone.defaultRemoteName names there, origin by default, is not at the URL
-# the sync or init wrote here, which the sync may have given another remote, so
-# a URL .gitmodules dropped is never fetched from. That covers a submodule
-# checked out and one whose git dir git keeps, after a deinit or a move
-# upstream, and would take up again. URLs are read without insteadOf, as the
-# sync wrote them.
+# PATH, every one where none is given save one submodule.<name>.active or
+# submodule.active makes inactive, then refuses one .gitmodules does not list,
+# and one whose own remote, the one clone.defaultRemoteName names there, origin
+# by default, is not at the URL the sync or init wrote here, which the sync may
+# have given another remote, so a URL .gitmodules dropped is never fetched from.
+# That covers a submodule checked out and one whose git dir git keeps, after a
+# deinit or a move upstream, and would take up again, but not one inactive, as
+# submodule_inactive reads it, which nothing here fetches. URLs are read without
+# insteadOf, as the sync wrote them.
 submodule_check() (
     shopt -s lastpipe
     declare -A names=()
+    init=()
 
     eval "$submodule_urls"
     git submodule sync -- "$@"
-    git submodule init ${quiet:+-q} -- "$@"
-
-    # Each name by its path from the top, from the .gitmodules
-    # project/submodule-urls read, as git submodule reads it.
-    # shellcheck disable=SC2154 # Set by project/submodule-urls.
-    if [ -n "$gitmodules" ]; then
-        {
-            git config "$gitmodules" -z --get-regexp '^submodule\..*\.path$' ||
-                [ $? -eq 1 ]
-        } | while IFS= read -r -d '' entry; do
-            name=${entry%%$'\n'*}
-            name=${name#submodule.}
-            names[${entry#*$'\n'}]=${name%.path}
-        done
-    fi
+    submodule_names
 
     # Given no PATH, every submodule, as git submodule takes them, from a
     # subdirectory too.
     top=$(git rev-parse --show-toplevel)
+    # git submodule init, given no PATH where submodule.active is unset, takes
+    # every submodule and makes active one whose submodule.<name>.active is
+    # false, so it is given the others alone.
+    active=$(git config --get-all submodule.active) || [ $? -eq 1 ]
+    if [ $# -eq 0 ] && [ -z "$active" ]; then
+        git ls-files --full-name -s -z -- :/ |
+            while IFS= read -r -d '' entry; do
+                [ "${entry%% *}" = 160000 ] || continue
+                path=${entry#*$'\t'}
+                name=${names[$path]-}
+                active=true
+                [ -z "$name" ] || active=$(git config --type=bool --get \
+                    --default true "submodule.$name.active")
+                [ "$active" = false ] || init+=(":(top,literal)$path")
+            done
+        if [ ${#init[@]} -gt 0 ]; then
+            git submodule init ${quiet:+-q} -- "${init[@]}"
+        fi
+    else
+        git submodule init ${quiet:+-q} -- "$@"
+    fi
+
     git ls-files --full-name -s -z -- "${@:-:/}" |
         while IFS= read -r -d '' entry; do
             [ "${entry%% *}" = 160000 ] || continue
             path=${entry#*$'\t'}
-            # git submodule refuses a path .gitmodules does not name.
+            # git submodule init refuses one .gitmodules does not list only
+            # where submodule.active is unset; this refuses it whatever that
+            # says, as it has no name for submodule_left to read.
             name=${names[$path]-}
-            [ -n "$name" ] || continue
+            if [ -z "$name" ]; then
+                # shellcheck disable=SC2154 # Set by the sourcing script.
+                echo "$prog: $top/$path: .gitmodules does not list this" \
+                    "submodule" >&2
+                exit 1
+            fi
+            inactive=$(submodule_inactive "$top" "$name" "$path")
+            # Checked out or not, git submodule update passes it over and
+            # submodule_left leaves it.
+            [ -z "$inactive" ] || continue
             url=$(git config --get --default '' "submodule.$name.url")
             if [ -e "$top/$path/.git" ]; then
                 where=(-C "$top/$path")
                 shown=$top/$path
             else
-                # Not initialised, so git submodule update passes it over.
-                [ -n "$url" ] || continue
                 # Under extensions.submodulePathConfig, git takes the git dir
                 # from submodule.<name>.gitdir alone, from the top where
                 # relative, and refuses a submodule without it, so this does
@@ -88,18 +108,113 @@ submodule_check() (
                 echo "$prog: $shown: remote $o is not at the URL" \
                     ".gitmodules names; set it there with git remote" \
                     "set-url $o URL or, where the remote has another name," \
-                    "git remote rename NAME $o" >&2
+                    "git remote rename NAME $o or git config" \
+                    "clone.defaultRemoteName NAME" >&2
                 exit 1
             fi
         done
 )
 
+# submodule_names: sets names, an associative array the caller declares, to each
+# submodule's name by its path from the top, from the .gitmodules
+# project/submodule-urls read, as git submodule reads it. Needs lastpipe.
+submodule_names() {
+    # shellcheck disable=SC2154 # Set by project/submodule-urls.
+    if [ -n "$gitmodules" ]; then
+        {
+            git config "$gitmodules" -z --get-regexp '^submodule\..*\.path$' ||
+                [ $? -eq 1 ]
+        } | while IFS= read -r -d '' entry; do
+            name=${entry%%$'\n'*}
+            name=${name#submodule.}
+            names[${entry#*$'\n'}]=${name%.path}
+        done
+    fi
+}
+
+# submodule_inactive TOP NAME PATH: prints 1 where git counts inactive the
+# submodule NAME at PATH, both from TOP, the top of its parent's work tree, as
+# gitsubmodules(7) says: where submodule.NAME.active is false, else where
+# submodule.active is set and its pathspecs leave PATH out, else where TOP's
+# configuration has no submodule.NAME.url.
+submodule_inactive() (
+    shopt -s lastpipe
+    specs=()
+    active=$(git -C "$1" config --type=bool --get "submodule.$2.active") ||
+        [ $? -eq 1 ]
+    if [ -z "$active" ]; then
+        {
+            git -C "$1" config -z --get-all submodule.active || [ $? -eq 1 ]
+        } | while IFS= read -r -d '' spec; do
+            specs+=("$spec")
+        done
+        if [ ${#specs[@]} -gt 0 ]; then
+            active=false
+            # From TOP, as git reads them, matching a submodule as git does.
+            git -C "$1" ls-files -z -- "${specs[@]}" |
+                while IFS= read -r -d '' path; do
+                    [ "$path" != "$3" ] || active=true
+                done
+        else
+            url=$(git -C "$1" config --get --default '' "submodule.$2.url")
+            [ -z "$url" ] || active=true
+        fi
+    fi
+    [ "$active" = true ] || echo 1
+)
+
+# submodule_left TOP NAME PATH: prints 1 where the submodule NAME at PATH, both
+# from TOP, the top of the current directory's repository, is left as it stands
+# unless a path names it: one inactive, as submodule_inactive reads it, or one
+# whose update, set here, else in the .gitmodules project/submodule-urls read,
+# is none.
+submodule_left() (
+    inactive=$(submodule_inactive "$@")
+    update=$(git config --get --default '' "submodule.$2.update")
+    [ -n "$update" ] || update=$(git config "$gitmodules" --get --default '' \
+        "submodule.$2.update")
+    if [ -n "$inactive" ] || [ "$update" = none ]; then
+        echo 1
+    fi
+)
+
+# submodule_paths [PATH...]: sets paths, an array the caller declares, to the
+# path, from the current directory, of each submodule under PATH, or, given
+# none, of each one submodule_left does not leave, once submodule_check has
+# initialised them. Needs lastpipe.
+submodule_paths() {
+    local full=() kept=() i top left
+    local -A names=()
+
+    git ls-files -s -z -- "${@:-:/}" |
+        while IFS= read -r -d '' entry; do
+            [ "${entry%% *}" = 160000 ] || continue
+            paths+=("${entry#*$'\t'}")
+        done
+    [ $# -eq 0 ] || return 0
+    eval "$submodule_urls"
+    submodule_names
+    # The same submodules, in the same order, by their paths from the top.
+    git ls-files --full-name -s -z -- :/ |
+        while IFS= read -r -d '' entry; do
+            [ "${entry%% *}" = 160000 ] || continue
+            full+=("${entry#*$'\t'}")
+        done
+    top=$(git rev-parse --show-toplevel)
+    for i in "${!full[@]}"; do
+        left=$(submodule_left "$top" "${names[${full[i]}]}" "${full[i]}")
+        [ -n "$left" ] || kept+=("${paths[i]}")
+    done
+    paths=("${kept[@]}")
+}
+
 # submodule_checkout DIR [PATH...], in repository DIR: checks each submodule
-# under PATH, every one where none is given, as submodule_check does, then
-# checks it out at the commit DIR records, then does the same in each submodule
-# checked out, so each level's URLs are checked and synced from its parent's
-# .gitmodules before anything is fetched for it. --checkout overrides a
-# submodule's update of rebase, merge or none.
+# under PATH, or, given none, each one submodule_left does not leave, as
+# submodule_check does, then checks it out at the commit DIR records, then does
+# the same in each submodule checked out, so each level's URLs are checked and
+# synced from its parent's .gitmodules before anything is fetched for it.
+# --checkout overrides a submodule's update of rebase or merge, and of none for
+# one under PATH.
 submodule_checkout() (
     shopt -s lastpipe
     paths=()
@@ -107,13 +222,15 @@ submodule_checkout() (
     cd "$1" || exit
     shift
     submodule_check "$@"
-    git submodule update ${quiet:+-q} --init --checkout -- "$@"
-    git ls-files -s -z -- "${@:-:/}" |
-        while IFS= read -r -d '' entry; do
-            if [ "${entry%% *}" = 160000 ]; then
-                paths+=("${entry#*$'\t'}")
-            fi
-        done
+    submodule_paths "$@"
+    if [ $# -gt 0 ]; then
+        git submodule update ${quiet:+-q} --init --checkout -- "$@"
+    elif [ ${#paths[@]} -gt 0 ]; then
+        # Without --init: each is initialised, and git submodule init would make
+        # one a path names active where submodule.active leaves it out.
+        git submodule update ${quiet:+-q} --checkout -- \
+            "${paths[@]/#/:(literal)}"
+    fi
     for path in "${paths[@]}"; do
         if [ -e "$path/.git" ]; then
             [ -n "$quiet" ] || echo "Entering '$entered$path'"

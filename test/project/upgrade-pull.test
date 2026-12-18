@@ -49,6 +49,31 @@ run() {
     (cd "$w/app" && "$pull" "$@") >"$w/out" 2>"$w/err" || rc=$?
 }
 
+# Makes the checked-out submodule $2 of $w/$1 inactive, as git counts it, by
+# form $3: override, by submodule.<name>.active where submodule.active takes it,
+# with no URL, as git submodule init, given no path, leaves one it passes over;
+# active, by submodule.<name>.active alone, which git submodule init, given no
+# path where submodule.active is unset, would make true; pathspec, by
+# submodule.active alone. One lacking only a URL is no form, since the scripts
+# initialise it, as git submodule init does.
+inactive() {
+    case $3 in
+    override)
+        git -C "$w/$1" config --unset "submodule.$2.url"
+        git -C "$w/$1" config "submodule.$2.active" false
+        git -C "$w/$1" config submodule.active .
+        ;;
+    active)
+        git -C "$w/$1" config --unset-all submodule.active || [ $? -eq 5 ]
+        git -C "$w/$1" config "submodule.$2.active" false
+        ;;
+    pathspec)
+        git -C "$w/$1" config --unset "submodule.$2.active" || [ $? -eq 5 ]
+        git -C "$w/$1" config --add submodule.active ":(exclude)$2"
+        ;;
+    esac
+}
+
 # Puts app on branch topic, pushed with its upstream, and lists lib in its
 # .projects.
 topic() {
@@ -60,8 +85,8 @@ topic() {
 }
 
 # On a feature branch, each submodule of the parent follows its own default
-# branch rather than one named for the parent's, and deep, inside lib, which
-# no commit of app's can record a move of, takes the commit lib records.
+# branch rather than one named for the parent's, and deep, inside lib, which no
+# commit of app's can record a move of, takes the commit lib records.
 fixture
 topic
 rm -- "$w/app/.projects"
@@ -156,18 +181,108 @@ expect branch-new "lib's upstream" \
     "$(git -C "$w/app/lib" config branch.topic.remote || echo none)" none
 expect branch-new "deep's branch" "$(branch_of "$w/app/lib/deep")" trunk
 
-# A listed project's branch of that name that already exists is taken as it
-# stands, holding a commit the default branch lacks.
+# Given --branch, a listed project takes a branch of that name, from the
+# repository's default branch too.
+for case in branch-option branch-option-topic; do
+    fixture
+    if [ "$case" = branch-option ]; then
+        printf 'lib\n' >"$w/app/.projects"
+    else
+        topic
+    fi
+    upcommit lib lib2
+    run --branch sweep/1
+    expect "$case" status "$rc" 0
+    expect "$case" "lib's branch" "$(branch_of "$w/app/lib")" sweep/1
+    expect "$case" "lib's commit" "$(head_of "$w/app/lib")" \
+        "$(git -C "$w/lib.git" rev-parse release/x)"
+done
+
+# Given --no-project-branch, on a feature branch, a listed project follows its
+# own default branch.
 fixture
 topic
-git -C "$w/app/lib" checkout -q -b topic
-git -C "$w/app/lib" commit -q --allow-empty -m upgrade
-before=$(head_of "$w/app/lib")
 upcommit lib lib2
-run
-expect branch-local status "$rc" 0
-expect branch-local "lib's branch" "$(branch_of "$w/app/lib")" topic
-expect branch-local "lib's commit" "$(head_of "$w/app/lib")" "$before"
+run --no-project-branch
+expect no-project-branch status "$rc" 0
+expect no-project-branch "lib's branch" "$(branch_of "$w/app/lib")" release/x
+expect no-project-branch "lib's commit" "$(head_of "$w/app/lib")" \
+    "$(git -C "$w/lib.git" rev-parse release/x)"
+
+# A --branch name git refuses for a branch stops the run before anything moves.
+fixture
+printf 'lib\n' >"$w/app/.projects"
+upcommit app app2
+before=$(head_of "$w/app")
+run --branch --detach
+expect branch-option-bad status "$rc" 128
+expect branch-option-bad "app's commit" "$(head_of "$w/app")" "$before"
+
+# A listed project's branch of that name, or of the one --branch names, that
+# already exists is taken as it stands, holding a commit the default branch
+# lacks.
+for case in branch-local branch-option-local; do
+    fixture
+    if [ "$case" = branch-local ]; then
+        topic
+        name=topic
+        args=()
+    else
+        printf 'lib\n' >"$w/app/.projects"
+        name=sweep/1
+        args=(--branch sweep/1)
+    fi
+    git -C "$w/app/lib" checkout -q -b "$name"
+    git -C "$w/app/lib" commit -q --allow-empty -m upgrade
+    git -C "$w/app/lib" checkout -q --detach
+    before=$(head_of "$w/app/lib")
+    upcommit lib lib2
+    run "${args[@]}"
+    expect "$case" status "$rc" 0
+    expect "$case" "lib's branch" "$(branch_of "$w/app/lib")" "$name"
+    expect "$case" "lib's commit" "$(head_of "$w/app/lib")" "$before"
+done
+
+# A submodule follows the branch the parent's .gitmodules names in place of its
+# default branch, and a listed project's new branch starts from it.
+for case in branch-named branch-named-new; do
+    fixture
+    want=next
+    if [ "$case" = branch-named-new ]; then
+        topic
+        want=topic
+    fi
+    git -C "$w/lib.up" switch -q -c next
+    git -C "$w/lib.up" commit -q --allow-empty -m next
+    git -C "$w/lib.up" push -q -u origin next
+    git -C "$w/app" config -f .gitmodules submodule.lib.branch next
+    git -C "$w/app" commit -q -am "follow next"
+    run
+    expect "$case" status "$rc" 0
+    expect "$case" "lib's commit" "$(head_of "$w/app/lib")" \
+        "$(git -C "$w/lib.git" rev-parse next)"
+    expect "$case" "lib's branch" "$(branch_of "$w/app/lib")" "$want"
+done
+
+# A branch of ".", which git reads as the parent's current branch, counts as
+# none, so the submodule follows its default branch, and a listed project's new
+# branch starts from that.
+for case in branch-dot branch-dot-new; do
+    fixture
+    want=release/x
+    if [ "$case" = branch-dot-new ]; then
+        topic
+        want=topic
+    fi
+    git -C "$w/app" config -f .gitmodules submodule.lib.branch .
+    git -C "$w/app" commit -q -am "follow ."
+    upcommit lib lib2
+    run
+    expect "$case" status "$rc" 0
+    expect "$case" "lib's commit" "$(head_of "$w/app/lib")" \
+        "$(git -C "$w/lib.git" rev-parse release/x)"
+    expect "$case" "lib's branch" "$(branch_of "$w/app/lib")" "$want"
+done
 
 # A branch of that name only on a listed project's origin is refused before any
 # submodule moves, since the upgrade would run its Makefile unreviewed: extra,
@@ -199,6 +314,22 @@ expect branch-remote "deep's commit" "$(head_of "$w/app/lib/deep")" \
 if ! grep -qxF "project/upgrade-pull: $w/app/lib: origin/topic exists with \
 no local topic; check it out once reviewed" "$w/err"; then
     test_fail branch-remote "stderr lacks the refusal: $(output)"
+fi
+
+# A listed project with no entry in its parent's .gitmodules, here gone from the
+# work tree, is refused before anything is fetched for it.
+fixture
+topic
+rm -- "$w/app/.gitmodules"
+upcommit lib lib2
+before=$(git -C "$w/app/lib" rev-parse origin/release/x)
+run
+expect no-entry status "$rc" 1
+expect no-entry "lib's fetched head" \
+    "$(git -C "$w/app/lib" rev-parse origin/release/x)" "$before"
+if ! grep -qxF "project/upgrade-pull: lib: no entry in $w/app/.gitmodules" \
+    "$w/err"; then
+    test_fail no-entry "stderr lacks the refusal: $(output)"
 fi
 
 # A listed project's existing branch whose .gitmodules adds a submodule its
@@ -257,8 +388,8 @@ expect added "extra's commit" "$(head_of "$w/app/extra")" \
     "$(git -C "$w/extra.git" rev-parse trunk)"
 
 # A submodule added inside a submodule upstream is initialised by its parent's
-# step of the sweep, before the sweep descends into it, at the commit its
-# parent records.
+# step of the sweep, before the sweep descends into it, at the commit its parent
+# records.
 fixture
 mkrepo more trunk
 upadd lib more
@@ -283,6 +414,23 @@ expect no-upstream "app's branch" "$(branch_of "$w/app")" local
 expect no-upstream "app's commit" "$(head_of "$w/app")" \
     "$(git -C "$w/app.git" rev-parse main)"
 expect no-upstream "lib's commit" "$(head_of "$w/app/lib")" \
+    "$(git -C "$w/lib.git" rev-parse release/x)"
+
+# Under --no-pull, a parent branch with commits of its own and no upstream,
+# which origin's default branch has left behind, stays where it is, nothing
+# fetched, and the submodules move.
+fixture
+git -C "$w/app" checkout -q -b local
+git -C "$w/app" commit -q --allow-empty -m own
+before=$(head_of "$w/app")
+upcommit app app2
+upcommit lib lib2
+run --no-pull
+expect no-pull status "$rc" 0
+expect no-pull "app's commit" "$(head_of "$w/app")" "$before"
+expect no-pull "app's origin/main" "$(git -C "$w/app" rev-parse origin/main)" \
+    "$(git -C "$w/app.git" rev-parse main~)"
+expect no-pull "lib's commit" "$(head_of "$w/app/lib")" \
     "$(git -C "$w/lib.git" rev-parse release/x)"
 
 # A tag named origin/HEAD never stands in for origin's default branch.
@@ -366,7 +514,8 @@ expect_failure kept
 grep -qxF "project/submodule-init: \
 $w/app/.git/modules/lib/modules/deep/modules/deeper: remote origin is not at \
 the URL .gitmodules names; set it there with git remote set-url origin URL or, \
-where the remote has another name, git remote rename NAME origin" "$w/err" ||
+where the remote has another name, git remote rename NAME origin or git config \
+clone.defaultRemoteName NAME" "$w/err" ||
     test_fail kept "stderr lacks the refusal: $(output)"
 
 # A parent branch whose upstream origin no longer holds, as once a merged pull
@@ -485,8 +634,8 @@ grep -qxF "project/upgrade-pull: lib: listed in .projects, whose release \
 moves it" "$w/err" ||
     test_fail hold-listed-spelt "stderr lacks the refusal: $(output)"
 
-# A listed project's own fetch, here rewritten to http://, is refused rather than
-# made unencrypted.
+# A listed project's own fetch, here rewritten to http://, is refused rather
+# than made unencrypted.
 fixture
 topic
 git -C "$w/app/lib" config url.http://127.0.0.1:9/lib.git.insteadOf \
@@ -524,6 +673,84 @@ expect hold-nested "lib's commit" "$(head_of "$w/app/lib")" \
     "$(git -C "$w/lib.git" rev-parse release/x)"
 expect hold-nested "deep's commit" "$(head_of "$w/app/lib/deep")" \
     "$before_deep"
+
+# A submodule whose update is none, set in the configuration or .gitmodules, or
+# one checked out that git counts inactive, in each form inactive takes, stays
+# where it is, with each submodule inside it: lib, and deep, which holds a
+# commit of its own.
+for case in update-none-config update-none-gitmodules inactive-override \
+    inactive-active inactive-pathspec; do
+    fixture
+    if [ "$case" = update-none-config ]; then
+        git -C "$w/app" config submodule.lib.update none
+    elif [ "$case" = update-none-gitmodules ]; then
+        git -C "$w/app" config -f .gitmodules submodule.lib.update none
+        git -C "$w/app" commit -q -am "leave lib"
+    else
+        inactive app lib "${case#inactive-}"
+    fi
+    git -C "$w/app/lib/deep" commit -q --allow-empty -m local
+    upcommit lib lib2
+    before_lib=$(head_of "$w/app/lib")
+    before_deep=$(head_of "$w/app/lib/deep")
+    run
+    expect "$case" status "$rc" 0
+    expect "$case" "lib's commit" "$(head_of "$w/app/lib")" "$before_lib"
+    expect "$case" "deep's commit" "$(head_of "$w/app/lib/deep")" \
+        "$before_deep"
+done
+
+# So does a listed project, taking no branch, and a listed project's own
+# submodule, its parent moving.
+for case in update-none inactive-override inactive-active inactive-pathspec; do
+    fixture
+    topic
+    if [ "$case" = update-none ]; then
+        git -C "$w/app" config submodule.lib.update none
+    else
+        inactive app lib "${case#inactive-}"
+    fi
+    upcommit lib lib2
+    before_lib=$(head_of "$w/app/lib")
+    before_branch=$(branch_of "$w/app/lib")
+    run
+    expect "$case-listed" status "$rc" 0
+    expect "$case-listed" "lib's commit" "$(head_of "$w/app/lib")" \
+        "$before_lib"
+    expect "$case-listed" "lib's branch" "$(branch_of "$w/app/lib")" \
+        "$before_branch"
+    fixture
+    printf 'lib\n' >"$w/app/.projects"
+    if [ "$case" = update-none ]; then
+        git -C "$w/app/lib" config submodule.deep.update none
+    else
+        inactive app/lib deep "${case#inactive-}"
+    fi
+    upcommit lib lib2
+    upcommit deep deep2
+    before_deep=$(head_of "$w/app/lib/deep")
+    run
+    expect "$case-nested" status "$rc" 0
+    expect "$case-nested" "lib's commit" "$(head_of "$w/app/lib")" \
+        "$(git -C "$w/lib.git" rev-parse release/x)"
+    expect "$case-nested" "deep's commit" "$(head_of "$w/app/lib/deep")" \
+        "$before_deep"
+done
+
+# Nothing inside one inactive, in each form, is synced or initialised, as
+# project/pull leaves it: deep, deinitialised in lib, stays so.
+for form in override active pathspec; do
+    fixture
+    inactive app lib "$form"
+    git -C "$w/app/lib" submodule deinit -q -f deep
+    run
+    expect "inactive-$form-inside" status "$rc" 0
+    expect "inactive-$form-inside" "deep's commit" \
+        "$(head_of "$w/app/lib/deep")" "no repository"
+    expect "inactive-$form-inside" "deep's URL" \
+        "$(git -C "$w/app/lib" config --get --default none submodule.deep.url)" \
+        none
+done
 
 # A PATH that is not a checked-out submodule's root, written exactly, that
 # .projects lists, or inside a submodule it does not list, stops the run before
@@ -639,9 +866,10 @@ run
 if [ "$rc" -eq 0 ]; then
     expect url-dropped "lib's commit" "$(head_of "$w/app/lib")" \
         "$(git -C "$w/lib2.git" rev-parse release/x)"
-elif ! grep -qxF "project/submodule-init: $w/app/lib: remote up is not at \
-the URL .gitmodules names; set it there with git remote set-url up URL or, \
-where the remote has another name, git remote rename NAME up" \
+elif ! grep -qxF "project/submodule-init: $w/app/lib: remote up is not at the \
+URL .gitmodules names; set it there with git remote set-url up URL or, where \
+the remote has another name, git remote rename NAME up or git config \
+clone.defaultRemoteName NAME" \
     "$w/err"; then
     test_fail url-dropped "stderr lacks the refusal: $(output)"
 fi
@@ -652,9 +880,15 @@ fi
 # shellcheck disable=SC2119 # No key beyond its defaults.
 test_git_sandbox
 
-# Anything but --hold PATH pairs is a usage error.
-usage="project/upgrade-pull [--hold PATH]..."
+# Anything but --hold PATH and --branch NAME pairs, --no-pull and
+# --no-project-branch is a usage error, as is --branch with --no-project-branch.
+usage="project/upgrade-pull [--hold PATH]... [--no-pull] [--branch NAME | \
+--no-project-branch]"
 test_usage argument "$usage" "$pull" x
+test_usage no-pull-value "$usage" "$pull" --no-pull x
+test_usage branch-alone "$usage" "$pull" --branch
+test_usage branch-empty "$usage" "$pull" --branch ''
+test_usage branch-both "$usage" "$pull" --branch x --no-project-branch
 test_usage hold-alone "$usage" "$pull" --hold
 test_usage hold-empty "$usage" "$pull" --hold ''
 

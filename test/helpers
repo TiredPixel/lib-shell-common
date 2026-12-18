@@ -65,15 +65,58 @@ echo "ANSIBLE_CONFIG=${ANSIBLE_CONFIG-}" >>'"$calls"
     : >"$test_tmp/order.calls"
 }
 
+# For the runner tests: sets repeat_yaml, repeat_json, and misread_yaml to the
+# arguments lint/repeat-keys and lint/misread-keys give yq and jq before a path,
+# and yq_sorted and yq_unsorted to yq_args and yq_unsorted_args as runner/core
+# sets them, each as a fake logs it, faking yq and jq, so a test runs it before
+# faking them its own way.
+test_runner_args() {
+    local root t core yaml_misread
+
+    root=$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")
+    t=$(test_runner_tree args)
+    # Run as bin/lint, so runner/core reads the tree's bin/settings.
+    # shellcheck disable=SC2016 # The inner shell expands them.
+    core=$(env -C "$t" bash -c 'set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+source "$1"
+echo "$yaml_misread"
+printf -v line " %q" "${yq_args[@]}"
+echo "${line# }"
+printf -v line " %q" "${yq_unsorted_args[@]}"
+echo "${line# }"' bin/lint "$root/runner/core")
+    # shellcheck disable=SC2034 # Read by the tests that call this.
+    {
+        IFS= read -r yaml_misread
+        IFS= read -r yq_sorted
+        IFS= read -r yq_unsorted
+    } <<<"$core"
+    test_stub yq
+    test_stub jq
+    printf 'f\0' | "$root/lint/repeat-keys" yaml
+    printf 'f\0' | "$root/lint/repeat-keys" json
+    repeat_yaml=$(<"$test_tmp/yq.calls")
+    repeat_yaml=${repeat_yaml% f}
+    repeat_json=$(<"$test_tmp/jq.calls")
+    repeat_json=${repeat_json% f}
+    : >"$test_tmp/yq.calls"
+    printf 'f\0' | "$root/lint/misread-keys" "$yaml_misread"
+    misread_yaml=$(<"$test_tmp/yq.calls")
+    misread_yaml=${misread_yaml% f}
+}
+
 # For the runner tests: makes a tree at $test_tmp/$1 with one workflow and
 # bin/format and bin/lint linked to the runners, as a repository links them, and
-# prints its path; each case writes the tree's bin/settings.
+# prints its path; each case adds to the tree's bin/settings, which skips every
+# path, so that only the sets the case defines run, or writes it whole.
 test_runner_tree() {
     local t=$test_tmp/$1 runner
 
     runner=$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")/runner
     mkdir -p -- "$t/bin" "$t/.github/workflows"
     ln -s -- "$runner/format" "$runner/lint" "$t/bin/"
+    printf '%s\n' '# shellcheck shell=bash' "skip_paths=('*')" \
+        >"$t/bin/settings"
     echo 'on: push' >"$t/.github/workflows/build.yml"
     echo "$t"
 }

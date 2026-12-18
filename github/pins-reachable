@@ -7,10 +7,12 @@
 # as docker/upgrade takes it, and no other line but a comment may name the
 # repository or open a double-quoted value holding an escape, since such a line
 # may be a uses: this cannot read. Each submodule the repository holding the
-# current directory records in HEAD must be pinned to a commit on the default
-# branch of the URL .gitmodules gives it, a relative one resolved against the
-# remote clone.defaultRemoteName names, origin by default; a nested submodule is
-# left alone, since the commit its parent pins fixes it. Only each tracked ref's
+# current directory records in HEAD, save each --hold PATH, from the top, must
+# be pinned to a commit on the branch an upgrade moves it to, the one
+# .gitmodules names for it, other than ".", else the default, of the URL
+# .gitmodules gives it, a relative one resolved against the remote
+# clone.defaultRemoteName names, origin by default; a nested submodule is left
+# alone, since the commit its parent pins fixes it. Only each tracked ref's
 # commits are fetched, so a commit no fetched ref reaches is absent. GH_TOKEN,
 # where set, authenticates each fetch from https://github.com/, a submodule's
 # git@github.com: URL fetched there too, for private repositories.
@@ -25,10 +27,29 @@ git() {
         -c protocol.ftp.allow=never "$@"
 }
 
+usage() {
+    echo "Usage: $prog [--hold PATH]... [FILE...]" >&2
+    exit 2
+}
+
+declare -A hold=()
+while [ "${1:-}" = --hold ]; do
+    [ -n "${2:-}" ] || usage
+    hold[$2]=1
+    shift 2
+done
 for file; do
-    if [[ $file == -* ]]; then
-        echo "Usage: $prog [FILE...]" >&2
-        exit 2
+    [[ $file != -* ]] || usage
+done
+
+# Each held PATH, from the top, names a submodule HEAD records exactly, so a
+# mistyped one holds nothing back unseen.
+top=$(git rev-parse --show-toplevel)
+for p in "${!hold[@]}"; do
+    entry=$(git -C "$top" ls-tree HEAD -- "$p")
+    if [[ $entry != "160000 commit "*$'\t'"$p" ]]; then
+        echo "$prog: $p: not a submodule HEAD records" >&2
+        exit 1
     fi
 done
 
@@ -114,7 +135,6 @@ for file; do
     done
 done
 
-top=$(git rev-parse --show-toplevel)
 cd "$top"
 if git rev-parse -q --verify HEAD:.gitmodules >/dev/null; then
     remote=$(git config --get --default origin clone.defaultRemoteName)
@@ -127,6 +147,7 @@ if git rev-parse -q --verify HEAD:.gitmodules >/dev/null; then
         name=${name#submodule.}
         name=${name%.path}
         path=${entry#*$'\n'}
+        [ -z "${hold[$path]:-}" ] || continue
         # A .gitmodules entry with no submodule there pins nothing.
         pin=$(git ls-tree HEAD -- "$path")
         [[ $pin == "160000 commit "* ]] || continue
@@ -146,9 +167,16 @@ if git rev-parse -q --verify HEAD:.gitmodules >/dev/null; then
         if [ -n "${GH_TOKEN:-}" ] && [[ $url == git@github.com:* ]]; then
             url=https://github.com/${url#git@github.com:}
         fi
-        fetch "$url" HEAD
-        if ! contains "$url" HEAD "$pin"; then
-            echo "$path: $pin is not on the default branch of $url"
+        branch=$(git config --blob HEAD:.gitmodules --get --default '' \
+            "submodule.$name.branch")
+        if [ -z "$branch" ] || [ "$branch" = . ]; then
+            ref=HEAD on="the default branch"
+        else
+            ref=refs/heads/$branch on="branch $branch"
+        fi
+        fetch "$url" "$ref"
+        if ! contains "$url" "$ref" "$pin"; then
+            echo "$path: $pin is not on $on of $url"
             bad=1
         fi
     done

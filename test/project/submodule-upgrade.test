@@ -90,6 +90,35 @@ upgrades renamed lib other
 moved renamed lib trunk/next
 moved renamed other main
 
+# A branch .gitmodules names is followed in place of the default branch, and one
+# of ".", which git reads as app's current branch, counts as none.
+fixture
+git -C "$w/lib.up" switch -q -c stable/1
+git -C "$w/lib.up" commit -q --allow-empty -m stable
+git -C "$w/lib.up" push -q -u origin stable/1
+git -C "$w/other.up" commit -q --allow-empty -m on
+git -C "$w/other.up" push -q
+git -C "$w/app" config -f .gitmodules submodule.lib.branch stable/1
+git -C "$w/app" config -f .gitmodules submodule.other.branch .
+upgrades branch lib other
+if [ "$(git -C "$w/app/lib" rev-parse HEAD)" != \
+    "$(git -C "$w/lib.git" rev-parse stable/1)" ] ||
+    [ "$(git -C "$w/app/lib" symbolic-ref HEAD)" != refs/heads/stable/1 ]; then
+    test_fail branch "lib is not on stable/1 at its head"
+fi
+moved branch other main
+
+# A branch .gitmodules names that the remote lacks fails, leaving it where it
+# is.
+fixture
+before=$(git -C "$w/app/lib" rev-parse HEAD)
+git -C "$w/app" config -f .gitmodules submodule.lib.branch gone
+rc=0
+env -C "$w/app" "$upgrade" lib </dev/null >/dev/null 2>&1 || rc=$?
+[ "$rc" -ne 0 ] || test_fail branch-gone "exit 0"
+[ "$(git -C "$w/app/lib" rev-parse HEAD)" = "$before" ] ||
+    test_fail branch-gone "lib moved"
+
 # A tag named as the default branch, where there is no local branch of that
 # name, is never checked out in its place.
 fixture
@@ -108,6 +137,74 @@ fi
 fixture
 git -C "$w/app" submodule deinit -q other
 test_check refused 1 '' "$prog: other: not a checked-out submodule" \
+    env -C "$w/app" "$upgrade" other
+
+# A checked-out submodule not initialised, with no URL in app's configuration,
+# is initialised, then moves.
+fixture
+git -C "$w/other.up" commit -q --allow-empty -m on
+git -C "$w/other.up" push -q
+git -C "$w/app" config --remove-section submodule.other
+upgrades uninit other
+moved uninit other main
+[ "$(git -C "$w/app" config submodule.other.url)" = "$w/other.git" ] ||
+    test_fail uninit "other's URL is not set"
+
+# Once initialised, its remote must still be at the URL .gitmodules names.
+fixture
+git clone -q --bare "$w/other.git" "$w/elsewhere.git"
+git -C "$w/app/other" remote set-url origin "$w/elsewhere.git"
+git -C "$w/app" config --remove-section submodule.other
+test_check uninit-remote 1 '' "$prog: $w/app/other: remote origin is not at \
+the URL .gitmodules names; set it there with git remote set-url origin URL or, \
+where the remote has another name, git remote rename NAME origin or git config \
+clone.defaultRemoteName NAME" \
+    env -C "$w/app" "$upgrade" other
+
+# One not initialised whose update is none, or that git counts inactive by
+# submodule.<name>.active, false or empty, or by submodule.active, is neither
+# initialised nor moved.
+for case in update active empty pathspec; do
+    fixture
+    git -C "$w/other.up" commit -q --allow-empty -m on
+    git -C "$w/other.up" push -q
+    git -C "$w/app" config --remove-section submodule.other
+    active=none
+    case $case in
+    update)
+        git -C "$w/app" config -f .gitmodules submodule.other.update none
+        ;;
+    active)
+        git -C "$w/app" config submodule.other.active false
+        active=false
+        ;;
+    empty)
+        git -C "$w/app" config submodule.other.active ''
+        active=
+        ;;
+    pathspec)
+        git -C "$w/app" config submodule.active ':(exclude)other'
+        ;;
+    esac
+    before=$(git -C "$w/app/other" rev-parse HEAD)
+    upgrades "left-$case" other
+    [ "$(git -C "$w/app/other" rev-parse HEAD)" = "$before" ] ||
+        test_fail "left-$case" "other moved"
+    url=$(git -C "$w/app" config --get --default none submodule.other.url)
+    [ "$url" = none ] || test_fail "left-$case" "other's URL is $url"
+    got=$(git -C "$w/app" config --get --default none submodule.other.active)
+    [ "$got" = "$active" ] ||
+        test_fail "left-$case" "other's active is $got, not $active"
+done
+
+# A submodule .gitmodules does not list is refused by name, and so is one where
+# .gitmodules is missing.
+fixture
+git -C "$w/app" config -f .gitmodules --remove-section submodule.other
+test_check unlisted 1 '' "$prog: other: no entry in $w/app/.gitmodules" \
+    env -C "$w/app" "$upgrade" other
+rm "$w/app/.gitmodules"
+test_check unlisted-none 1 '' "$prog: other: no entry in $w/app/.gitmodules" \
     env -C "$w/app" "$upgrade" other
 
 # A subdirectory of a submodule, or a submodule's own submodule, is refused.
@@ -212,7 +309,8 @@ git -C "$w/lib.up" push -q "$w/elsewhere.git" HEAD:main
 git -C "$w/app/lib" remote set-url origin "$w/elsewhere.git"
 test_check remote-moved 1 '' "$prog: lib: remote origin is not at the URL \
 .gitmodules names; set it there with git remote set-url origin URL or, where \
-the remote has another name, git remote rename NAME origin" \
+the remote has another name, git remote rename NAME origin or git config \
+clone.defaultRemoteName NAME" \
     env -C "$w/app" "$upgrade" lib
 if git -C "$w/app/lib" cat-file -e \
     "$(git -C "$w/elsewhere.git" rev-parse main)^{commit}" 2>/dev/null; then
@@ -227,7 +325,8 @@ git -C "$w/app/lib" remote set-url origin "$w/elsewhere.git"
 git -C "$w/app/lib" remote set-url --add origin "$w/lib.git"
 test_check remote-added 1 '' "$prog: lib: remote origin is not at the URL \
 .gitmodules names; set it there with git remote set-url origin URL or, where \
-the remote has another name, git remote rename NAME origin" \
+the remote has another name, git remote rename NAME origin or git config \
+clone.defaultRemoteName NAME" \
     env -C "$w/app" "$upgrade" lib
 
 # A submodule with no remote of the name clone.defaultRemoteName gives, as in a
@@ -236,7 +335,8 @@ fixture
 git -C "$w/app/lib" config clone.defaultRemoteName up
 test_check remote-unnamed 1 '' "$prog: lib: remote up is not at the URL \
 .gitmodules names; set it there with git remote set-url up URL or, where the \
-remote has another name, git remote rename NAME up" \
+remote has another name, git remote rename NAME up or git config \
+clone.defaultRemoteName NAME" \
     env -C "$w/app" "$upgrade" lib
 
 # A submodule cloned under clone.defaultRemoteName moves from the remote of that

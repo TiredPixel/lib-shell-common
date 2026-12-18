@@ -9,11 +9,12 @@ source "$root/testing/harness"
 script=$root/terraform/test-cli
 fmt='fmt -recursive -check -diff'
 
-# Exits 2 unless CHECKPOINT_DISABLE is 1, fails where its first argument is
-# FAKE_FAIL, and on init lists the refs at FAKE_GIT_URL and fetches
-# FAKE_HTTP_URL, each if set.
+# Exits 2 unless CHECKPOINT_DISABLE is 1, or what FAKE_CHECKPOINT names, fails
+# where its first argument is FAKE_FAIL, and on init lists the refs at
+# FAKE_GIT_URL and fetches FAKE_HTTP_URL, each if set.
 # shellcheck disable=SC2016 # The fake expands it.
-test_stub terraform '[ "${CHECKPOINT_DISABLE-}" = 1 ] || exit 2
+test_stub terraform \
+    '[ "${CHECKPOINT_DISABLE-unset}" = "${FAKE_CHECKPOINT-1}" ] || exit 2
 [ "$1" != "${FAKE_FAIL-}" ] || exit 1
 if [ "$1" = init ] && [ -n "${FAKE_GIT_URL-}" ]; then
     git ls-remote "$FAKE_GIT_URL"
@@ -25,6 +26,16 @@ cd -- "$test_tmp"
 
 test_check order 0 '' '' "$script"
 test_calls order terraform "$fmt" \
+    'init -backend=false -input=false -lockfile=readonly' validate test
+
+# A CHECKPOINT_DISABLE the caller sets, even empty, reaches terraform.
+test_check checkpoint 0 '' '' env CHECKPOINT_DISABLE= FAKE_CHECKPOINT= "$script"
+test_calls checkpoint terraform "$fmt" \
+    'init -backend=false -input=false -lockfile=readonly' validate test
+
+# TERRAFORM_FMT_CHECK=0 skips the formatting check.
+test_check fmt-skipped 0 '' '' env TERRAFORM_FMT_CHECK=0 "$script"
+test_calls fmt-skipped terraform \
     'init -backend=false -input=false -lockfile=readonly' validate test
 
 # An earlier plan is removed before terraform first runs, and a failing step
@@ -39,7 +50,8 @@ echo stale >.terraform.plan
 test_usage argument terraform/test-cli "$script" x
 [ -e .terraform.plan ] || test_fail argument 'the earlier plan was removed'
 
-# Init's git refuses http:// and git:// module sources before any fetch.
+# Init's git refuses http://, git://, and ftp:// module sources before any
+# fetch.
 init='init -backend=false -input=false -lockfile=readonly'
 test_check git-http 128 '' "fatal: transport 'http' not allowed" \
     env FAKE_GIT_URL=http://127.0.0.1:9/a.git "$script"
@@ -47,6 +59,9 @@ test_calls git-http terraform "$fmt" "$init"
 test_check git-git 128 '' "fatal: transport 'git' not allowed" \
     env FAKE_GIT_URL=git://127.0.0.1:9/a.git "$script"
 test_calls git-git terraform "$fmt" "$init"
+test_check git-ftp 128 '' "fatal: transport 'ftp' not allowed" \
+    env FAKE_GIT_URL=ftp://127.0.0.1:9/a.git "$script"
+test_calls git-ftp terraform "$fmt" "$init"
 
 # Init's plain HTTP goes to a proxy refusing connections, whatever hosts the
 # caller exempts, so curl fails connecting (7) without resolving the host (6).
@@ -54,15 +69,23 @@ test_check http-proxy 7 '' '' env NO_PROXY=example.invalid \
     no_proxy=example.invalid FAKE_HTTP_URL=http://example.invalid/ "$script"
 test_calls http-proxy terraform "$fmt" "$init"
 
-# A module source still unencrypted after init, as a plain http:// one, is
-# refused, naming it; an https one is not.
+# A host TERRAFORM_INIT_NO_PROXY names, such as a cloud's metadata service, is
+# reached directly, so curl fails resolving it (6).
+test_check http-no-proxy 6 '' '' env TERRAFORM_INIT_NO_PROXY=example.invalid \
+    FAKE_HTTP_URL=http://example.invalid/ "$script"
+test_calls http-no-proxy terraform "$fmt" "$init"
+
+# A module source still unencrypted after init, as a plain http:// or ftp://
+# one, is refused, naming each; an https one is not.
 mkdir -p data/modules
 echo '{"Modules":[{"Key":"","Source":"","Dir":"."},
 {"Key":"a","Source":"http://example.com/a.zip","Dir":"a"},
-{"Key":"b","Source":"git::https://example.com/b.git","Dir":"b"}]}' \
+{"Key":"b","Source":"git::https://example.com/b.git","Dir":"b"},
+{"Key":"c","Source":"git::ftp://example.com/c.git","Dir":"c"}]}' \
     >data/modules/modules.json
 test_check module-http 1 '' 'terraform/test-cli: refusing modules fetched unencrypted:
-"Source":"http://example.com/a.zip"' env TF_DATA_DIR=data "$script"
+"Source":"http://example.com/a.zip"
+"Source":"git::ftp://example.com/c.git"' env TF_DATA_DIR=data "$script"
 test_calls module-http terraform "$fmt" "$init"
 
 test_finish

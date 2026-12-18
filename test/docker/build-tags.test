@@ -26,8 +26,8 @@ esac'
 # HEAD is on branch FAKE_BRANCH, "HEAD" where that is the detached state at
 # 1a2b3c4, with status FAKE_STATUS, or the real git's where REAL_STATUS is set,
 # and described as FAKE_DESCRIBE, its latest annotated tag being FAKE_RELEASE;
-# where that is empty, both fail as with no annotated tag. Every path but
-# FAKE_UNTRACKED is tracked.
+# where that is empty, both fail as with no annotated tag. Its tags are the
+# lines of FAKE_TAGS. Every path but FAKE_UNTRACKED is tracked.
 # shellcheck disable=SC2016 # The fake expands it.
 test_stub git 'case $* in
 *status*)
@@ -44,16 +44,17 @@ test_stub git 'case $* in
     ;;
 "rev-parse --abbrev-ref HEAD") echo "$FAKE_BRANCH" ;;
 "rev-parse --short HEAD" | "describe --always") echo 1a2b3c4 ;;
-"describe --abbrev=0" | describe)
+describe*)
     if [ -z "$FAKE_RELEASE" ]; then
         echo "fatal: No names found, cannot describe anything." >&2
         exit 128
-    elif [ "$*" = describe ]; then
+    elif [ "${2-}" != --abbrev=0 ]; then
         echo "$FAKE_DESCRIBE"
     else
         echo "$FAKE_RELEASE"
     fi
     ;;
+"tag -l") echo "${FAKE_TAGS-}" ;;
 "config --get --default origin clone.defaultRemoteName") echo origin ;;
 "remote get-url origin") echo https://github.com/o/r ;;
 *) exit 2 ;;
@@ -83,33 +84,46 @@ check() {
 }
 
 # Sets calls to the docker calls for a build stamped $1 and tagged with the tags
-# after it, in order, cached from the images of each of stages and from base's
-# too where base is set, each pushed in turn where push is --push, and want_out
-# and want_err to what a run that goes through prints. The image repository is
-# repo, IMAGE_SOURCE source, the build arguments build_args, the Dockerfile
-# file, if any, and the context context.
+# after it, in order, cached, unless registry_cache is empty, from the images of
+# each of stages, from base's too where base is set, and from those tags, then
+# from the options cache_from, exporting cache inline and to the options
+# cache_to, each pushed in turn where push is --push, and want_out and want_err
+# to what a run that goes through prints. The image repository is repo,
+# IMAGE_SOURCE source, the build arguments and other options build_args, the
+# Dockerfile file, if any, and the context context, building stage target, if
+# any.
 repo=r/x
 source=https://github.com/o/r
 build_args=
+registry_cache=1
+cache_from=
+cache_to=
+target=
 file=
 context=.
 stages=(dev prd)
 expect() {
     local version=$1 tag branch s
     shift
-    calls=build
-    for branch in "$1" ${base:+"$base"}; do
-        for s in "${stages[@]}"; do
-            calls+=" --cache-from=$repo:${branch:0:127-${#s}}.$s"
+    calls=build${target:+ --target $target}
+    if [ -n "$registry_cache" ]; then
+        for branch in "$1" ${base:+"$base"}; do
+            for s in "${stages[@]}"; do
+                calls+=" --cache-from=$repo:${branch:0:127-${#s}}.$s"
+            done
         done
-    done
-    if [ -n "$base" ]; then
-        calls+=" --cache-from=$repo:$base"
+        if [ -n "$base" ]; then
+            calls+=" --cache-from=$repo:$base"
+        fi
     fi
     for tag in "$@"; do
-        calls+=" --cache-from=$repo:$tag -t $repo:$tag"
+        if [ -n "$registry_cache" ]; then
+            calls+=" --cache-from=$repo:$tag"
+        fi
+        calls+=" -t $repo:$tag"
     done
-    calls+=" --build-arg BUILDKIT_INLINE_CACHE=1"
+    calls+="${cache_from:+ $cache_from}"
+    calls+=" --build-arg BUILDKIT_INLINE_CACHE=1${cache_to:+ $cache_to}"
     calls+=" --build-arg GIT_DESCRIBE=$version"
     calls+=" --build-arg IMAGE_SOURCE=$source ${build_args:+$build_args }"
     calls+="${file:+-f $file }$context"
@@ -132,6 +146,12 @@ expect 1.2.3 a-b 1.2.3 1.2 1
 check on-release 0 a/b 1.2.3 1.2.3 "$calls"
 expect v1.4.2 a-b v1.4.2 v1.4 v1
 check on-release-v 0 a/b v1.4.2 v1.4.2 "$calls"
+
+# --no-prefix-tags adds none of the prefixes.
+opts=(--no-prefix-tags)
+expect 1.2.3 a-b 1.2.3
+check no-prefix-tags 0 a/b 1.2.3 1.2.3 "$calls"
+opts=()
 
 # Any other release is a tag under its full name alone, so a prerelease takes no
 # version's prefix.
@@ -215,12 +235,146 @@ repo=r/x source=https://github.com/o/r file='' context=.
 stages=(dev prd)
 opts=()
 
-# Each --build-arg goes to docker, save GIT_DESCRIBE and IMAGE_SOURCE, which the
-# script sets itself, and every BUILDKIT_ name, which BuildKit reads.
+# --tag names the image in place of the branch, fitted as a branch is, beside
+# the release's tags; one named like a release is refused.
+expect 1.2 m-n 1.2 1
+opts=(--tag m/n)
+check tag 0 a/b 1.2 1.2 "$calls"
+want_out=""
+want_err="docker/build-tags: v2: a branch named like a release or its stage image, or starting with . + or -, pushes no image"
+opts=(--tag v2)
+check tag-release-like 1 a/b 1.2 1.2 ""
+opts=()
+
+# --no-registry-cache takes no cache from the image repository, and each
+# --cache-from adds a source after those.
+opts=(--no-registry-cache)
+registry_cache=""
+expect 1.2 a-b 1.2 1
+check no-registry-cache 0 a/b 1.2 1.2 "$calls"
+registry_cache=1
+opts=(--cache-from r/z:main --cache-from type=gha)
+cache_from="--cache-from=r/z:main --cache-from=type=gha"
+expect 1.2 a-b 1.2 1
+check cache-from 0 a/b 1.2 1.2 "$calls"
+opts=(--cache-from 'type=registry,ref=r/x:c,registry.insecure=false')
+cache_from="--cache-from=type=registry\,ref=r/x:c\,registry.insecure=false"
+expect 1.2 a-b 1.2 1
+check cache-from-secure 0 a/b 1.2 1.2 "$calls"
+opts=(--cache-from 'type=gha,url=https://c/,url_v2=HTTPS://c/'
+    --cache-from 'type=s3,endpoint_url=https://c/'
+    --cache-from 'type=azblob,account_url=https://c/')
+cache_from="--cache-from=type=gha\,url=https://c/\,url_v2=HTTPS://c/"
+cache_from+=" --cache-from=type=s3\,endpoint_url=https://c/"
+cache_from+=" --cache-from=type=azblob\,account_url=https://c/"
+expect 1.2 a-b 1.2 1
+check cache-from-https 0 a/b 1.2 1.2 "$calls"
+cache_from=""
+opts=()
+
+# A --cache-from holding a quote or line break, \r included, which docker's CSV
+# parsing reads otherwise, is refused, as is one whose registry.insecure field,
+# its key in any case or spacing, reads as true, so reaching the registry over
+# plain HTTP, or whose url, url_v2, endpoint_url, or account_url field starts
+# http://, alike in any case or spacing.
+want_out=""
+for spec in '"type=gha"' $'type=gha\ntype=registry' $'r/x:c\r'; do
+    opts=(--cache-from "$spec")
+    want_err="docker/build-tags: refusing --cache-from $spec, since docker's CSV parsing reads a quote or line break"
+    check "cache-from-quote $spec" 2 a/b 1.2 1.2 ""
+done
+for spec in type=registry,ref=r/x:c,registry.insecure=true \
+    'type=registry,ref=r/x:c, Registry.Insecure = TRUE' \
+    type=registry,ref=r/x:c,registry.insecure=1 \
+    type=registry,ref=r/x:c,REGISTRY.INSECURE=t; do
+    opts=(--cache-from type=gha --cache-from "$spec")
+    want_err="docker/build-tags: refusing --cache-from $spec, since registry.insecure reaches the registry over plain HTTP"
+    check "cache-from-insecure $spec" 2 a/b 1.2 1.2 ""
+done
+for field in 'url type=gha,url=http://c/' 'url_v2 type=gha,url_v2=http://c/' \
+    'endpoint_url type=s3,endpoint_url=http://c/' \
+    'account_url type=azblob,account_url=http://c/' \
+    'url type=gha, URL = HTTP://c/'; do
+    key=${field%% *}
+    spec=${field#* }
+    opts=(--cache-from type=gha --cache-from "$spec")
+    want_err="docker/build-tags: refusing --cache-from $spec, since $key reaches its server over plain HTTP"
+    check "cache-from-http $spec" 2 a/b 1.2 1.2 ""
+done
+opts=()
+
+# --target names the stage to build.
+opts=(--target prd)
+target=prd
+expect 1.2 a-b 1.2 1
+check target 0 a/b 1.2 1.2 "$calls"
+target=""
+opts=()
+
+# Each --cache-to adds an export beside the inline cache, of any type with
+# --push, save a branch's registry ref, bare or in any field naming a ref, whose
+# tag, latest where it names none, is named like a release or its stage image,
+# or is a Git tag's image name or its stage image's; from a tag, it is taken.
+opts=(--cache-to type=gha --cache-to 'type=registry,ref=r/x:c'
+    --cache-to 'r/x,r/y:c@sha256:0')
+cache_to="--cache-to=type=gha --cache-to=type=registry\,ref=r/x:c"
+cache_to+=" --cache-to=r/x\,r/y:c@sha256:0"
+expect 1.2 a-b 1.2 1
+check cache-to 0 a/b 1.2 1.2 "$calls"
+opts=(--cache-to 'type=registry,ref=r/x-cache:1.2')
+cache_to="--cache-to=type=registry\,ref=r/x-cache:1.2"
+expect 1.2 1.2 1
+check cache-to-tag 0 HEAD 1.2 1.2 "$calls" GITHUB_REF_NAME=1.2 \
+    GITHUB_REF_TYPE=tag FAKE_TAGS=1.2
+cache_to=""
+want_out=""
+for spec in type=registry,ref=r/x:v1 r/x:c,localhost:5000 'REF = r/x:.c' \
+    r/x:v1.2.dev; do
+    opts=(--cache-to type=gha --cache-to "$spec")
+    want_err="docker/build-tags: refusing --cache-to $spec, since a branch's cache tag ${spec##*:} is named like a release or its stage image, or starts with . + or -"
+    check "cache-to-release-like $spec" 1 a/b 1.2 1.2 ""
+done
+opts=(--cache-to 'type=registry,ref=r/x:api-v1.2')
+want_err="docker/build-tags: refusing --cache-to type=registry,ref=r/x:api-v1.2, since a branch's cache tag api-v1.2 is Git tag api/v1.2's image name or its stage image's"
+check cache-to-git-tag 1 a/b 1.2 1.2 "" FAKE_TAGS=$'1.0\napi/v1.2'
+opts=(--cache-to 'type=registry,ref=r/x:api-v1.2.dev')
+want_err="docker/build-tags: refusing --cache-to type=registry,ref=r/x:api-v1.2.dev, since a branch's cache tag api-v1.2.dev is Git tag api/v1.2's image name or its stage image's"
+check cache-to-git-tag-stage 1 a/b 1.2 1.2 "" FAKE_TAGS=$'1.0\napi/v1.2'
+opts=(--cache-to r/x)
+want_err="docker/build-tags: refusing --cache-to r/x, since a branch's cache tag latest is Git tag latest's image name or its stage image's"
+check cache-to-git-tag-latest 1 a/b 1.2 1.2 "" FAKE_TAGS=latest
+opts=()
+
+# Each --describe-match goes to git describe, the release's lookup included.
+: >"$test_tmp/git.calls"
+opts=(--describe-match 'v*')
+expect 1.2 a-b 1.2 1
+check describe-match 0 a/b 1.2 1.2 "$calls"
+for want in 'describe --match v\*' 'describe --abbrev=0 --match v\*'; do
+    if ! grep -qxF -- "$want" "$test_tmp/git.calls"; then
+        test_fail describe-match "no $want: $(<"$test_tmp/git.calls")"
+    fi
+done
+opts=()
+
+# Each --build-arg goes to docker, other BUILDKIT_ names and a BUILDKIT_SYNTAX
+# pinned by digest included, save GIT_DESCRIBE and IMAGE_SOURCE, which the
+# script sets itself, BUILDKIT_SYNTAX otherwise, and BUILDKIT_INLINE_CACHE.
+syntax=BUILDKIT_SYNTAX=docker/dockerfile:1@sha256:$(printf '%064d' 0)
 build_args="--build-arg A=1 --build-arg B=x=y"
-opts=(--build-arg A=1 --build-arg B=x=y)
+build_args+=" --build-arg BUILDKIT_CACHE_MOUNT_NS=x --build-arg $syntax"
+opts=(--build-arg A=1 --build-arg B=x=y --build-arg BUILDKIT_CACHE_MOUNT_NS=x
+    --build-arg "$syntax")
 expect 1.2 a-b 1.2 1
 check build-args 0 a/b 1.2 1.2 "$calls"
+
+# --secret, --ssh, --pull, --no-cache, and --platform go to docker.
+build_args="--secret id=a --pull --ssh default --no-cache"
+build_args+=" --platform linux/arm64 --build-arg A=1"
+opts=(--secret id=a --pull --ssh default --no-cache
+    --platform linux/arm64 --build-arg A=1)
+expect 1.2 a-b 1.2 1
+check pass-through 0 a/b 1.2 1.2 "$calls"
 build_args=""
 want_out=""
 want_err="docker/build-tags: refusing --build-arg GIT_DESCRIBE, since the stamp comes from git"
@@ -229,9 +383,12 @@ check build-arg-describe 2 a/b 1.2 1.2 ""
 want_err="docker/build-tags: refusing --build-arg IMAGE_SOURCE, since the source comes from --image-source"
 opts=(--build-arg IMAGE_SOURCE)
 check build-arg-source 2 a/b 1.2 1.2 ""
-want_err="docker/build-tags: refusing --build-arg BUILDKIT_INLINE_CACHE, since BuildKit reads it"
+want_err="docker/build-tags: refusing --build-arg BUILDKIT_SYNTAX, since it takes a frontend image by tag past lint/dockerfile-pins"
+opts=(--build-arg BUILDKIT_SYNTAX=docker/dockerfile:1)
+check build-arg-syntax 2 a/b 1.2 1.2 ""
+want_err="docker/build-tags: refusing --build-arg BUILDKIT_INLINE_CACHE, since the build writes the inline cache later builds read"
 opts=(--build-arg BUILDKIT_INLINE_CACHE=0)
-check build-arg-buildkit 2 a/b 1.2 1.2 ""
+check build-arg-inline-cache 2 a/b 1.2 1.2 ""
 opts=()
 
 # A detached HEAD with no CI branch or tag variable stops the run before docker
@@ -244,10 +401,9 @@ check detached 1 HEAD 1.2 1.2 ""
 # refusal.
 check detached-env 1 HEAD 1.2 1.2 "" init_detached=commit
 
-# No annotated tag stops the run before docker is called.
-want_out=""
-want_err="fatal: No names found, cannot describe anything."
-check untagged 128 a/b "" "" ""
+# With no annotated tag, only the branch's image is pushed.
+expect "" a-b
+check untagged 0 a/b "" "" "$calls"
 
 # A failed build pushes nothing and prints no image.
 expect 1.2 a-b 1.2 1
@@ -261,7 +417,7 @@ push=--no-push
 expect 1.2 a-b 1.2 1
 check nopush-on-release 0 a/b 1.2 1.2 "$calls"
 
-# Nor does it need an annotated tag.
+# With no annotated tag, only the branch's tag is built.
 expect "" a-b
 check nopush-untagged 0 a/b "" "" "$calls"
 
@@ -273,14 +429,60 @@ check nopush-changed 0 a/b 1.2.3 1.2.3 "$calls" FAKE_STATUS="?? u"
 expect 1.2-3-gabcdef0 1a2b3c4
 check nopush-detached 0 HEAD 1.2-3-gabcdef0 1.2 "$calls"
 
+# Without --push, a --cache-to whose type is not local, in any field naming a
+# type, is refused.
+opts=(--cache-to 'type=local,dest=c' --cache-to 'Type=local,dest=d')
+cache_to="--cache-to=type=local\,dest=c --cache-to=Type=local\,dest=d"
+expect 1.2 a-b 1.2 1
+check nopush-cache-to 0 a/b 1.2 1.2 "$calls"
+cache_to=""
+want_out=""
+for spec in type=registry,ref=r/x:c r/x:c type=gha type=inline \
+    'type=local, Type=registry'; do
+    opts=(--cache-to 'type=local,dest=c' --cache-to "$spec")
+    want_err="docker/build-tags: refusing --cache-to $spec without --push, since a type other than local can export the build past the push checks"
+    check "nopush-cache-to $spec" 2 a/b 1.2 1.2 ""
+done
+
+# A quote or line break, \r included, which docker's CSV parsing reads
+# otherwise, is refused, with --push or without, as is a registry.insecure
+# field reading as true or a URL field starting http://, as for --cache-from.
+for push in --no-push --push; do
+    for spec in '"type=local"' $'type=local\ntype=registry' $'r/x:v1\r'; do
+        opts=(--cache-to "$spec")
+        want_err="docker/build-tags: refusing --cache-to $spec, since docker's CSV parsing reads a quote or line break"
+        check "cache-to-quote $spec $push" 2 a/b 1.2 1.2 ""
+    done
+    for spec in type=local,dest=c,registry.insecure=true \
+        'type=registry,ref=r/x:c, Registry.Insecure = 1'; do
+        opts=(--cache-to "$spec")
+        want_err="docker/build-tags: refusing --cache-to $spec, since registry.insecure reaches the registry over plain HTTP"
+        check "cache-to-insecure $spec $push" 2 a/b 1.2 1.2 ""
+    done
+    for field in 'url type=local,dest=c,url=http://c/' \
+        'endpoint_url type=s3, Endpoint_URL = Http://c/'; do
+        key=${field%% *}
+        spec=${field#* }
+        opts=(--cache-to "$spec")
+        want_err="docker/build-tags: refusing --cache-to $spec, since $key reaches its server over plain HTTP"
+        check "cache-to-http $spec $push" 2 a/b 1.2 1.2 ""
+    done
+done
+opts=()
+
 usage="docker/build-tags [--file FILE] [--context DIR] [--repo REPO]"
-usage+=" [--cache-stage STAGE]... [--build-arg NAME=VALUE]..."
-usage+=" [--image-source URL] --push | --no-push"
+usage+=" [--tag NAME] [--target STAGE] [--cache-stage STAGE]..."
+usage+=" [--build-arg NAME=VALUE]..."
+usage+=" [--image-source URL] [--describe-match PATTERN]..."
+usage+=" [--no-registry-cache] [--cache-from SPEC]... [--cache-to SPEC]..."
+usage+=" [--secret SPEC]... [--ssh SPEC]... [--pull] [--no-cache]"
+usage+=" [--platform PLATFORMS] [--no-prefix-tags] --push | --no-push"
 test_usage bare "$usage" "$dir/build-tags"
 test_usage argument "$usage" "$dir/build-tags" --help
 test_usage push-twice "$usage" "$dir/build-tags" --push --push
-test_usage unknown-option "$usage" "$dir/build-tags" --target x --push
+test_usage unknown-option "$usage" "$dir/build-tags" --stage x --push
 test_usage option-dash "$usage" "$dir/build-tags" --context - --push
 test_usage option-last "$usage" "$dir/build-tags" --push --file x
+test_usage flag-last "$usage" "$dir/build-tags" --push --no-registry-cache
 
 test_finish

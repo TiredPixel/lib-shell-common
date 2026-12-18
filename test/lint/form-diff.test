@@ -79,6 +79,20 @@ test_check no-trailing-nul 1 "$top_diff" \
     "lint/form-diff: top.yml: not as formatted" bash -c \
     "printf 'sorted.yml\0top.yml' | $(printf '%q ' "$script" "${sorted[@]}")"
 
+# With --stdin the tool reads each file on stdin, and one it cannot read is
+# named.
+printf 'a  b\n' >spaced.txt
+printf 'a b\n' >single.txt
+test_check stdin 1 '--- spaced.txt
++++ spaced.txt (formatted)
+@@ -1 +1 @@
+-a  b
++a b' 'lint/form-diff: spaced.txt: not as formatted' \
+    paths --stdin tr -s ' ' -- single.txt spaced.txt
+test_check stdin-unread 1 '' \
+    'lint/form-diff: single.txt: false could not read it' \
+    paths --stdin false -- single.txt
+
 test_check none 0 '' '' "$script" "${sorted[@]}"
 
 # diff failing other than on a difference stops the run with its status.
@@ -86,6 +100,8 @@ test_stub diff 'echo "fake diff: read error" >&2; exit 2'
 test_check diff-fails 2 '' 'fake diff: read error' \
     paths "${sorted[@]}" -- sorted.yml top.yml
 
-test_usage no-tool 'lint/form-diff TOOL ARG... < PATHS' "$script"
+usage='lint/form-diff [--stdin] TOOL ARG... < PATHS'
+test_usage no-tool "$usage" "$script"
+test_usage stdin-no-tool "$usage" "$script" --stdin
 
 test_finish

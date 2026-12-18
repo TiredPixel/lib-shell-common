@@ -6,7 +6,7 @@ if [ $# -ne 0 ]; then
     echo "Usage: terraform/deploy-cli" >&2
     exit 2
 fi
-export CHECKPOINT_DISABLE=1
+export CHECKPOINT_DISABLE=${CHECKPOINT_DISABLE-1}
 
 # The plan terraform/plan-cli saved, so only the change it showed is applied;
 # Terraform refuses a saved plan once the state has moved on since it was made.

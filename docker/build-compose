@@ -5,14 +5,55 @@ shopt -s inherit_errexit failglob
 prog=docker/build-compose
 
 image_source=
-if [ "${1:-}" = --image-source ]; then
+describe_match=()
+while [[ ${1:-} == --image-source || ${1:-} == --describe-match ]]; do
     if [[ $# -lt 2 || -z $2 || $2 == -* ]]; then
-        echo "Usage: $prog [--image-source URL] [COMPOSE_OPTION...]" >&2
+        echo "Usage: $prog [--image-source URL] [--describe-match PATTERN]..." \
+            "[COMPOSE_OPTION...] [-- BUILD_ARGUMENT...]" >&2
         exit 2
     fi
-    image_source=$2
+    if [ "$1" = --image-source ]; then
+        image_source=$2
+    else
+        describe_match+=("$2")
+    fi
     shift 2
+done
+
+# Arguments before any -- are Compose's own options, and those after it build's.
+compose_opts=()
+while [[ $# -gt 0 && $1 != -- ]]; do
+    compose_opts+=("$1")
+    shift
+done
+if [ $# -gt 0 ]; then
+    shift
 fi
+
+# Compose takes the last value given for a build argument, so one after the
+# script's own would replace the stamp or the source.
+previous=
+for arg; do
+    name=
+    if [ "$previous" = --build-arg ]; then
+        name=$arg
+    elif [[ $arg == --build-arg=* ]]; then
+        name=${arg#--build-arg=}
+    fi
+    case ${name%%=*} in
+    GIT_DESCRIBE)
+        echo "$prog: refusing --build-arg GIT_DESCRIBE, since the stamp comes" \
+            "from git" >&2
+        exit 2
+        ;;
+    IMAGE_SOURCE)
+        echo "$prog: refusing --build-arg IMAGE_SOURCE, since the source" \
+            "comes from --image-source" >&2
+        exit 2
+        ;;
+    esac
+    previous=$arg
+done
 
 dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 
@@ -21,6 +62,6 @@ if [ -z "$image_source" ]; then
     source "$dir/image-source"
 fi
 
-docker compose "$@" build \
+docker compose "${compose_opts[@]}" build \
     --build-arg GIT_DESCRIBE="$describe" \
-    --build-arg IMAGE_SOURCE="$image_source"
+    --build-arg IMAGE_SOURCE="$image_source" "$@"

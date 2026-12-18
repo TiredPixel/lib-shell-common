@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 #
 # Moves each PATH, a checked-out submodule, fast-forward only, to the head of
-# the current default branch of the remote clone.defaultRemoteName names there,
-# origin by default, then checks its own submodules out at the commits it
-# records, a level at a time, as project/submodule-update does. git submodule
-# update --remote is not used: under --rebase or --merge it acts on whatever
-# branch the submodule has checked out. Uses no GNU-only form of a utility, so
-# it runs on macOS too.
+# the branch .gitmodules names for it, else of the current default branch, of
+# the remote clone.defaultRemoteName names there, origin by default, then checks
+# its own submodules out at the commits it records, a level at a time, as
+# project/submodule-update does. One not initialised is first checked and
+# initialised as project/submodule-update does it, save one whose update is none
+# or that git counts inactive by submodule.<name>.active or by submodule.active,
+# which stays where it is. git submodule update --remote is not used: under
+# --rebase or --merge it acts on whatever branch the submodule has checked out.
+# Uses no GNU-only form of a utility, so it runs on macOS too.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -22,17 +25,46 @@ fi
 dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 source "$dir/git-settings"
 source "$dir/submodule-checkout"
+source "$dir/submodule-branch"
+
+# left TOP NAME PATH: prints 1 where the settings of TOP, the top of the
+# repository, leave the submodule NAME at PATH, from TOP, with no URL there: its
+# update, set there, else in TOP's .gitmodules, is none, or git counts it
+# inactive by submodule.NAME.active or by submodule.active, as
+# submodule_inactive reads them. Where neither is set, git counts it inactive
+# for its missing URL alone, which leaves nothing here.
+left() (
+    update=$(git -C "$1" config --get --default '' "submodule.$2.update")
+    [ -n "$update" ] || update=$(git config -f "$1/.gitmodules" --get \
+        --default '' "submodule.$2.update")
+    # As a bool, since git reads an empty value as false.
+    active=$(git -C "$1" config --type=bool --get "submodule.$2.active") ||
+        [ $? -eq 1 ]
+    active+=$(git -C "$1" config --get-all submodule.active) || [ $? -eq 1 ]
+    if [ "$update" = none ] || { [ -n "$active" ] &&
+        [ -n "$(submodule_inactive "$@")" ]; }; then
+        echo 1
+    fi
+)
 
 # Only a checked-out submodule of this repository is moved, never "." or a
 # submodule's own submodule. The fetch leaves nested submodules alone, whose
 # URLs the sync has yet to update.
 top=$(git rev-parse --show-toplevel)
-shopt -s lastpipe
 for path; do
     if [ "$(git -C "$path" rev-parse --show-superproject-working-tree)" != \
         "$top" ] || [ -n "$(git -C "$path" rev-parse --show-prefix)" ]; then
         echo "$prog: $path: not a checked-out submodule" >&2
         exit 1
+    fi
+    sub=$(git -C "$path" rev-parse --show-toplevel)
+    name=$(submodule_name "$top" "${sub#"$top/"}")
+    # One not initialised, with no URL here, is checked and initialised as
+    # project/submodule-update does it, save one left, as left reads it, which
+    # stays where it is.
+    if [ -z "$(git config --get --default '' "submodule.$name.url")" ]; then
+        [ -z "$(left "$top" "$name" "${sub#"$top/"}")" ] || continue
+        submodule_check ":(top,literal)${sub#"$top/"}" >&2
     fi
     # The remote must be at the URL git submodule sync wrote here from
     # .gitmodules, which the sync may have given another remote, so a URL
@@ -40,33 +72,26 @@ for path; do
     # sync wrote it.
     origin=$(git -C "$path" config --get --default origin \
         clone.defaultRemoteName)
-    sub=$(git -C "$path" rev-parse --show-toplevel)
-    name=
-    git config -f "$top/.gitmodules" -z --get-regexp '^submodule\..*\.path$' |
-        while IFS= read -r -d '' entry; do
-            if [ "${entry#*$'\n'}" = "${sub#"$top/"}" ]; then
-                name=${entry%%$'\n'*}
-                name=${name#submodule.}
-                name=${name%.path}
-            fi
-        done
     if [ "$(git -C "$path" config --get-all "remote.$origin.url")" != \
         "$(git config "submodule.$name.url")" ]; then
         echo "$prog: $path: remote $origin is not at the URL .gitmodules" \
             "names; set it there with git remote set-url $origin URL or," \
             "where the remote has another name, git remote rename NAME" \
-            "$origin" >&2
+            "$origin or git config clone.defaultRemoteName NAME" >&2
         exit 1
     fi
     git -C "$path" fetch -q --no-recurse-submodules "$origin"
-    git -C "$path" remote set-head "$origin" --auto >&2
+    branch=$(submodule_branch "$top" "${sub#"$top/"}")
+    if [ -z "$branch" ]; then
+        git -C "$path" remote set-head "$origin" --auto >&2
+        branch=$(git -C "$path" symbolic-ref "refs/remotes/$origin/HEAD")
+        branch=${branch#"refs/remotes/$origin/"}
+    fi
     # switch takes only a branch, never a tag of its name, and the full ref
     # names the remote's branch whatever tag shadows its short name. A name git
     # refuses for a branch, such as --detach, would be read as an option.
-    default=$(git -C "$path" symbolic-ref "refs/remotes/$origin/HEAD")
-    branch=$(git -C "$path" check-ref-format --branch \
-        "${default#"refs/remotes/$origin/"}")
+    branch=$(git -C "$path" check-ref-format --branch "$branch")
     git -C "$path" switch -q --no-recurse-submodules "$branch"
-    git -C "$path" merge -q --ff-only "$default"
+    git -C "$path" merge -q --ff-only "refs/remotes/$origin/$branch"
     submodule_checkout "$path" >&2
 done

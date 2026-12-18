@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+#
+# Checks scratch files, none of them a real vault.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+root=$(readlink -f "$(dirname "$0")/../..")
+# shellcheck source=testing/harness
+source "$root/testing/harness"
+
+script=$root/lint/vault-encrypted
+
+mkdir -- "$test_tmp/v"
+cd -- "$test_tmp/v"
+printf '%s\n' "\$ANSIBLE_VAULT;1.1;AES256" 6162 6364 >encrypted
+printf '%s\n' "\$ANSIBLE_VAULT;1.2;AES256;prd" 6162 >vault-id
+printf '%s' "\$ANSIBLE_VAULT;1.1;AES256" >no-newline
+printf '%s\n' --- 'password: plaintext' >decrypted
+printf '%s\n' --- "\$ANSIBLE_VAULT;1.1;AES256" 6162 >header-later
+printf '%s\n' " \$ANSIBLE_VAULT;1.1;AES256" 6162 >indented
+: >empty
+printf '%s\n' --- 'password: plaintext' >'with space'
+
+# Gives lint/vault-encrypted its arguments NUL-separated on stdin.
+# shellcheck disable=SC2317 # Called through test_check.
+paths() {
+    printf '%s\0' "$@" | "$script"
+}
+
+# Either header version, with or without a vault id, and a first line with no
+# newline.
+test_check encrypted 0 '' '' paths encrypted vault-id no-newline
+
+# Each file is named alone, nothing of it printed, and every file is tried.
+test_check decrypted 1 '' 'lint/vault-encrypted: decrypted: not encrypted
+lint/vault-encrypted: header-later: not encrypted
+lint/vault-encrypted: indented: not encrypted
+lint/vault-encrypted: empty: not encrypted
+lint/vault-encrypted: with space: not encrypted' \
+    paths decrypted encrypted header-later indented empty 'with space'
+
+# A last path with no NUL after it is checked, not dropped.
+test_check no-trailing-nul 1 '' \
+    'lint/vault-encrypted: decrypted: not encrypted' bash -c \
+    "printf 'encrypted\0decrypted' | $(printf %q "$script")"
+
+# A file it cannot open stops the run with bash's message, which carries a line
+# number, before any file after it.
+rc=0
+printf '%s\0' missing decrypted | "$script" 2>"$test_tmp/err" || rc=$?
+if [ "$rc" != 1 ] ||
+    [[ $(<"$test_tmp/err") != *': missing: No such file or directory' ]]; then
+    test_fail missing "exit $rc: $(<"$test_tmp/err")"
+fi
+
+test_check none 0 '' '' "$script"
+
+test_usage argument 'lint/vault-encrypted < PATHS' "$script" encrypted
+
+test_finish

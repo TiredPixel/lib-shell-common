@@ -75,6 +75,33 @@ test_check set-empty 1 '' 'test: bin/settings: test_files names nothing' \
 test_calls set-empty lint
 echo '# shellcheck shell=bash' >"$t/bin/settings"
 
+# A test_files naming a symbolic link, or a path whose real path lies outside
+# the root, fails before the lint, naming each, as a set of the lint's does.
+ln -s -- a/one.test "$t/test/l.test"
+test_check linked 1 '' 'test: test_files: test/l.test is a symbolic link' \
+    env -C "$t" "$script"
+test_calls linked lint
+test_calls linked ran
+rm -- "$t/test/l.test"
+mkdir -p -- "$test_tmp/elsewhere"
+cp -- "$t/test/a/one.test" "$test_tmp/elsewhere/out.test"
+cat >>"$t/bin/settings" <<'EOF'
+test_files() { printf '%s\0' test/a/one.test ../elsewhere/out.test; }
+EOF
+test_check outside 1 '' \
+    'test: test_files: ../elsewhere/out.test lies outside the repository' \
+    env -C "$t" "$script" test/a/one.test
+test_calls outside lint
+test_calls outside ran
+echo '# shellcheck shell=bash' >"$t/bin/settings"
+
+# A test_lint of the repository's own replaces the lint.
+echo 'test_lint() { :; }' >>"$t/bin/settings"
+test_check no-lint 0 '' "$ran"$'\ntest: 1 of 1 passed' env -C "$t" "$script"
+test_calls no-lint lint
+test_calls no-lint ran ./test/a/one.test
+echo '# shellcheck shell=bash' >"$t/bin/settings"
+
 # A runner run as DIR/test runs DIR/lint, not the tree's bin/lint.
 test_stub lib-lint
 mkdir -p "$t/lib"

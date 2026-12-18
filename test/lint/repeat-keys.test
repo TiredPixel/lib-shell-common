@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+#
+# yq and jq run behind fakes that drain their stdin first, so no case passes if
+# a tool can eat the paths still to come.
+set -Eeuo pipefail
+shopt -s inherit_errexit failglob
+
+root=$(readlink -f "$(dirname "$0")/../..")
+# shellcheck source=testing/harness
+source "$root/testing/harness"
+
+script=$root/lint/repeat-keys
+
+mkdir -- "$test_tmp/f"
+cd -- "$test_tmp/f"
+printf 'a: 1\nb: 2\na: 3\na: 4\n' >top.yml
+printf 'x:\n  b: 1\n  c:\n    d: 1\n    d: 2\n  b: 3\n' >'with space.yml'
+printf -- '- a: 1\n  a: 2\n- a: 1\n' >list.yml
+printf 'a: 1\n"a": 2\n' >quoted.yml
+printf 'a:\n  b: 1\na:\n  b: 2\n' >maps.yml
+printf 'a: {}\nb: []\na: []\n' >empty.yml
+printf 'a: 1\nb: 1\n---\na: 2\nb: 1\nb: 2\n' >multi.yml
+printf 'a: 1\nb:\n  a: 1\nc:\n  - a: 1\n  - a: 1\nd: {}\ne: [{}, {}]\n' >clean.yml
+printf 'a: [\n' >invalid.yml
+printf 'a: 1\na: 2\n' >yaml.json
+printf '{"a": 1, "b": 2, "a": 3, "a": 4}\n' >top.json
+printf '{"x": {"b": 1, "c": {"d": 1, "d": 2}, "b": 3}}\n' >'with space.json'
+printf '[{"a": 1, "a": 2}, {"a": 1}]\n' >list.json
+printf '{"a": {"b": 1}, "a": {"b": 2}}\n' >maps.json
+printf '{"a": {}, "b": [], "a": []}\n' >empty.json
+printf '{"a": 1, "b": 1}\n{"a": 2, "b": 1, "b": 2}\n' >multi.json
+printf '%s\n' '{"a": 1, "b": {"a": 1}, "c": [{"a": 1}, {"a": 1}],' \
+    '"d": {}, "e": [{}, {}], "f": [[], []]}' >clean.json
+printf '{\n' >invalid.json
+
+# Read as repeat-keys reads, since jq's error differs with --stream.
+yq_err=$(yq -p yaml -o yaml . invalid.yml 2>&1) || [ $? -eq 1 ]
+jq_err=$(jq -n --stream inputs invalid.json 2>&1) || [ $? -eq 5 ]
+for tool in yq jq; do
+    test_stub --stdin "$tool" \
+        "exec $(printf %q "$(command -v "$tool")") \"\$@\""
+done
+
+# Gives repeat-keys its first argument, and those after it NUL-separated on
+# stdin.
+# shellcheck disable=SC2317 # Called through test_check.
+paths() {
+    printf '%s\0' "${@:2}" | "$script" "$1"
+}
+
+test_check yaml-clean 0 '' '' paths yaml clean.yml
+test_check json-clean 0 '' '' paths json clean.json
+
+# Every repeat is named once, however often its key repeats, at the top, nested
+# and in a mapping in an array, and a file holding none is not.
+test_check yaml 1 'top.yml: ["a"]
+with space.yml: ["x","b"]
+with space.yml: ["x","c","d"]
+list.yml: [0,"a"]' 'lint/repeat-keys: top.yml: repeats a key
+lint/repeat-keys: with space.yml: repeats a key
+lint/repeat-keys: list.yml: repeats a key' \
+    paths yaml top.yml clean.yml 'with space.yml' list.yml
+test_check json 1 'top.json: ["a"]
+with space.json: ["x","c","d"]
+with space.json: ["x","b"]
+list.json: [0,"a"]' 'lint/repeat-keys: top.json: repeats a key
+lint/repeat-keys: with space.json: repeats a key
+lint/repeat-keys: list.json: repeats a key' \
+    paths json top.json clean.json 'with space.json' list.json
+
+# A YAML file is read as YAML whatever its name.
+test_check yaml-named-json 1 'yaml.json: ["a"]' \
+    'lint/repeat-keys: yaml.json: repeats a key' paths yaml yaml.json
+
+# A key spelt quoted once and plain once repeats.
+test_check quoted 1 'quoted.yml: ["a"]' \
+    'lint/repeat-keys: quoted.yml: repeats a key' paths yaml quoted.yml
+
+# A repeated key holding mappings is named once, not the keys both hold, and one
+# holding empty mappings and arrays is named too.
+test_check yaml-containers 1 'maps.yml: ["a"]
+empty.yml: ["a"]' 'lint/repeat-keys: maps.yml: repeats a key
+lint/repeat-keys: empty.yml: repeats a key' paths yaml maps.yml empty.yml
+test_check json-containers 1 'maps.json: ["a"]
+empty.json: ["a"]' 'lint/repeat-keys: maps.json: repeats a key
+lint/repeat-keys: empty.json: repeats a key' paths json maps.json empty.json
+
+# Each document is checked on its own, so a key in two repeats nothing.
+test_check yaml-multi 1 'multi.yml: ["b"]' \
+    'lint/repeat-keys: multi.yml: repeats a key' paths yaml multi.yml
+test_check json-multi 1 'multi.json: ["b"]' \
+    'lint/repeat-keys: multi.json: repeats a key' paths json multi.json
+
+# A file the tool cannot read is named, since jq's error does not name it, and
+# the others are still checked.
+test_check yaml-invalid 1 'top.yml: ["a"]' "$yq_err
+lint/repeat-keys: invalid.yml: yq could not read it
+lint/repeat-keys: top.yml: repeats a key" paths yaml invalid.yml top.yml
+test_check json-invalid 1 'top.json: ["a"]' "$jq_err
+lint/repeat-keys: invalid.json: jq could not read it
+lint/repeat-keys: top.json: repeats a key" paths json invalid.json top.json
+
+# A last path with no NUL after it is checked, not dropped.
+test_check no-trailing-nul 1 'top.yml: ["a"]' \
+    'lint/repeat-keys: top.yml: repeats a key' bash -c \
+    "printf 'clean.yml\0top.yml' | $(printf %q "$script") yaml"
+
+test_check none 0 '' '' "$script" json
+
+usage='lint/repeat-keys yaml|json < PATHS'
+test_usage no-format "$usage" "$script"
+test_usage other-format "$usage" "$script" toml
+test_usage two-formats "$usage" "$script" yaml json
+
+test_finish

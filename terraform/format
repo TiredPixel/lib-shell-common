@@ -6,6 +6,6 @@ if [ $# -ne 0 ]; then
     echo "Usage: terraform/format" >&2
     exit 2
 fi
-export CHECKPOINT_DISABLE=1
+export CHECKPOINT_DISABLE=${CHECKPOINT_DISABLE-1}
 
 terraform fmt -recursive

@@ -45,6 +45,23 @@ check built 0 "compose build $args" "fake docker: built" \
 check arguments 0 "compose -f a\\ b.yml build $args" "fake docker: built" \
     "fake docker: building" -f "a b.yml"
 
+# Those after a -- go after build, save a --build-arg naming GIT_DESCRIBE or
+# IMAGE_SOURCE, which the script sets itself, refused before git is called.
+check build-arguments 0 \
+    "compose -f a.yml build $args --no-cache --build-arg A=1 api" \
+    "fake docker: built" "fake docker: building" -f a.yml -- --no-cache \
+    --build-arg A=1 api
+check build-arguments-alone 0 "compose build $args api" "fake docker: built" \
+    "fake docker: building" -- api
+: >"$test_tmp/git.calls"
+check build-arg-describe 2 "" "" \
+    "docker/build-compose: refusing --build-arg GIT_DESCRIBE, since the stamp comes from git" \
+    -- api --build-arg GIT_DESCRIBE=v1
+check build-arg-source 2 "" "" \
+    "docker/build-compose: refusing --build-arg IMAGE_SOURCE, since the source comes from --image-source" \
+    -f a.yml -- --build-arg=IMAGE_SOURCE
+test_calls build-arg-refused git
+
 # A failure of git's stops the build before docker is called.
 FAKE_DESCRIBE=broken check describe-fails 128 "" "" "fatal: bad object HEAD"
 
@@ -54,10 +71,23 @@ check image-source 0 \
     "fake docker: built" "fake docker: building" \
     --image-source https://example.com/o/r -f a.yml
 
-usage="docker/build-compose [--image-source URL] [COMPOSE_OPTION...]"
+# --describe-match, before or after it, goes to git describe.
+: >"$test_tmp/git.calls"
+check describe-match 0 \
+    "compose -f a.yml build ${args%=*}=https://example.com/o/r" \
+    "fake docker: built" "fake docker: building" --describe-match 'v*' \
+    --image-source https://example.com/o/r --describe-match x -f a.yml
+if ! grep -qxF 'describe --match v\* --match x' "$test_tmp/git.calls"; then
+    test_fail describe-match "git calls: $(<"$test_tmp/git.calls")"
+fi
+
+usage="docker/build-compose [--image-source URL] [--describe-match PATTERN]..."
+usage+=" [COMPOSE_OPTION...] [-- BUILD_ARGUMENT...]"
 test_usage image-source-no-value "$usage" "$root/docker/build-compose" \
     --image-source
 test_usage image-source-dash "$usage" "$root/docker/build-compose" \
     --image-source -f a.yml
+test_usage describe-match-no-value "$usage" "$root/docker/build-compose" \
+    --describe-match
 
 test_finish

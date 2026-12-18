@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 #
 # Runs the README's make recipes for a repository in scratch repositories, with
-# a library holding upgrade.mk, project/submodule-update and fakes of the other
-# scripts they run, and empty build, format and test targets.
+# a library holding upgrade.mk, project/submodule-update,
+# github/workflows-propose and fakes of the other scripts they run, and empty
+# build, format and test targets.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -19,8 +20,7 @@ source "$root/test/fixtures/project/submodules"
 test_git_sandbox protocol.allow=always
 
 # Writes to $1/Makefile empty build, format and test targets, then the README's
-# make blocks holding each line after it, in turn, and commits it with a
-# .gitignore naming /tmp/.
+# make blocks holding each line after it, in turn, and commits it.
 makefile() {
     local dir=$1 line
     shift
@@ -34,7 +34,6 @@ makefile() {
             ' "$root/README.md"
         done
     } >"$dir/Makefile"
-    echo /tmp/ >"$dir/.gitignore"
     git -C "$dir" add -A
     git -C "$dir" commit -q -m init
 }
@@ -61,13 +60,13 @@ refused() {
     if make -s -C "$2" upgrade-pre "${@:3}" >"$test_tmp/out" 2>&1; then
         test_fail "$1" "upgrade-pre passed"
     fi
-    [ ! -e "$2/tmp/upgrading" ] || test_fail "$1" "the mark is left"
+    [ ! -e "$2/.git/upgrading" ] || test_fail "$1" "the mark is left"
 }
 
-# Makes $w/lib, the library: the real upgrade.mk and project/submodule-update,
-# and fakes of the other scripts it and the README's blocks run, each logging
-# its name and arguments to $w/calls, with a terraform/upgrade writing a file
-# new to the tree, as a first lock would be.
+# Makes $w/lib, the library: the real upgrade.mk, project/submodule-update, and
+# github/workflows-propose, and fakes of the other scripts it and the README's
+# blocks run, each logging its name and arguments to $w/calls, with a
+# terraform/upgrade writing a file new to the tree, as a first lock would be.
 mklib() {
     local fake
     mkrepo lib
@@ -75,6 +74,8 @@ mklib() {
     mkdir "$w/lib.up/project"
     cp "$root/project/"{git-settings,submodule-checkout,submodule-update} \
         "$root/project/submodule-urls" "$w/lib.up/project"
+    mkdir "$w/lib.up/github"
+    cp "$root/github/workflows-propose" "$w/lib.up/github"
     for fake in project/submodule-upgrade project/upgrade-pull \
         project/each-without-project project/start project/stop \
         docker/upgrade; do
@@ -182,15 +183,34 @@ ok no-pin "$w/app" upgrade-pin UPGRADE_PIN_ARGS=
 called no-pin
 rm -r "$w/app/.github"
 
+# upgrade-workflows-propose moves a workflow's change into a proposal, which
+# upgrade-post commits, leaving the workflow as it was.
+mkdir -p "$w/app/.github/workflows"
+echo old >"$w/app/.github/workflows/a.yml"
+git -C "$w/app" add -A
+git -C "$w/app" commit -q -m workflow
+ok propose "$w/app" upgrade-pre
+echo new >"$w/app/.github/workflows/a.yml"
+ok propose "$w/app" upgrade-workflows-propose
+ok propose "$w/app" upgrade-post
+[ "$(git -C "$w/app" show --format= --name-only HEAD)" = \
+    .github/workflows.new/a.yml ] ||
+    test_fail propose "committed $(git -C "$w/app" show --format= --name-only HEAD)"
+[ -z "$(git -C "$w/app" status --porcelain)" ] ||
+    test_fail propose "status is $(git -C "$w/app" status --porcelain)"
+called propose 'project/submodule-upgrade lib/shell-common'
+
 # A sweep's upgrade-post leaves the listed projects' pointers uncommitted until
 # the projects' own commits have merged.
 fresh
 mklib
 mkrepo api
+mkrepo web
 git init -q "$w/multi"
 git -C "$w/multi" submodule add -q "$w/lib.git" lib/shell-common
 git -C "$w/multi" submodule add -q "$w/api.git" api
-echo api >"$w/multi/.projects"
+git -C "$w/multi" submodule add -q "$w/web.git" web
+printf '%s\n' api web >"$w/multi/.projects"
 echo x >"$w/multi/x"
 makefile "$w/multi" 'include lib/shell-common/upgrade.mk' 'projects-upgrade:'
 
@@ -208,13 +228,39 @@ upcommit api on
 git -C "$w/multi/api" pull -q
 refused sweep-moved "$w/multi"
 echo edit >>"$w/multi/x"
-mkdir -p "$w/multi/tmp"
-touch "$w/multi/tmp/upgrading"
+touch "$w/multi/.git/upgrading"
 ok pointers "$w/multi" upgrade-post
 [ "$(git -C "$w/multi" status --porcelain)" = ' M api' ] ||
     test_fail pointers "status is $(git -C "$w/multi" status --porcelain)"
 [ "$(git -C "$w/multi" show --format= --name-only HEAD)" = x ] ||
     test_fail pointers "committed $(git -C "$w/multi" show --format= --name-only HEAD)"
+
+# upgrade-pre and upgrade-commit refuse a subset of the listed projects, which
+# would commit a swept project's pointer.
+refused subset "$w/multi" UPGRADE_PROJECTS=api
+grep -qF 'UPGRADE_PROJECTS must be empty or every project' "$test_tmp/out" ||
+    test_fail subset "upgrade-pre printed $(<"$test_tmp/out")"
+head=$(git -C "$w/multi" rev-parse HEAD)
+if make -s -C "$w/multi" upgrade-commit UPGRADE_PROJECTS=web \
+    >"$test_tmp/out" 2>&1; then
+    test_fail subset "upgrade-commit passed"
+fi
+[ "$(git -C "$w/multi" rev-parse HEAD)" = "$head" ] ||
+    test_fail subset "upgrade-commit committed"
+
+# Where UPGRADE_PROJECTS is empty, upgrade passes over the moved project, sweeps
+# nothing, and commits the project's pointer.
+: >"$w/calls"
+ok no-projects "$w/multi" upgrade UPGRADE_PROJECTS=
+called no-projects 'project/submodule-upgrade lib/shell-common' \
+    'docker/upgrade Dockerfile'
+[ "$(git -C "$w/multi" show --format= --name-only HEAD)" = api ] ||
+    test_fail no-projects "committed $(git -C "$w/multi" show --format= --name-only HEAD)"
+[ -z "$(git -C "$w/multi" status --porcelain)" ] ||
+    test_fail no-projects "status is $(git -C "$w/multi" status --porcelain)"
+
+# upgrade-pre takes every listed project in any order.
+ok reordered "$w/multi" upgrade-pre 'UPGRADE_PROJECTS=web api'
 
 # upgrade-pre checks out each submodule UPGRADE_SUBMODULES names, a held one
 # included, and each inside it, here ext's deep and deep's core.

@@ -9,7 +9,4 @@
 
 !/.env.example
 !/.github
-!/.mdformat.toml
-!/.shellcheckrc
-!/.yamllint.yaml
 /.github/**/.*

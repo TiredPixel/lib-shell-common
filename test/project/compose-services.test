@@ -11,6 +11,7 @@ root=$(readlink -f "$(dirname "$0")/../..")
 source "$root/testing/harness"
 
 script=$root/project/compose-services
+unset COMPOSE_FILE
 
 # shellcheck disable=SC2016 # Expanded by the fake.
 test_stub docker '
@@ -32,6 +33,20 @@ test_calls services docker "compose config --services"
 # below one that has a file.
 test_check none 0 '' '' env -C "$test_tmp/up/none" "$script"
 test_calls none docker
+
+# A directory whose files COMPOSE_FILE names, in the environment or in its .env,
+# prints its services; a .env naming none prints nothing.
+mkdir "$test_tmp/named" "$test_tmp/dotenv" "$test_tmp/other"
+COMPOSE_FILE=a.yaml FAKE_SERVICES=web test_check named-env 0 web '' \
+    env -C "$test_tmp/named" "$script"
+test_calls named-env docker "compose config --services"
+echo COMPOSE_FILE=a.yaml:b.yaml >"$test_tmp/dotenv/.env"
+FAKE_SERVICES=web test_check named-dotenv 0 web '' \
+    env -C "$test_tmp/dotenv" "$script"
+test_calls named-dotenv docker "compose config --services"
+echo COMPOSE_PROFILES=dev >"$test_tmp/other/.env"
+test_check named-none 0 '' '' env -C "$test_tmp/other" "$script"
+test_calls named-none docker
 
 # A configuration compose cannot read fails with compose's status.
 FAKE_RC=3 test_check config-fails 3 '' "fake docker: invalid compose project" \

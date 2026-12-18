@@ -3,7 +3,7 @@
 # Fails unless VERSION names a release a mobile client can publish to both
 # stores: iOS takes at most three period-separated integers as
 # CFBundleShortVersionString (Apple's CFBundleShortVersionString reference, read
-# 2026-12-10, which gives the format as three) and Play any string, so one rule
+# 10 Dec 2026, which gives the format as three) and Play any string, so one rule
 # keeps both clients showing one version. --parts 2, the default, takes
 # major.minor, and 3 major.minor.patch.
 #
@@ -11,7 +11,7 @@
 # major*1000000+minor*1000+patch, so each lower part, leading zeros aside, stays
 # under its multiplier lest it collide with a later release's, and the major
 # keeps the number within Play's versionCode limit of 2,100,000,000 (Android's
-# "Version your app", read 2026-12-10).
+# "Version your app", read 10 Dec 2026).
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 

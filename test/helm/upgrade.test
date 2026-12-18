@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #
-# kubectl and helm are faked; kubectl names the context example.
+# kubectl and helm are faked; kubectl names the context example, and helm lists
+# the chart repositories FAKE_HELM_REPOS holds, none by default.
 set -Eeuo pipefail
 shopt -s inherit_errexit failglob
 
@@ -11,7 +12,10 @@ source "$root/testing/harness"
 script=$root/helm/upgrade
 
 test_stub kubectl 'echo example'
-test_stub helm
+# shellcheck disable=SC2016 # the fake's own $variables, not the test's
+test_stub helm 'if [ "$*" = "repo list -o json" ]; then
+    echo "${FAKE_HELM_REPOS-[]}"
+fi'
 
 usage='helm/upgrade REPO URL CHART RELEASE NAMESPACE VERSION [HELM_ARG...]'
 args=(repo https://charts.example.com chart release ns)
@@ -19,7 +23,8 @@ args=(repo https://charts.example.com chart release ns)
 test_usage few "$usage" "$script" "${args[@]}"
 test_usage empty "$usage" "$script" "${args[@]:0:4}" '' '^1'
 
-test_check http 1 '' 'helm/upgrade: http://charts.example.com: not an https:// URL' \
+test_check http 1 '' \
+    'helm/upgrade: http://charts.example.com: not an https:// or oci:// URL' \
     "$script" repo http://charts.example.com chart release ns '^1'
 test_calls http helm
 
@@ -51,16 +56,51 @@ for arg in --namespace --namespace=other -n -nother -in; do
     refused "namespace$arg" "$arg, since NAMESPACE names the namespace" \
         "$arg" other
 done
+# --plain-http would fetch an oci:// chart unencrypted.
+for arg in --plain-http --plain-http=true; do
+    refused "plain$arg" "$arg, since a chart comes over HTTPS alone" "$arg"
+done
+# --insecure-skip-tls-verify would turn off the check HTTPS relies on.
+for arg in --insecure-skip-tls-verify --insecure-skip-tls-verify=true; do
+    refused "insecure$arg" \
+        "$arg, since a chart's server certificate is checked" "$arg"
+done
 
 # An empty HELM_KUBE* variable aims nothing.
 HELM_KUBECONTEXT='' test_check upgrade 0 '' 'helm/upgrade: context example' \
     "$script" "${args[@]}" '^1' --set a=b
 upgrade='upgrade release repo/chart --install --namespace ns --create-namespace'
 upgrade+=' --wait --rollback-on-failure --set a=b --version \^1'
+list='list --namespace ns --filter \^release\$'
 test_calls upgrade helm \
+    'repo list -o json' \
     'repo add repo https://charts.example.com' \
     'repo update repo' \
     "$upgrade" \
-    'list --namespace ns --filter \^release\$'
+    "$list"
+
+# REPO already there at URL, as the caller may add it with credentials, is not
+# added again; at another URL it is, so that helm refuses the clash.
+FAKE_HELM_REPOS='[{"name":"repo","url":"https://charts.example.com"}]' \
+    test_check added 0 '' 'helm/upgrade: context example' \
+    "$script" "${args[@]}" '^1' --set a=b
+test_calls added helm 'repo list -o json' 'repo update repo' "$upgrade" "$list"
+FAKE_HELM_REPOS='[{"name":"repo","url":"https://other.example.com"},
+    {"name":"other","url":"https://charts.example.com"}]' \
+    test_check moved 0 '' 'helm/upgrade: context example' \
+    "$script" "${args[@]}" '^1' --set a=b
+test_calls moved helm \
+    'repo list -o json' \
+    'repo add repo https://charts.example.com' \
+    'repo update repo' \
+    "$upgrade" \
+    "$list"
+
+# An oci:// chart is installed from its registry, with no repository to add.
+test_check oci 0 '' 'helm/upgrade: context example' \
+    "$script" repo oci://registry.example.com/charts chart release ns '^1' \
+    --set a=b
+test_calls oci helm \
+    "${upgrade/repo\/chart/oci://registry.example.com/charts/chart}" "$list"
 
 test_finish
