@@ -173,13 +173,13 @@ test_files() {
 
 A repository whose tests are not executable files, or that has none, writes its own `bin/test` in place of the link. It may source `runner/core` for the settings, `check`, and `say`, ending with `finish`, which exits 1 naming each pass that failed.
 
-A test sources `testing/harness`, which gives it the scratch directory `$test_tmp`, removed on exit, with `$test_tmp/path` first on `PATH`, runs any `test_cleanup` it defines on exit, and gives it these functions:
+A test sources `testing/harness`, which gives it the scratch directory `$test_tmp`, removed on exit, with `$test_tmp/path` first on `PATH`, runs any `test_cleanup` it defines on exit, then exits 1 in place of 0 where any case failed, even in a subshell or a pipeline or in a test that exits before `test_finish`, and gives it these functions:
 
 - `test_check CASE STATUS STDOUT STDERR COMMAND...`: runs the command with no stdin and fails the case unless it exits `STATUS` with that stdout and stderr, each compared whole, trailing newlines aside
 - `test_usage CASE USAGE COMMAND...`: fails the case unless the command exits 2 with no stdout, nothing but `Usage: USAGE` on stderr, and no call to any fake
 - `test_stub [--stdin] NAME [CODE]`: writes a fake `NAME` on `PATH` that logs each call's arguments, shell-quoted, as a line of `$test_tmp/NAME.calls`, then runs the Bash code `CODE`; with `--stdin` it also appends its stdin to `$test_tmp/NAME.stdin`
 - `test_calls CASE NAME [LINE...]`: fails the case unless the calls logged for `NAME` are exactly the lines given, then empties the log
-- `test_fail CASE MESSAGE`: reports a failure of the case at once
+- `test_fail CASE MESSAGE`: reports a failure of the case at once and records the case in `$test_tmp/.failures`
 - `test_finish`: exits 1 where any case failed, else 0
 
 ## Upgrading the Library
@@ -299,6 +299,7 @@ These checks are new or stricter:
 - the `project/` scripts and `upgrade.mk`'s targets refuse a submodule URL at any depth, fetch, or push over `http://`, `git://`, or `ftp://`, the `terraform/` scripts a module source over `http://`, `git://`, or `ftp://` and, during `terraform init`, plain HTTP to any but a loopback address or a host `TERRAFORM_INIT_NO_PROXY` names, a backend's and a cloud instance's metadata service's included (*Planning and Applying Terraform*), and `helm/upgrade` a chart URL starting neither `https://` nor `oci://`, and a `--plain-http` or `--insecure-skip-tls-verify` `HELM_ARG`
 - `project/pull`, `project/submodule-init`, `project/submodule-update`, and `project/submodule-upgrade`, and so a sweep and `upgrade.mk`'s targets, refuse a submodule at any depth whose remote, the one `clone.defaultRemoteName` names there, `origin` by default, is not at the URL `.gitmodules` names, one not checked out whose git directory git would take up again, or one `UPGRADE_HOLD` holds, included
 - `docker/upgrade` refuses a named file, or its `FILE.lock`, that is a symbolic link, a `FROM` continued over lines in a file with a `# TRACK FROM`, and a lock whose image lacks pip or npm and has neither apt-get nor dnf to install it
+- `testing/harness` fails a test that fails a case in a subshell or a pipeline, or that exits 0 before `test_finish` once a case failed, where such a test passed (*Linting and Formatting a Repository*): fix the case, or the test's exit
 - the review gate fails a head Codex submitted a findings review on until a new commit, whatever Codex posts after, fails until Codex's next review once Codex posts its failure comment or a comment the gate does not know, and fails a pull request for good once a Codex comment other than a review comment is deleted, or a Codex comment, review, or review comment is edited by anyone else, so the change moves to a new pull request, the old one closed; once a pull request closes unmerged or a push moves it to another commit, the review checks on the commit it left fail where no other open pull request into the same base is on it
 
 A build takes its cache from the branch's own images and, in a pull request, its base branch's (*Building and Pushing Images*), not from the `latest`, `testing`, and `stable` images whatever the branch, so the first CI builds after upgrading run colder.

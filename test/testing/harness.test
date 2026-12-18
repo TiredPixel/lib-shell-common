@@ -51,6 +51,28 @@ test_check failures 1 '' \
     $'failures: one: a\nfailures: one: b\nfailures: two: c' \
     "$test_tmp/failures"
 
+# A failed case fails the test though it never reaches test_finish, or fails the
+# case in a pipeline, and a test's own non-zero exit stands.
+inner lost <<'EOF'
+test_fail one a
+EOF
+test_check lost 1 '' 'lost: one: a' "$test_tmp/lost"
+
+inner pipeline <<'EOF'
+for case in one two; do
+    test_fail "$case" a
+done | cat
+test_finish
+EOF
+test_check pipeline 1 '' $'pipeline: one: a\npipeline: two: a' \
+    "$test_tmp/pipeline"
+
+inner status <<'EOF'
+test_fail one a
+exit 3
+EOF
+test_check status 3 '' 'status: one: a' "$test_tmp/status"
+
 # A fake logs each call shell-quoted and leaves its stdin to whatever reads
 # next.
 inner stub <<'EOF'
