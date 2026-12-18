@@ -46,6 +46,8 @@ test_check untagged 0 '' '' "$script"
 git tag -a -m 1.2 1.2
 test_check tagged 0 1.2 '' "$script"
 test_check tagged-exact 0 1.2 '' "$script" --exact-match
+git clone -q --depth 1 "file://$test_tmp/r" "$test_tmp/shallow-tagged"
+test_check shallow-tagged 0 1.2 '' env -C "$test_tmp/shallow-tagged" "$script"
 echo x >"$test_tmp/bad-index"
 test_check status-fails-no-errexit 128 '' \
     "fatal: $test_tmp/bad-index: index file smaller than expected" \
@@ -62,6 +64,14 @@ test_check past-dirty 0 "1.2.1-g$(git rev-parse --short HEAD)-dirty" '' \
 rm sub/nested/untracked
 test_check past 0 "1.2.1-g$(git rev-parse --short HEAD)" '' "$script"
 test_check past-exact 0 '' '' "$script" --exact-match
+
+# A shallow clone fails where no tag answers, since it can lack the tag.
+git clone -q --depth 1 "file://$test_tmp/r" "$test_tmp/shallow"
+test_check shallow 1 '' \
+    'project/version: no tag describes HEAD in a shallow clone; check out with fetch-depth: 0' \
+    env -C "$test_tmp/shallow" "$script"
+test_check shallow-exact 0 '' '' env -C "$test_tmp/shallow" "$script" \
+    --exact-match
 
 # Only tags matching a --describe-match pattern answer.
 git tag -a -m deploy/3 deploy/3

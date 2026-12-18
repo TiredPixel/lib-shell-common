@@ -2,9 +2,10 @@
 #
 # Sourced by the docker/ build scripts and project/version to set describe to
 # what git describe prints, or git describe --exact-match where the caller sets
-# describe_exact_match=1 first, or to nothing where no tag answers. Where the
-# caller's describe_match array holds patterns, only a tag matching one answers,
-# as git describe --match takes them.
+# describe_exact_match=1 first, or to nothing where no tag answers, failing
+# without --exact-match in a shallow clone. Where the caller's describe_match
+# array holds patterns, only a tag matching one answers, as git describe --match
+# takes them.
 #
 # A tree with changes ends describe in -dirty, or with --exact-match empties it.
 # git status, not git describe --dirty, finds them, since it sees untracked
@@ -27,6 +28,17 @@ done
 # shellcheck disable=SC2034 # Read by the scripts that source this file.
 describe=$(git describe "${describe_args[@]}" 2>/dev/null) ||
     git describe --always >/dev/null || exit
+
+# A shallow clone can lack the tag that describes HEAD, which git describe
+# cannot tell from there being none; --exact-match looks at HEAD alone.
+if [ -z "$describe" ] && [ "${describe_exact_match:-}" != 1 ]; then
+    describe_shallow=$(git rev-parse --is-shallow-repository) || exit
+    if [ "$describe_shallow" = true ]; then
+        echo "${prog:-${0##*/}}: no tag describes HEAD in a shallow clone;" \
+            "check out with fetch-depth: 0" >&2
+        exit 1
+    fi
+fi
 
 # Git admits shell syntax such as $( in a tag's name, which a caller splicing
 # this into a command, as a Makefile's $(shell) does, would run.

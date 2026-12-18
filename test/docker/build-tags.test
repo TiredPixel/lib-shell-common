@@ -27,7 +27,8 @@ esac'
 # 1a2b3c4, with status FAKE_STATUS, or the real git's where REAL_STATUS is set,
 # and described as FAKE_DESCRIBE, its latest annotated tag being FAKE_RELEASE;
 # where that is empty, both fail as with no annotated tag. Its tags are the
-# lines of FAKE_TAGS. Every path but FAKE_UNTRACKED is tracked.
+# lines of FAKE_TAGS. Every path but FAKE_UNTRACKED is tracked. The clone is not
+# shallow.
 # shellcheck disable=SC2016 # The fake expands it.
 test_stub git 'case $* in
 *status*)
@@ -43,6 +44,7 @@ test_stub git 'case $* in
     done
     ;;
 "rev-parse --abbrev-ref HEAD") echo "$FAKE_BRANCH" ;;
+"rev-parse --is-shallow-repository") echo false ;;
 "rev-parse --short HEAD" | "describe --always") echo 1a2b3c4 ;;
 describe*)
     if [ -z "$FAKE_RELEASE" ]; then
