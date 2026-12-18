@@ -12,6 +12,15 @@
 # one where none is tracked can only keep more out. --recurse-submodules lets a
 # path in a checked-out submodule pass, since the commit pins the submodule.
 # Paths are literal pathspecs, so a glob character matches only itself.
+#
+# Then, since git status passes over a gitignored file, such as .env, which
+# still enters the build context, it fails unless the ignore file docker reads
+# exists and keeps out every dot path, with a **/.* line, and, since letting a
+# directory in lets in all it holds, keeps out the dot paths below each
+# directory of the context a ! line names, with a /DIR/**/.* line for it or a
+# directory holding it, or a **/.* line, after it; a ! line naming a file needs
+# none. As docker does, each line has the white space around it, a carriage
+# return included, and a leading / dropped.
 
 dockerfile=${file:-$context/Dockerfile}
 ignore=$dockerfile.dockerignore
@@ -21,6 +30,8 @@ fi
 tracked_paths=("$dockerfile" "$context")
 if [ -e "$ignore" ]; then
     tracked_paths+=("$ignore")
+else
+    ignore=$context/.dockerignore
 fi
 for tracked_path in "${tracked_paths[@]}"; do
     # Assignments, so a failure, such as git's for a path outside the
@@ -34,3 +45,65 @@ for tracked_path in "${tracked_paths[@]}"; do
         exit 1
     fi
 done
+
+# Refuses the push, the arguments giving the ignore file's fault.
+refuse_ignore() {
+    echo "${prog:-${0##*/}}: refusing to push, since the ignore file $*" \
+        "(lib-shell-common README, Building and Pushing Images)" >&2
+    exit 1
+}
+
+if [ ! -e "$ignore" ]; then
+    refuse_ignore "$ignore is missing"
+fi
+# Sets pattern to $1 with the white space around it dropped, as docker's
+# strings.TrimSpace drops it.
+trim() {
+    pattern=${1#"${1%%[![:space:]]*}"}
+    pattern=${pattern%"${pattern##*[![:space:]]}"}
+}
+
+patterns=()
+while IFS= read -r line || [ -n "$line" ]; do
+    trim "$line"
+    if [[ $pattern == '!'* ]]; then
+        trim "${pattern:1}"
+        pattern=!${pattern#/}
+    fi
+    patterns+=("${pattern#/}")
+done <"$ignore"
+# Read from the end, so each ! line is met after the lines that follow it.
+dots_all=
+dots_dirs=$'\n'
+for ((i = ${#patterns[@]} - 1; i >= 0; i--)); do
+    pattern=${patterns[i]}
+    case $pattern in
+    '!'*)
+        let_in=${pattern:1}
+        let_in=${let_in%/}
+        # A pattern lets in what matches it, dot paths below too, since docker's
+        # * matches a leading dot.
+        if [[ $let_in == *[*?[]* ]]; then
+            refuse_ignore "$ignore lets files in by the pattern !$let_in;" \
+                'let each in by name'
+        fi
+        if [ -n "$dots_all" ] || [ ! -d "$context/$let_in" ]; then
+            continue
+        fi
+        # A line for a directory holding it keeps out its dot paths too.
+        dots_dir=$let_in
+        until [[ $dots_dirs == *$'\n'"$dots_dir"$'\n'* ]]; do
+            if [[ $dots_dir != */* ]]; then
+                refuse_ignore "$ignore lets /$let_in in with no" \
+                    "/$let_in/**/.* line after"
+            fi
+            dots_dir=${dots_dir%/*}
+        done
+        ;;
+    '**/.*') dots_all=1 ;;
+    *'/**/.*') dots_dirs+=${pattern%'/**/.*'}$'\n' ;;
+    esac
+done
+if [ -z "$dots_all" ]; then
+    refuse_ignore "$ignore has no **/.* line"
+fi

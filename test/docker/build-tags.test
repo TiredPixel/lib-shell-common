@@ -64,6 +64,8 @@ esac'
 
 mkdir -- "$test_tmp/project" "$test_tmp/project/sub"
 echo r/x >"$test_tmp/project/.dockerrepo"
+echo '**/.*' >"$test_tmp/project/.dockerignore"
+cp -- "$test_tmp/project/.dockerignore" "$test_tmp/project/sub/"
 : >"$test_tmp/project/Dockerfile"
 : >"$test_tmp/project/sub/Dockerfile"
 : >"$test_tmp/project/sub/app.Dockerfile"
@@ -220,6 +222,13 @@ check untracked-file 1 a/b 1.2 1.2 "" FAKE_UNTRACKED="$project/sub/app.Dockerfil
 opts=(--context sub)
 want_err="docker/build-tags: refusing to push, since git tracks nothing at $project/sub"
 check untracked-context 1 a/b 1.2 1.2 "" FAKE_UNTRACKED="$project/sub"
+
+# Its ignore file keeps out every dot path, as docker/build's test checks in
+# full.
+echo /tmp/ >sub/.dockerignore
+want_err="docker/build-tags: refusing to push, since the ignore file sub/.dockerignore has no **/.* line (lib-shell-common README, Building and Pushing Images)"
+check ignore-no-dots 1 a/b 1.2 1.2 ""
+echo '**/.*' >sub/.dockerignore
 
 # Options name the Dockerfile, context, image repository, cache stages and
 # IMAGE_SOURCE; without --file, docker finds the context's Dockerfile.
