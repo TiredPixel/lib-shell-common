@@ -135,9 +135,9 @@ defines() {
     declare -F "$1" >/dev/null
 }
 
-# Collects into the array $1 the set $1_files, which must name a file, or where
-# the repository leaves it undefined what $1_found finds, if anything, reporting
-# the array's size through the printf format $2 where it holds any.
+# Collects into the array $1 the set $1_files, which must name a file, where the
+# repository defines it, reporting the array's size through the printf format $2
+# where it holds any.
 take() {
     local -n take_into=$1
 
@@ -145,9 +145,6 @@ take() {
     if defines "$1_files"; then
         collect "$1" "$1_files"
         in_tree "$1" "$1_files"
-    elif defines "$1_found"; then
-        collect "$1" --may-be-empty "$1_found"
-        in_tree "$1" "$1_found"
     fi
     if [ ${#take_into[@]} -gt 0 ]; then
         say "$2" "${#take_into[@]}"
@@ -370,9 +367,8 @@ less_named() {
     done
 }
 
-# The searches for each set a repository leaves undefined, which turn its pass
-# on where they find a file. A repository's own SET_found replaces one, and
-# SET_found() { :; } turns its pass off.
+# The searches a set may call, as yaml_files() { yaml_found; }, finding its
+# files across the tree.
 
 # A bash or sh shebang, or in a sourced file, which carries none, ShellCheck's
 # shell directive; not .envrc or .envrc.example, which envrc_found finds.

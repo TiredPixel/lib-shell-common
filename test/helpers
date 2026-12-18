@@ -107,16 +107,14 @@ echo "${line# }"' bin/lint "$root/runner/core")
 
 # For the runner tests: makes a tree at $test_tmp/$1 with one workflow and
 # bin/format and bin/lint linked to the runners, as a repository links them, and
-# prints its path; each case adds to the tree's bin/settings, which skips every
-# path, so that only the sets the case defines run, or writes it whole.
+# prints its path; each case adds to the tree's bin/settings or writes it whole.
 test_runner_tree() {
     local t=$test_tmp/$1 runner
 
     runner=$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")/runner
     mkdir -p -- "$t/bin" "$t/.github/workflows"
     ln -s -- "$runner/format" "$runner/lint" "$t/bin/"
-    printf '%s\n' '# shellcheck shell=bash' "skip_paths=('*')" \
-        >"$t/bin/settings"
+    echo '# shellcheck shell=bash' >"$t/bin/settings"
     echo 'on: push' >"$t/.github/workflows/build.yml"
     echo "$t"
 }

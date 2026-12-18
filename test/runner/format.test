@@ -287,18 +287,18 @@ for f in "$t/a.yml" "$test_tmp/elsewhere/b.yml"; do
     fi
 done
 
-# A set left undefined is searched for, so the files it finds are formatted.
+# A set left undefined leaves its files alone, and one calling its search
+# formats what it finds.
 : >"$test_tmp/order.calls"
 t=$(test_runner_tree found)
-echo '# shellcheck shell=bash' >"$t/bin/settings"
+echo 'md_files() { md_found; }' >>"$t/bin/settings"
 echo '# Read me' >"$t/README.md"
+echo '{}' >"$t/a.json"
 test_check found 0 '' '
-format: formatting 1 shell file(s)
-
 format: formatting 1 workflow(s)
 
 format: formatting 1 Markdown file(s)' env -C "$t" "$script"
-test_calls found order shfmt yq yq yq mdformat
+test_calls found order yq yq yq mdformat
 test_calls found mdformat '--wrap no README.md'
 
 # A Terraform file terraform cannot read is named, since terraform names its
