@@ -51,7 +51,8 @@ ok() {
 refused() {
     run upgrade-pre
     [ "$rc" -ne 0 ] || test_fail "$1" "upgrade-pre passed"
-    [ ! -e "$r/.git/upgrading" ] || test_fail "$1" "the mark is left"
+    [ ! -e "$r/.git/lib-shell-common/upgrading" ] ||
+        test_fail "$1" "the mark is left"
 }
 
 # upgrade-pre refuses a tracked edit, which upgrade-post would commit, a staged
@@ -95,7 +96,8 @@ run upgrade-discard
 ok discard
 [ -z "$(git -C "$r" status --porcelain --untracked-files=all)" ] ||
     test_fail discard "status is $(git -C "$r" status --porcelain)"
-[ ! -e "$r/.git/upgrading" ] || test_fail discard "the mark is left"
+[ ! -e "$r/.git/lib-shell-common/upgrading" ] ||
+    test_fail discard "the mark is left"
 
 # upgrade-post commits the lock docker/upgrade added, but neither a file named
 # as a lock nor a credential that appeared untracked during the upgrade.
@@ -115,7 +117,8 @@ ok strays
 [ "$(git -C "$r" status --porcelain)" = "?? .netrc
 ?? Dockerfile.lock/x/package.json" ] ||
     test_fail strays "status is $(git -C "$r" status --porcelain)"
-[ ! -e "$r/.git/upgrading" ] || test_fail strays "the mark is left"
+[ ! -e "$r/.git/lib-shell-common/upgrading" ] ||
+    test_fail strays "the mark is left"
 rm "$r/.netrc" "$r/Dockerfile.lock/x/package.json"
 
 # upgrade-post commits with the message UPGRADE_MESSAGE gives, quotes and line
@@ -146,20 +149,25 @@ make -s -C "$test_tmp/w" upgrade-post 2>"$test_tmp/err" || rc=$?
 run upgrade-discard
 ok worktree
 
-# upgrade-post takes the tmp/upgrading that upgrade-pre at the library's earlier
-# commits created, and upgrade-discard removes it.
+# upgrade-post takes the tmp/upgrading or .git/upgrading that upgrade-pre at
+# the library's earlier commits created, and upgrade-discard removes either.
 mkdir "$r/tmp"
-touch "$r/tmp/upgrading"
-run upgrade-discard
-ok old-mark
-[ ! -e "$r/tmp/upgrading" ] || test_fail old-mark "upgrade-discard left it"
-touch "$r/tmp/upgrading"
-echo '# edit' >>"$r/.github/workflows/build.yml"
-run upgrade-post
-ok old-mark
-[ "$(git -C "$r" show --format= --name-only HEAD)" = .github/workflows/build.yml ] ||
-    test_fail old-mark "committed $(git -C "$r" show --format= --name-only HEAD)"
-[ ! -e "$r/tmp/upgrading" ] || test_fail old-mark "the old mark is left"
-[ ! -e "$r/.git/upgrading" ] || test_fail old-mark "the mark is left"
+for old in tmp/upgrading .git/upgrading; do
+    touch "$r/$old"
+    run upgrade-discard
+    ok "old-mark $old"
+    [ ! -e "$r/$old" ] || test_fail "old-mark $old" "upgrade-discard left it"
+    touch "$r/$old"
+    echo '# edit' >>"$r/.github/workflows/build.yml"
+    run upgrade-post
+    ok "old-mark $old"
+    [ "$(git -C "$r" show --format= --name-only HEAD)" = \
+        .github/workflows/build.yml ] ||
+        test_fail "old-mark $old" \
+            "committed $(git -C "$r" show --format= --name-only HEAD)"
+    [ ! -e "$r/$old" ] || test_fail "old-mark $old" "the old mark is left"
+    [ ! -e "$r/.git/lib-shell-common/upgrading" ] ||
+        test_fail "old-mark $old" "the mark is left"
+done
 
 test_finish
