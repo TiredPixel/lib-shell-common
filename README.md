@@ -1,6 +1,6 @@
 # lib-shell-common
 
-Shell scripts a repository takes as a submodule to pin and upgrade its Dockerfile and workflows, lint, format, and test its files, build and push its images, gate merges on reviews, work across and release several projects together, check its Ansible, install Helm charts, and plan and apply its Terraform.
+Shell scripts a repository takes as a submodule to pin and upgrade its Dockerfile and workflows, lint, format, and test its files, build and push its images, gate merges on Codex's reviews, work across and release several projects together, check its Ansible, install Helm charts, and plan and apply its Terraform.
 
 ## Adding the Library to a Repository
 
