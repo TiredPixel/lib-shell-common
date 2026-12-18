@@ -711,7 +711,7 @@ A passing run counts as checked even where this step was skipped, and renaming t
 
 ## Checking for Workflow Proposals in CI
 
-`github/workflows-pending` fails while anything is in `.github/workflows.new/`, listing each entry, so a workflow proposal, a workflow left there to be moved into `.github/workflows/` by hand, cannot pass CI. A repository runs it in a job of its own, after a checkout that takes submodules, so its check fails within seconds of a proposal while the build and test still report. A ruleset requiring the build job's check does not cover this one, so the ruleset requires this job's check too:
+`github/workflows-pending` fails while anything is in `.github/workflows.new/`, listing each entry, so a workflow proposal, a workflow left there to be moved into `.github/workflows/` by hand where whoever pushes cannot change that directory, such as with a credential lacking GitHub's `workflow` scope, cannot pass CI. A repository runs it in a job of its own, after a checkout that takes submodules, so its check fails within seconds of a proposal while the build and test still report. A ruleset requiring the build job's check does not cover this one, so the ruleset requires this job's check too:
 
 ```yaml
 workflows:
