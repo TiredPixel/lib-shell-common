@@ -357,8 +357,6 @@ An upgrade never edits these files, so a repository brings them into line by han
 - `.dockerignore` lets `lib/shell-common` and `.github` into the image, since `make lint` and `make test` run in it, and keeps out every dot path at any depth and everything `.gitignore` excludes, those below a directory it lets in included (*Building and Pushing Images*)
 - the Compose service `bin/format` runs in mounts `.github` where the repository has workflows (*Linting and Formatting a Repository*)
 - a locked npm tool installs with no network from a stage that downloads it (*Installing a Locked npm Tool*)
-- `.github/workflows/review.yml` runs on `closed` too, as `github/review.yml` does: copy the template again (*Setting a Repository Up*)
-- `.github/workflows/review.yml` runs on a comment only by Codex or by an owner, member, or collaborator, as `github/review.yml` does: copy the template again
 - `.github/workflows/review.yml` fails, running no gate, while a repository or organisation secret `REVIEW_APP_PRIVATE_KEY` exists, as `github/review.yml` does: copy the template again, delete that secret, and delete the key it held on the review app's settings page (*Setting a Repository Up*)
 - a workflow running `github/workflows-pending` as a step of its build job runs it in a job of its own instead, which the ruleset requiring the build job's check requires too (*Checking for Workflow Proposals in CI*)
 - each check a ruleset requires, such as `workflows` or `pins`, has a CI job reporting it (*Checking for Workflow Proposals in CI*, *Checking Pins Are Reachable*), since an upgrade adds no job, and until the repository adds one by hand its pull requests wait on a check that never arrives
