@@ -56,8 +56,12 @@
 #   keeps one and edits it, so another is forged or of an unknown form;
 # - fails where Codex submitted a review, as it does only with findings, on the
 #   head, headed ### and an emoji, then Codex Review for code or Codex Security
-#   Review for security, or neither for both, until a new commit, since nothing
-#   later on the same commit shows the findings resolved;
+#   Review for security, or neither for both, unless a clean receipt of the
+#   check's kind naming the head was posted after the review was submitted and
+#   line 2 of the newest summary gives the kind's review completed on the head
+#   with has_unresolved_findings false, or for security null, since only a clean
+#   review after it, Codex reporting none of its findings unresolved, shows the
+#   head clean despite them;
 # - fails where Codex posted a comment other than a summary, a receipt or its
 #   refusal of an account not linked to Codex and the summary has not changed
 #   since, from the same second on, such as its failure comment, which names no
@@ -71,19 +75,24 @@
 # - passes where line 2 holds just code_review and security_review and gives the
 #   kind's review completed on the full head SHA with exactly the keys
 #   commit_sha, status, has_any_findings and has_unresolved_findings, both flags
-#   false or, for security, both null, where line 3 is blank or a
-#   codex-security-review:v1 marker and, for security, that marker gives
+#   false, for security also both null, and for code also has_any_findings alone
+#   true where a clean code receipt names the head, and where line 3 is blank or
+#   a codex-security-review:v1 marker and, for security, that marker gives
 #   completed on the head, a boolean mergeGateEnabled, a
 #   blockingSeverityThreshold of P0--P3, a number pullRequestNumber and a string
 #   repository; and fails otherwise, so a form the gate does not know never
-#   passes. Neither mergeGateEnabled nor the threshold turns a finding into a
-#   pass, since a pass also needs both flags false or null.
+#   passes. Codex can keep has_any_findings true on a later commit for an
+#   earlier one's findings, so for code a clean receipt, where there is one,
+#   shows the head clean. Neither mergeGateEnabled nor the threshold turns a
+#   finding into a pass, since a security pass also needs both flags false or
+#   null.
 #
 # A submitted review cannot be deleted, and a deleted Codex comment fails the
 # checks for good, so a pass rests on Codex's whole record of the pull request
 # but its review comments: GitHub documents no event or field showing a deleted
 # one (GitHub's GraphQL and REST API docs, read 11 Dec 2026), so the gate cannot
-# see it, though the review that held it still fails the head it names.
+# see it, though the review that held it still fails the head it names until a
+# clean review follows it.
 #
 # A run failing once it has read the head, as where its token cannot read the
 # pull request's deleted comments, posts both checks failed, or those required
@@ -308,8 +317,6 @@ verdict() {
         | objects)] | first) as $sec
     | $names[] as $name
     | ($name | capture("^review/codex/(?<k>code|security)").k) as $kind
-    | any($reviews[][]; .user.id == $codex and .commit_id == $commit
-        and (.body | heading | . == $kind or . == null)) as $found
     | (if $kind == "code" then "@codex review"
        else "@codex security review" end) as $cmd
     | (if $kind == "code" then "Code" else "Security" end) as $label
@@ -320,10 +327,23 @@ verdict() {
        then "Codex Review: Didn\u0027t find any major issues."
        else "Security review completed. No security issues were found in this pull request."
        end) as $clean
-    | any($own[].body; startswith("<!-- codex-review-receipt:v1 -->\n")
+    | [$own[] | select(.body | startswith("<!-- codex-review-receipt:v1 -->\n")
         and (split("\n") | any(startswith($clean))
-            and any(. == "**Reviewed commit:** `\($short)`"))) as $cleared
+            and any(. == "**Reviewed commit:** `\($short)`")))
+        | .createdAt | fromdate] as $receipts
+    | ($receipts | length > 0) as $cleared
     | ([$state["\($kind)_review"] | objects] | first) as $e
+    # A findings review on the head stands unless a clean receipt of the kind
+    # naming the head came after it and the state gives the review of the kind
+    # completed on the head with no unresolved findings.
+    | ($e.commit_sha == $commit and $e.status == "completed"
+        and ($e.has_unresolved_findings == false
+            or ($kind == "security" and $e.has_unresolved_findings == null)))
+        as $resolved
+    | any($reviews[][]; .user.id == $codex and .commit_id == $commit
+        and (.body | heading | . == $kind or . == null)
+        and (.submitted_at | fromdate | . as $at
+            | $resolved and any($receipts[]; . > $at) | not)) as $found
     | (if $erased then
         ["failure", "comment deleted", "A comment by Codex on this pull request was deleted, so Codex\u0027s record of its review is incomplete. Open a new pull request."]
       elif $edited != null then
@@ -333,7 +353,7 @@ verdict() {
       elif ($summaries | length) > 1 then
         ["failure", "several summaries", "Codex posted more than one review summary on this pull request, so the gate cannot tell which is its own. Open a new pull request."]
       elif $found then
-        ["failure", "findings", "Codex reviewed \($short) with findings. Push a fix."]
+        ["failure", "findings", "Codex reviewed \($short) with findings. Push a fix, or resolve them and comment \($cmd) for a clean review."]
       elif $unknown then
         ["failure", "unknown Codex comment", "Codex posted a failure, or a comment the gate does not know, and its summary has not changed since. Comment \($cmd) to try again."]
       elif $e.commit_sha != $commit then
@@ -347,7 +367,8 @@ verdict() {
         and ($e | keys) == ["commit_sha", "has_any_findings",
             "has_unresolved_findings", "status"]
         and ([$e.has_any_findings, $e.has_unresolved_findings]
-            | . == [false, false] or ($kind == "security" and . == [null, null]))
+            | . == [false, false] or ($kind == "security" and . == [null, null])
+              or ($kind == "code" and $cleared and . == [true, false]))
         and (($lines[2] // "") == "" or $sec != null)
         and ($kind == "code"
             or ($sec | .pullRequestNumber |= type | .repository |= type

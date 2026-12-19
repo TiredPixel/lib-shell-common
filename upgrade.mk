@@ -1,9 +1,10 @@
 # The upgrade targets, as the README's "Upgrading the Library" sets out. A
 # repository's Makefile includes this file after the Makefile's own first
 # target, so that target stays the default goal. upgrade runs each step in a
-# separate make, and each make reads the make files afresh. Where upgrade-pre
-# moves the library, the steps after it then use the upgrade.mk of the library's
-# new commit.
+# separate make, and each make reads the make files afresh. upgrade itself runs
+# upgrade-pre, then hands the rest to upgrade-rest, a make that likewise reads
+# them afresh. Where upgrade-pre moves the library, the steps after it, and
+# which steps run, then follow the make files of the library's new commit.
 #
 # Each setting is read only as a recipe runs, so a Makefile may set it before or
 # after the include. UPGRADE_SUBMODULES names the submodules upgrade-pre checks
@@ -67,12 +68,20 @@ export upgrade_hold = $(UPGRADE_HOLD)
 # which $(if) would split.
 upgrade_pin_unnamed = { t=$$(git -c core.quotePath=false grep --no-recurse-submodules -lE '^\# TRACK ') || [ $$? -eq 1 ]; } && printf '%s\n' "$$t" | { r=0; while IFS= read -r f; do [ -n "$$f" ] || continue; for p in $(UPGRADE_PIN_ARGS) $(UPGRADE_PIN_SKIP); do [ "$$f" != "$${p\#./}" ] || continue 2; done; echo "upgrade-pin: $$f: holds a \# TRACK line UPGRADE_PIN_ARGS does not name; name it there, or in UPGRADE_PIN_SKIP to leave its pins as they are" >&2; r=1; done; exit $$r; }
 
-# One step at a time even under -j, since each needs the one before it done. A
-# repository that sweeps projects, where UPGRADE_PROJECTS names any, runs
-# projects-upgrade before upgrade-pin, since project/upgrade-pull pulls the
-# repository and would refuse a change to a file the re-pinning wrote.
+# One step at a time even under -j, since each needs the one before it done.
+# make expands a recipe from the make files as it read them, before upgrade-pre
+# moves anything, so upgrade-rest, a make of its own, chooses and runs the steps
+# after upgrade-pre: where upgrade-pre moves the library, or another submodule
+# whose make files the Makefile includes, UPGRADE_STEPS and the rest then come
+# from the new commit. The make leaving a library runs that library's upgrade
+# recipe, so each later commit keeps upgrade-rest. A repository that sweeps
+# projects, where UPGRADE_PROJECTS names any, runs projects-upgrade before
+# upgrade-pin, since project/upgrade-pull pulls the repository and would refuse
+# a change to a file the re-pinning wrote.
 upgrade:
 	$(MAKE) upgrade-pre
+	$(MAKE) upgrade-rest
+upgrade-rest:
 	$(if $(upgrade_projects),$(MAKE) projects-upgrade)
 	$(MAKE) upgrade-pin
 	for step in $(UPGRADE_STEPS); do $(MAKE) "$$step" || exit; done
@@ -162,5 +171,5 @@ upgrade-discard:
 	git reset --hard
 	$(if $(UPGRADE_SUBMODULES),$(SHELL_COMMON)/project/submodule-update $(UPGRADE_SUBMODULES))
 	rm -f tmp/upgrading "$$(git rev-parse --git-path upgrading)" "$$(git rev-parse --git-path lib-shell-common/upgrading)"
-.PHONY: upgrade upgrade-pre upgrade-pin upgrade-workflows-propose upgrade-post \
-	upgrade-commit upgrade-discard
+.PHONY: upgrade upgrade-rest upgrade-pre upgrade-pin upgrade-workflows-propose \
+	upgrade-post upgrade-commit upgrade-discard
