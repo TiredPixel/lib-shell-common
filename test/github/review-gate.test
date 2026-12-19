@@ -352,11 +352,60 @@ expect "a pull request into another base or on another commit is not read" 0 \
     "security success Codex review clean"
 
 comment "$codex" "$clean" 2000-01-02T00:00:00Z
+review "### 💡 Codex Review" 2000-01-03T00:00:00Z
+review "### 🛡️ Codex Security Review · _Automatically triggered_" \
+    2000-01-03T00:00:00Z
+comment "$codex" "$(receipt code)" 2000-01-04T00:00:00Z
+comment "$codex" "$(receipt security)" 2000-01-04T00:00:00Z
+expect "a review on the head yields to a later clean receipt of its kind" 0 \
+    "code success Codex review clean" \
+    "security success Codex review clean"
+
+comment "$codex" "$clean" 2000-01-02T00:00:00Z
+comment "$codex" "$(receipt code)" 2000-01-03T00:00:00Z
+comment "$codex" "$(receipt security)" 2000-01-02T00:00:00Z
+review "Findings." 2000-01-03T00:00:00Z
+expect "a review on the head fails despite a clean receipt not after it" 0 \
+    "code failure findings" \
+    "security failure findings"
+
+comment "$codex" "$clean" 2000-01-02T00:00:00Z
+review "### 💡 Codex Review" 2000-01-03T00:00:00Z
+comment "$codex" "$(receipt security)" 2000-01-04T00:00:00Z
+expect "a code review on the head fails despite a later security receipt" 0 \
+    "code failure findings" \
+    "security success Codex review clean"
+
+comment "$codex" "$clean" 2000-01-02T00:00:00Z
+review "### 🛡️ Codex Security Review · _Automatically triggered_" \
+    2000-01-03T00:00:00Z
+comment "$codex" "$(receipt code)" 2000-01-04T00:00:00Z
+expect "a security review on the head fails despite a later code receipt" 0 \
+    "code success Codex review clean" \
+    "security failure findings"
+
+comment "$codex" "$clean" 2000-01-02T00:00:00Z
+review "### 💡 Codex Review" 2000-01-03T00:00:00Z
+comment "$codex" "$(receipt code)" 2000-01-04T00:00:00Z
+review "### 💡 Codex Review" 2000-01-05T00:00:00Z
+expect "a code review on the head fails despite a receipt before it alone" 0 \
+    "code failure findings" \
+    "security success Codex review clean"
+
+comment "$codex" "$clean" 2000-01-02T00:00:00Z
+review "### 💡 Codex Review" 2000-01-03T00:00:00Z
+comment "$codex" "$(receipt code "$old")" 2000-01-04T00:00:00Z
+expect "a code review on the head fails despite a later receipt for another" 0 \
+    "code failure findings" \
+    "security success Codex review clean"
+
+comment "$codex" "$(summary "$head" completed true true "$head" completed true \
+    true)" 2000-01-02T00:00:00Z
 review "Findings." 2000-01-03T00:00:00Z
 comment "$codex" "$(receipt code)" 2000-01-04T00:00:00Z
 comment "$codex" "$(receipt security)" 2000-01-04T00:00:00Z
-expect "a review on the head fails, whatever clean receipt follows it" 0 \
-    "code failure findings" \
+expect "a review on the head with findings unresolved fails despite a receipt" \
+    0 "code failure findings" \
     "security failure findings"
 
 comment "$codex" "$(summary "$head" completed true true "$head" completed true \
