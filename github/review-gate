@@ -71,13 +71,17 @@
 # - passes where line 2 holds just code_review and security_review and gives the
 #   kind's review completed on the full head SHA with exactly the keys
 #   commit_sha, status, has_any_findings and has_unresolved_findings, both flags
-#   false or, for security, both null, where line 3 is blank or a
-#   codex-security-review:v1 marker and, for security, that marker gives
+#   false, for security also both null, and for code also has_any_findings alone
+#   true where a clean code receipt names the head, and where line 3 is blank or
+#   a codex-security-review:v1 marker and, for security, that marker gives
 #   completed on the head, a boolean mergeGateEnabled, a
 #   blockingSeverityThreshold of P0--P3, a number pullRequestNumber and a string
 #   repository; and fails otherwise, so a form the gate does not know never
-#   passes. Neither mergeGateEnabled nor the threshold turns a finding into a
-#   pass, since a pass also needs both flags false or null.
+#   passes. Codex can keep has_any_findings true on a later commit for an
+#   earlier one's findings, so for code a clean receipt, where there is one,
+#   shows the head clean. Neither mergeGateEnabled nor the threshold turns a
+#   finding into a pass, since a security pass also needs both flags false or
+#   null.
 #
 # A submitted review cannot be deleted, and a deleted Codex comment fails the
 # checks for good, so a pass rests on Codex's whole record of the pull request
@@ -347,7 +351,8 @@ verdict() {
         and ($e | keys) == ["commit_sha", "has_any_findings",
             "has_unresolved_findings", "status"]
         and ([$e.has_any_findings, $e.has_unresolved_findings]
-            | . == [false, false] or ($kind == "security" and . == [null, null]))
+            | . == [false, false] or ($kind == "security" and . == [null, null])
+              or ($kind == "code" and $cleared and . == [true, false]))
         and (($lines[2] // "") == "" or $sec != null)
         and ($kind == "code"
             or ($sec | .pullRequestNumber |= type | .repository |= type
