@@ -279,7 +279,7 @@ A `Makefile` written before the library had `upgrade.mk` defines its own upgrade
 - `project/tag-create --no-push TAG`: `project/each git tag -s TAG -m TAG`, since `project/release` pushes
 - `project/tag-list-origin`: `git ls-remote --refs --tags origin`
 - `github/workflows-approve`: none
-- `github/tags-fetch`: `github/tag-describe`, its checkout taking `fetch-depth: 0`, `fetch-tags: true`, and no `GH_TOKEN` (*Building and Pushing Images*)
+- `github/tags-fetch`: `github/tag-describe`, its checkout taking `fetch-depth: 0` and no `GH_TOKEN` (*Building and Pushing Images*)
 - `review/codex/code` and `review/codex/security` required on a branch other than the default: `review/codex/code@BRANCH` and `review/codex/security@BRANCH`, in a ruleset of that branch's own (*Setting a Repository Up*); until then the review gate fails the checks there
 - the review action's `app` and `checks` inputs, and `github/review-gate`'s `APP`: none; the action fails when given either, so copy the template again during the upgrade, as set out below this list
 
@@ -947,7 +947,7 @@ The name, like `--tag`'s and a pull request's base branch, is fitted to Docker's
 
 Each build passes the `GIT_DESCRIBE` build argument, which a `Dockerfile` reads with `ARG GIT_DESCRIBE` to stamp the image with the commit it was built from. Every script takes it from `docker/describe`: what `git describe` prints, with `-dirty` added for a tree with changes, untracked files and submodules included, or empty where no tag describes HEAD, save in a shallow clone, which can lack the tag; that, any other git failure, or a tag holding more than letters, digits, and `@._+/-` stops the build. A `Dockerfile` that needs a version refuses an empty `GIT_DESCRIBE` where it stamps the image; one that stamps from elsewhere leaves it unread and reads an `ARG` of its own, passed with `--build-arg`. `--describe-match PATTERN`, repeatable, which every script and `project/version` take, counts only the tags matching a pattern, as `git describe --match` does, so a repository whose annotated tags include deploy markers, or a monorepo's prefixed ones such as `api/v1.2`, chooses which stamp its images and, for `docker/build-tags`, which are releases.
 
-In GitHub Actions, `github/tag-describe`, run straight after the checkout, fails on a tag ref unless `git describe` names the tag, so nothing built from it is stamped with another release. It needs `actions/checkout` v6.0.2 or newer, since older releases leave a tag lightweight that is annotated on the remote, which `git describe` passes over (actions/checkout#290, read 12 Dec 2026). The checkout fetches every tag with `fetch-tags: true`, since otherwise a branch build has none for `git describe` to name, and the whole history with `fetch-depth: 0`, since otherwise the tag describing HEAD can lie past its depth, and keeps no credential, which nothing after it needs. Its job grants the token `contents: read` alone, all the checkout needs:
+In GitHub Actions, `github/tag-describe`, run straight after the checkout, fails on a tag ref unless `git describe` names the tag, so nothing built from it is stamped with another release. It needs `actions/checkout` v6.0.2 or newer, since older releases leave a tag lightweight that is annotated on the remote, which `git describe` passes over (actions/checkout#290, read 12 Dec 2026). The checkout fetches the whole history, every tag included, with `fetch-depth: 0`, since otherwise the tag describing HEAD can lie past its depth, and keeps no credential, which nothing after it needs. Its job grants the token `contents: read` alone, all the checkout needs:
 
 ```yaml
 permissions:
@@ -956,7 +956,6 @@ steps:
   - uses: actions/checkout@SHA
     with:
       fetch-depth: 0
-      fetch-tags: true
       persist-credentials: false
   - run: lib/shell-common/github/tag-describe
 ```
