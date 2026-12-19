@@ -178,4 +178,25 @@ for old in tmp/upgrading .git/upgrading; do
         test_fail "old-mark $old" "the mark is left"
 done
 
+# Where upgrade-pre moves the library, the steps after it come from the new
+# commit: the fake project/submodule-upgrade names a step in upgrade.mk's list
+# in place of one that fails, as a new commit of the library would.
+mkdir "$r/project"
+printf '#!/bin/sh\n' >"$r/project/submodule-update"
+printf '#!/bin/sh\necho "UPGRADE_STEPS = upgrade-new" >>upgrade.mk\n' \
+    >"$r/project/submodule-upgrade"
+chmod +x "$r/project/submodule-update" "$r/project/submodule-upgrade"
+{
+    echo 'UPGRADE_STEPS = upgrade-old'
+    printf '%s:\n\t%s\n' upgrade-old false \
+        upgrade-new 'echo new >>.github/workflows/build.yml'
+} >>"$r/upgrade.mk"
+git -C "$r" add -A
+git -C "$r" commit -q -m steps
+run upgrade UPGRADE_SUBMODULES=lib
+ok moved
+[ "$(git -C "$r" show --format= --name-only HEAD)" = \
+    "$(printf '%s\n' .github/workflows/build.yml upgrade.mk)" ] ||
+    test_fail moved "committed $(git -C "$r" show --format= --name-only HEAD)"
+
 test_finish
