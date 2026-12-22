@@ -355,7 +355,8 @@ touch -- "$t/.envrc" "$t/d/.envrc.example" "$t/.envrc.local" \
     "$t/d/.devcontainer.json" "$t/.vscode/settings.json" \
     "$t/d/.vscode/launch.json" "$t/d/tsconfig.base.json" \
     "$t/jsconfig.app.json" "$t/deno.json" "$t/d/biome.json" "$t/d/turbo.json" \
-    "$t/d/tsconfig-base.json"
+    "$t/d/tsconfig-base.json" "$t/a.ts" "$t/d/b.tsx" "$t/a.mts" \
+    "$t/d/c.cts"
 test_check found-envrc 0 $'.envrc\nd/.envrc.example' '' \
     env -C "$t" "$driver" envrc_found
 test_check found-docker 0 $'Dockerfile\nDockerfile.dev\nd/app.Dockerfile' '' \
@@ -428,6 +429,12 @@ test_check found-dotenv 0 $'.env.example\nd/app.env.example' '' \
 test_check found-js 0 $'a.js\na.mjs' '' env -C "$t" "$driver" js_found
 test_check found-css 0 a.css '' env -C "$t" "$driver" css_found
 test_check found-html 0 a.html '' env -C "$t" "$driver" html_found
+test_check found-ts 0 $'a.mts\na.ts\nd/b.tsx\nd/c.cts' '' \
+    env -C "$t" "$driver" ts_found
+# tsconfig.json alone, the name tsc reads a project from, not a base such as
+# d/tsconfig.base.json.
+test_check found-tsconfig 0 tsconfig.json '' \
+    env -C "$t" "$driver" tsconfig_found
 test_check found-jinja 0 a.j2 '' env -C "$t" "$driver" jinja_found
 
 # YAML is ansible-lint's alone where ansible_files names nothing.

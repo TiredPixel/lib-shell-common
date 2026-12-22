@@ -80,6 +80,7 @@ python_files() { printf '%s\0' a.py; }
 js_files() { printf '%s\0' a.js; }
 css_files() { printf '%s\0' a.css; }
 html_files() { printf '%s\0' a.html; }
+ts_files() { printf '%s\0' a.ts; }
 ansible_files() { printf '%s\0' play 'p q'; }
 ansible_env=(ANSIBLE_CONFIG=play/ansible.cfg)
 format_extra() {
@@ -125,11 +126,13 @@ format: formatting 1 CSS file(s)
 
 format: formatting 1 HTML file(s)
 
+format: formatting 1 TypeScript file(s)
+
 format: formatting Ansible'
 
 passes=(shfmt shfmt dockerfmt yq yq yq yq yq yq yq yq yq jq jq jq jq prettier
     taplo terraform terraform mdformat dotenv-linter ruff ruff semistandard
-    prettier prettier ansible-lint extra)
+    prettier prettier prettier ansible-lint extra)
 
 test_check full 0 '' "$progress" env -C "$t" "$script"
 test_calls full order "${passes[@]}"
@@ -150,7 +153,8 @@ test_calls full semistandard '--fix a.js'
 test_calls full prettier \
     '--ignore-path /dev/null --with-node-modules --write tsconfig.json' \
     '--ignore-path /dev/null --with-node-modules --write a.css' \
-    '--ignore-path /dev/null --with-node-modules --write a.html'
+    '--ignore-path /dev/null --with-node-modules --write a.html' \
+    '--ignore-path /dev/null --with-node-modules --write a.ts'
 test_calls full ansible "--fix=all $ansible_defaults -- play p\\ q" \
     ANSIBLE_CONFIG=play/ansible.cfg
 test_calls full extra ''
@@ -166,7 +170,7 @@ test_check repeat 1 $'a.yml: ["a"]\no.json: ["a"]' \
     env -C "$t" FAKE_REWRITE=1 FAKE_REPEAT='a.yml o.json' "$script"
 test_calls repeat order shfmt shfmt dockerfmt yq yq yq yq yq yq yq jq jq jq \
     prettier taplo terraform terraform mdformat dotenv-linter ruff ruff \
-    semistandard prettier prettier ansible-lint extra
+    semistandard prettier prettier prettier ansible-lint extra
 test_calls repeat yq "$repeat_yaml a.yml" "$repeat_yaml u.yml" \
     "$misread_yaml u.yml" "$yq_unsorted" \
     "$repeat_yaml .github/workflows/build.yml" \
