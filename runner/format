@@ -47,7 +47,7 @@ main() {
     [ $# -eq 0 ] || usage
     # Filled by collect, through a nameref ShellCheck cannot follow.
     local -a shell envrc docker yaml yaml_unsorted workflow json json_ordered \
-        jsonc toml hcl md dotenv python js css html ansible
+        jsonc toml hcl md dotenv python js css html ts ansible
 
     # Before any pass, so that no formatter runs where it could send out what it
     # reads or rewrite a make file the host runs next; finish ends the run where
@@ -176,6 +176,12 @@ main() {
     if [ ${#html[@]} -gt 0 ]; then
         check prettier prettier --ignore-path /dev/null --with-node-modules \
             --write "${html[@]}"
+    fi
+
+    take ts 'formatting %d TypeScript file(s)'
+    if [ ${#ts[@]} -gt 0 ]; then
+        check prettier prettier --ignore-path /dev/null --with-node-modules \
+            --write "${ts[@]}"
     fi
 
     # Empty where the tree is the Ansible project: no path for ansible-lint.

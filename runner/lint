@@ -13,7 +13,7 @@ source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/core"
 # Filled by collect, through a nameref ShellCheck cannot follow.
 declare -a shell envrc docker compose make yaml yaml_unsorted yaml_lint \
     workflow action kube json json_ordered jsonc toml hcl md dotenv python js \
-    css html xml ansible vault jinja
+    css html ts tsconfig xml ansible vault jinja
 
 take shell 'checking %d shell file(s)'
 if [ ${#shell[@]} -gt 0 ]; then
@@ -394,6 +394,23 @@ take html 'checking %d HTML file(s)'
 if [ ${#html[@]} -gt 0 ]; then
     check prettier prettier --ignore-path /dev/null --with-node-modules \
         --check "${html[@]}"
+fi
+
+take ts 'checking %d TypeScript file(s)'
+if [ ${#ts[@]} -gt 0 ]; then
+    check prettier prettier --ignore-path /dev/null --with-node-modules \
+        --check "${ts[@]}"
+fi
+
+# One project at a time, since tsc -p takes one. --noEmit still writes the build
+# info of a project setting incremental or composite, so it goes to /dev/null,
+# which keeps the checks composite adds.
+take tsconfig 'checking %d TypeScript project(s)'
+if [ ${#tsconfig[@]} -gt 0 ]; then
+    for f in "${tsconfig[@]}"; do
+        check tsc tsc --noEmit --tsBuildInfoFile /dev/null "${tsc_args[@]}" \
+            -p "$f"
+    done
 fi
 
 # Checked, never formatted, since XML's whitespace can be content.

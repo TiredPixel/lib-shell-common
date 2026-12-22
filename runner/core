@@ -126,6 +126,10 @@ ansible_lint_args=(--strict --exclude lib/ --exclude 'group_vars/*/*vault.yml')
 # error.
 # shellcheck disable=SC2034 # Read by the scripts that source this file.
 xmlwf_args=(-n -k)
+# Strict whatever a project's tsconfig.json sets; a repository drops it by
+# setting the array.
+# shellcheck disable=SC2034 # Read by the scripts that source this file.
+tsc_args=(--strict)
 # The checks that check skips, each word the name of one, such as hadolint.
 skip_checks=()
 
@@ -624,6 +628,15 @@ css_found() {
 
 html_found() {
     found -name '*.html'
+}
+
+ts_found() {
+    found -name '*.ts' -o -name '*.tsx' -o -name '*.mts' -o -name '*.cts'
+}
+
+# The name tsc reads a project from in its directory.
+tsconfig_found() {
+    found -name tsconfig.json
 }
 
 jinja_found() {
